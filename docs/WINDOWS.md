@@ -36,3 +36,11 @@ Windows workers are started suspended, assigned to a kill-on-close Job Object, t
 Installed application bytes, installer bytes and sampled peak worker memory are reported separately. WebView2's additional system installation footprint is not included in application-directory size and must be measured on a clean machine before final acceptance.
 
 Implementation references: [Tauri offline Windows installers](https://tauri.app/distribute/windows-installer/), [LibreOffice Windows command-line entry point](https://help.libreoffice.org/latest/en-GB/text/shared/guide/start_parameters.html?DbPAR=WRITER&System=WIN), [MSYS2 UCRT64 environments](https://www.msys2.org/docs/environments/).
+
+## Security and footprint follow-up (2026-11-29)
+
+Worker launch strips dynamic-loader, Python, Ghostscript-option and UNO bootstrap overrides. Scoped Windows workers use a private working directory and an application-controlled PATH instead of searching document directories or inherited tool paths. This reduces launch-time injection exposure; it does not replace the outstanding Windows file/network sandbox.
+
+Short worker calls now poll at 2 ms initially, 8 ms after 50 ms and 30 ms after 200 ms, avoiding a fixed 30 ms completion delay while limiting wakeups for long conversions. End-to-end speed and memory remain subject to installed-package measurement.
+
+The Windows assembly removes unused Office UI translations, non-default icon themes and the extracted administrative MSI. English and Simplified/Traditional Chinese UI resources, all conversion filters, document fonts and OCR models remain bundled. Installed size is measured after packaging; the earlier untrimmed runtime was 1,353,708,043 bytes. A moderate increase over the original target is allowed to retain offline functionality.

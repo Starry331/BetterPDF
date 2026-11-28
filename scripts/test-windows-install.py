@@ -6,7 +6,8 @@ import psutil
 root=Path(__file__).resolve().parents[1];work=root/'work/windows';work.mkdir(parents=True,exist_ok=True)
 installer=next((root/'src-tauri/target/release/bundle/nsis').glob('*-setup.exe'))
 installed=Path(os.environ['LOCALAPPDATA'])/'BetterPDF 验证'
-subprocess.run([str(installer),'/S',f'/D={installed}'],check=True,timeout=300)
+# NSIS requires /D last and unquoted, including paths containing spaces.
+subprocess.run(subprocess.list2cmdline([str(installer)])+' /S /D='+str(installed),check=True,timeout=300)
 resources=installed/'resources';runtime=resources/'runtime'
 manifest=json.loads((runtime/'manifest.json').read_text());errors=[]
 for item in manifest['files']:

@@ -28,6 +28,14 @@ impl Engine {
  pub fn execute(&self,mut cmd:Command,cancel:&Cancel,timeout:u64)->Result<String,String>{
   cancelled(cancel)?;let mut out=NamedTempFile::new().map_err(|e|e.to_string())?;let mut err=NamedTempFile::new().map_err(|e|e.to_string())?;
   let private_temp=tempfile::tempdir().map_err(|e|e.to_string())?;
+  harden_worker_environment(&mut cmd);
+  #[cfg(windows)]
+  if cmd.get_envs().any(|(key,_)|key=="BPDF_SCOPE_READ") {
+   // Never search a document directory or inherited PATH for dependent DLLs.
+   let system=PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing Windows system directory")?);
+   cmd.env("PATH",std::env::join_paths([self.resources.join("runtime/bin"),system.join("System32"),system]).map_err(|e|e.to_string())?);
+   cmd.current_dir(private_temp.path());
+  }
   #[cfg(target_os="macos")]
   if cmd.get_envs().any(|(key,_)|key=="BPDF_SCOPE_READ"){
    let scope=|name:&str|->Vec<PathBuf>{cmd.get_envs().find(|(key,_)|*key==name).and_then(|(_,v)|v).and_then(|v|v.to_str()).and_then(|v|serde_json::from_str(v).ok()).unwrap_or_default()};
@@ -49,7 +57,7 @@ impl Engine {
    #[cfg(unix)] unsafe {libc::kill(-(child.id() as i32),libc::SIGKILL);}
    #[cfg(windows)] _job.terminate();
    let _=child.kill();let _=child.wait();return Err(if cancel.load(Ordering::Relaxed){"CANCELLED"}else if output_exceeded{"Component output exceeded safety limit"}else{"Operation timed out"}.into());
-  }if let Some(s)=child.try_wait().map_err(|e|e.to_string())?{break s;}thread::sleep(Duration::from_millis(30));};
+  }if let Some(s)=child.try_wait().map_err(|e|e.to_string())?{break s;}thread::sleep(worker_poll_interval(started.elapsed()));};
   let mut stdout=String::new();out.seek(SeekFrom::Start(0)).map_err(|e|e.to_string())?;out.take(32*1024*1024).read_to_string(&mut stdout).map_err(|e|e.to_string())?;
   if !status.success(){let mut stderr=String::new();let _=err.seek(SeekFrom::Start(0));let _=err.take(4096).read_to_string(&mut stderr);if let Some(line)=stdout.lines().rev().find(|l|l.starts_with("BPDF_RESULT:")){if let Ok(v)=serde_json::from_str::<Value>(&line[12..]){return Err(v["error"].as_str().unwrap_or("PDF operation failed").into());}}return Err(format!("Component failed ({}): {}",status.code().unwrap_or(-1),stderr.chars().take(1000).collect::<String>()));}
   Ok(stdout)
@@ -71,6 +79,19 @@ impl Engine {
   let v:Value=serde_json::from_str(line).map_err(|e|e.to_string())?;if v["ok"]==true{Ok(v["result"].clone())}else{Err(v["error"].as_str().unwrap_or("PDF operation failed").into())}
  }
  pub fn info(&self,path:&Path,password:&str)->Result<Value,String>{self.request(json!({"action":"info","input":path,"password":password}),&fresh_cancel())}
+}
+
+// Keep worker configuration under application control, including when BPDF is
+// launched from a shell with interpreter or dynamic-loader overrides.
+fn harden_worker_environment(cmd:&mut Command) {
+ for key in ["LD_PRELOAD","LD_LIBRARY_PATH","DYLD_INSERT_LIBRARIES","DYLD_LIBRARY_PATH","DYLD_FRAMEWORK_PATH","DYLD_FALLBACK_LIBRARY_PATH","GS_OPTIONS","GS_FONTPATH","PYTHONPATH","PYTHONHOME","PYTHONSTARTUP","UNO_PATH","URE_BOOTSTRAP"] {
+  cmd.env_remove(key);
+ }
+}
+fn worker_poll_interval(elapsed:Duration)->Duration {
+ // Fast reads finish without paying the old fixed 30 ms polling delay. Long
+ // conversions retain the lower wake-up rate and prompt cancellation.
+ Duration::from_millis(if elapsed<Duration::from_millis(50){2}else if elapsed<Duration::from_millis(200){8}else{30})
 }
 
 #[cfg(target_os="macos")]
@@ -191,5 +212,26 @@ mod windows_process_tests {
   let start=Instant::now();assert_eq!(engine.execute(sleeping,&cancel,60).unwrap_err(),"CANCELLED");assert!(start.elapsed()<Duration::from_secs(5));thread.join().unwrap();
   let mut failed=Command::new("cmd.exe");failed.args(["/D","/C","exit 17"]);assert!(engine.execute(failed,&fresh_cancel(),10).is_err());
   let mut healthy=Command::new("cmd.exe");healthy.args(["/D","/C","echo ready"]);assert_eq!(engine.execute(healthy,&fresh_cancel(),10).unwrap().trim(),"ready");
+ }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+ use super::*;
+ #[test]
+ fn injected_worker_configuration_is_removed() {
+  let mut cmd=Command::new("unused");
+  cmd.env("GS_OPTIONS","-dNOSAFER").env("PYTHONPATH","untrusted").env("DYLD_INSERT_LIBRARIES","untrusted").env("TESSDATA_PREFIX","bundled-models");
+  harden_worker_environment(&mut cmd);
+  for key in ["GS_OPTIONS","PYTHONPATH","DYLD_INSERT_LIBRARIES"] {
+   assert!(cmd.get_envs().any(|(k,v)|k==key&&v.is_none()));
+  }
+  assert!(cmd.get_envs().any(|(k,v)|k=="TESSDATA_PREFIX"&&v==Some(std::ffi::OsStr::new("bundled-models"))));
+ }
+ #[test]
+ fn polling_favors_fast_reads_and_bounds_long_task_wakeups() {
+  assert_eq!(worker_poll_interval(Duration::ZERO),Duration::from_millis(2));
+  assert_eq!(worker_poll_interval(Duration::from_millis(100)),Duration::from_millis(8));
+  assert_eq!(worker_poll_interval(Duration::from_secs(10)),Duration::from_millis(30));
  }
 }

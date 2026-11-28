@@ -88,6 +88,19 @@ def main():
         shutil.rmtree(office/name,ignore_errors=True)
     for path in (office/'share/extensions').glob('dict-*'):
         if not path.name.startswith(('dict-en','dict-zh')):shutil.rmtree(path)
+    # Keep supported UI locales; document language support and fonts are unchanged.
+    locales={'en-US','en-GB','zh-CN','zh-TW'}
+    for path in (office/'program/resource').iterdir():
+        if path.is_dir() and path.name not in locales:shutil.rmtree(path)
+    for path in (office/'share/registry/res').glob('*.xcd'):
+        locale=re.sub(r'^(fcfg_langpack_|registry_)','',path.stem)
+        if locale!=path.stem and locale not in locales:path.unlink()
+    for path in (office/'share/registry').glob('Langpack-*.xcd'):
+        if path.stem.removeprefix('Langpack-') not in locales:path.unlink()
+    for path in office.glob('*.msi'):path.unlink()
+    # Preserve the default Colibre icons and every conversion filter.
+    for path in (office/'share/config').glob('images_*.zip'):
+        if not path.name.startswith('images_colibre'):path.unlink()
     # Fonts extracted by the MSI outside the Office directory are still bundled.
     fonts=office/'share/fonts/truetype';fonts.mkdir(parents=True,exist_ok=True)
     for p in (WORK/'office-extracted').rglob('*'):
