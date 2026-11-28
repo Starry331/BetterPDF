@@ -44,3 +44,5 @@ Worker launch strips dynamic-loader, Python, Ghostscript-option and UNO bootstra
 Short worker calls now poll at 2 ms initially, 8 ms after 50 ms and 30 ms after 200 ms, avoiding a fixed 30 ms completion delay while limiting wakeups for long conversions. End-to-end speed and memory remain subject to installed-package measurement.
 
 The Windows assembly removes unused Office UI translations, non-default icon themes and the extracted administrative MSI. English and Simplified/Traditional Chinese UI resources, all conversion filters, document fonts and OCR models remain bundled. Installed size is measured after packaging; the earlier untrimmed runtime was 1,353,708,043 bytes. A moderate increase over the original target is allowed to retain offline functionality.
+
+Page-cache eviction now reads metadata once per entry and sorts only when the 96 MiB budget is exceeded. It preserves the requested image even if that single page exceeds the budget; other cached pages are removed first. The oversized-page regression uses sparse test files and checks that document data is untouched.

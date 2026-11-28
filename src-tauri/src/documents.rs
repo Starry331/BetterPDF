@@ -75,9 +75,25 @@ impl Session{
  pub fn render(&self,engine:&Engine,page:usize,scale:f64)->Result<PathBuf,String>{
   if page>=self.view.pages||!scale.is_finite()||!(0.1..=4.0).contains(&scale){return Err("Invalid page or zoom".into())}
   let scale=(scale*20.).round()/20.;let path=self.dir.join(format!("render-{}-{page}-{}.png",self.view.revision,(scale*100.)as u32));
-  if !path.exists(){engine.request(json!({"action":"render","input":self.current(),"password":self.password,"page":page,"scale":scale,"output":path}),&fresh_cancel())?;self.trim_cache();}Ok(path)
+  if !path.exists(){engine.request(json!({"action":"render","input":self.current(),"password":self.password,"page":page,"scale":scale,"output":path}),&fresh_cancel())?;self.trim_cache(&path);}Ok(path)
  }
- fn trim_cache(&self){let mut entries:Vec<_>=fs::read_dir(&self.dir).into_iter().flatten().flatten().filter(|e|e.file_name().to_string_lossy().starts_with("render-")).collect();entries.sort_by_key(|e|e.metadata().and_then(|m|m.modified()).ok());let mut bytes:u64=entries.iter().filter_map(|e|e.metadata().ok()).map(|m|m.len()).sum();for e in entries{if bytes<96*1024*1024{break}if let Ok(m)=e.metadata(){if fs::remove_file(e.path()).is_ok(){bytes=bytes.saturating_sub(m.len());}}}}
+ fn trim_cache(&self,keep:&Path){
+  // Read each entry's metadata once. Sorting with filesystem calls in the
+  // comparator causes excessive I/O when scrolling through large documents.
+  let mut entries=Vec::new();let mut bytes=0u64;
+  for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten(){
+   if !entry.file_name().to_string_lossy().starts_with("render-"){continue}
+   if let Ok(meta)=entry.metadata(){bytes=bytes.saturating_add(meta.len());entries.push((entry.path(),meta.len(),meta.modified().ok()));}
+  }
+  if bytes<=96*1024*1024{return}
+  entries.sort_unstable_by_key(|entry|entry.2);
+  for (path,size,_) in entries {
+   if bytes<=96*1024*1024{break}
+   // Never return a path we just evicted, even for an unusually large page.
+   if path!=keep&&fs::remove_file(path).is_ok(){bytes=bytes.saturating_sub(size);}
+  }
+ }
+
  pub fn save_original(&mut self)->Result<(),String>{
   let output=PathBuf::from(&self.view.path);
   if crate::office::format(&output)!=self.view.format{return Err("Legacy document requires Save As in the compatible format.".into())}
@@ -97,6 +113,18 @@ impl Drop for Session{fn drop(&mut self){let _=fs::remove_dir_all(&self.dir);}}
 #[cfg(test)]
 mod tests {
  use super::*;
+ #[test]
+ fn cache_eviction_preserves_requested_page_and_document() {
+  let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("session");fs::create_dir(&dir).unwrap();
+  let original=dir.join("original.pdf");fs::write(&original,b"original").unwrap();
+  let s=Session{original_stamp:None,view:SessionView{format:"pdf".into(),id:"test".into(),path:original.to_string_lossy().into(),name:"test.pdf".into(),pages:1,bounds:json!([]),outline:json!([]),revision:0,dirty:false,can_undo:false,can_redo:false},dir,versions:vec![original.clone()],cursor:0,password:String::new(),saved_cursor:0,page_revisions:Default::default(),revision_floor:0};
+  let keep=s.dir.join("render-current.png");let old=s.dir.join("render-old.png");
+  fs::File::create(&keep).unwrap().set_len(97*1024*1024).unwrap();
+  fs::File::create(&old).unwrap().set_len(1024).unwrap();
+  s.trim_cache(&keep);
+  assert!(keep.exists());assert!(!old.exists());assert_eq!(fs::read(&original).unwrap(),b"original");
+ }
+
  #[test]
  fn history_tracks_the_last_saved_version_and_never_overwrites() {
   let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("session");fs::create_dir(&dir).unwrap();
