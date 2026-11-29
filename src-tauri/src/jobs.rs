@@ -126,7 +126,7 @@ pub fn run(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Valu
  if batch{fs::create_dir(&stage).map_err(|e|e.to_string())?;for (i,input)in inputs.iter().enumerate(){let suffix=match tool{"to_docx"=>"docx","to_pptx"=>"pptx","to_xlsx"=>"xlsx","to_txt"=>"txt","to_md"=>"md","to_epub"=>"epub","file_images"|"to_images"|"split"=>"",_=>"pdf"};let stem=format!("{:03}-{}",i+1,input.file_stem().unwrap_or_default().to_string_lossy());let dest=if suffix.is_empty(){stage.join(stem)}else{stage.join(format!("{stem}.{suffix}"))};let per=tempfile::tempdir_in(work.path()).map_err(|e|e.to_string())?;warnings.extend(one(engine,tool,&[input.clone()],&dest,per.path(),options,cancel,&|p,m|progress((i as f64+p)/inputs.len()as f64,m))?);}}
  else{warnings.extend(one(engine,tool,inputs,&stage,work.path(),options,cancel,progress)?);}
  cancelled(cancel)?;
- if stage.is_file(){fs::File::open(&stage).and_then(|f|f.sync_all()).map_err(|e|e.to_string())?;if fs::hard_link(&stage,output).is_err(){let f=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(&stage,f.path()).map_err(|e|e.to_string())?;f.as_file().sync_all().map_err(|e|e.to_string())?;f.persist_noclobber(output).map_err(|e|e.to_string())?;}}else if stage.is_dir(){fs::create_dir(output).map_err(|e|e.to_string())?;for entry in fs::read_dir(&stage).map_err(|e|e.to_string())?{let entry=entry.map_err(|e|e.to_string())?;if let Err(e)=fs::rename(entry.path(),output.join(entry.file_name())){let _=fs::remove_dir_all(output);return Err(e.to_string())}}}else{return Err("No output produced".into())}
+ if stage.is_file(){sync_staged_file(&stage).map_err(|e|e.to_string())?;if fs::hard_link(&stage,output).is_err(){let f=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(&stage,f.path()).map_err(|e|e.to_string())?;f.as_file().sync_all().map_err(|e|e.to_string())?;f.persist_noclobber(output).map_err(|e|e.to_string())?;}}else if stage.is_dir(){fs::create_dir(output).map_err(|e|e.to_string())?;for entry in fs::read_dir(&stage).map_err(|e|e.to_string())?{let entry=entry.map_err(|e|e.to_string())?;if let Err(e)=fs::rename(entry.path(),output.join(entry.file_name())){let _=fs::remove_dir_all(output);return Err(e.to_string())}}}else{return Err("No output produced".into())}
  warnings.sort();warnings.dedup();Ok((vec![output.to_string_lossy().into()],warnings))
 }
 
@@ -156,3 +156,25 @@ pub fn watermark_candidates(engine:&Engine,input:&Path,password:&str,page:usize,
 }
 
 fn trim_previews(cache:&Path,kept:&Path){let mut old:Vec<_>=fs::read_dir(cache).into_iter().flatten().flatten().filter(|e|e.file_name().to_string_lossy().starts_with("preview-image-")&&e.path()!=kept).collect();old.sort_by_key(|e|e.metadata().and_then(|m|m.modified()).ok());let remove=old.len().saturating_sub(7);for e in old.into_iter().take(remove){let _=fs::remove_file(e.path());}}
+
+// Windows FlushFileBuffers requires write access. Do not truncate the staged output.
+fn sync_staged_file(path: &Path) -> std::io::Result<()> {
+ fs::OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
+#[cfg(test)]
+mod durability_tests {
+ use super::*;
+ #[test]
+ fn staged_output_flush_preserves_bytes_and_does_not_create_missing_files() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("输出.pdf");
+  let content = b"%PDF-1.7\nverified staged bytes\n";
+  fs::write(&path, content).unwrap();
+  sync_staged_file(&path).unwrap();
+  assert_eq!(fs::read(&path).unwrap(), content);
+  let missing = dir.path().join("missing.pdf");
+  assert!(sync_staged_file(&missing).is_err());
+  assert!(!missing.exists());
+ }
+}
