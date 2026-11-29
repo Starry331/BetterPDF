@@ -65,7 +65,12 @@ impl Session{
  pub fn edit(&mut self,engine:&Engine,edit:Value)->Result<SessionView,String>{
   if self.view.format!="pdf"{return Err("Use the Office content editor for this document".into())}
   let edited_page=edit["page"].as_u64().unwrap_or(0)as usize;let global=edit["kind"]=="widget";
-  let path=self.dir.join(format!("edit-{}.pdf",Uuid::new_v4()));let info=engine.request(json!({"action":"edit","input":self.current(),"password":self.password,"output":path,"edit":edit}),&fresh_cancel())?;
+  // Failed edits (including remote edits) must not accumulate partial PDFs.
+  let staging=tempfile::tempdir_in(&self.dir).map_err(|e|e.to_string())?;
+  let staged=staging.path().join("edited.pdf");
+  let info=engine.request(json!({"action":"edit","input":self.current(),"password":self.password,"output":staged,"edit":edit}),&fresh_cancel())?;
+  let path=self.dir.join(format!("edit-{}.pdf",Uuid::new_v4()));
+  fs::rename(&staged,&path).map_err(|e|e.to_string())?;
   if self.saved_cursor>self.cursor{self.saved_cursor=usize::MAX;}for old in self.versions.drain(self.cursor+1..){let _=fs::remove_file(old);}self.versions.push(path);self.cursor+=1;
   self.view.bounds=info["bounds"].clone();self.trim_history();self.update();if global{self.revision_floor=self.view.revision;}else{self.page_revisions.insert(edited_page,self.view.revision);}Ok(self.view.clone())
  }
@@ -172,14 +177,19 @@ mod preview_tests {
   let engine=Engine{resources:PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")};
   let source=cache.path().join("source.pdf");
   engine.request(json!({"action":"fixture","output":source,"pages":1}),&fresh_cancel()).unwrap();
-  let session=Session::open(&engine,cache.path(),&source,String::new()).unwrap();
+  let mut session=Session::open(&engine,cache.path(),&source,String::new()).unwrap();
   let before=fs::read(session.current()).unwrap();
   let edit=json!({"kind":"text","insert":true,"page":0,"rect":[50,180,500,260],"size":18,"text":"Preview only","font":"Helvetica"});
   let image=session.preview_edit(&engine,edit.clone()).unwrap();
   assert!(fs::metadata(image).unwrap().len()>1000);
   assert_eq!(fs::read(session.current()).unwrap(),before);assert!(!session.view.dirty);assert_eq!(session.versions.len(),1);
   let mut overflow=edit;overflow["targetRect"]=json!([50,180,60,185]);
-  assert!(session.preview_edit(&engine,overflow).unwrap_err().contains("TEXT_OVERFLOW"));
+  assert!(session.preview_edit(&engine,overflow.clone()).unwrap_err().contains("TEXT_OVERFLOW"));
   assert_eq!(fs::read(session.current()).unwrap(),before);
+  let files=fs::read_dir(&session.dir).unwrap().count();
+  for _ in 0..3 {assert!(session.edit(&engine,overflow.clone()).is_err());}
+  assert_eq!(fs::read_dir(&session.dir).unwrap().count(),files);
+  assert_eq!(fs::read(session.current()).unwrap(),before);
+  assert_eq!(session.view.revision,0);
  }
 }

@@ -121,8 +121,8 @@ fn sandbox_profile(resources:&Path,read:&[PathBuf],write:&[PathBuf])->Result<Str
 }
 
 pub fn selected_pages(spec:&str,count:usize,allow_all:bool)->Result<Vec<usize>,String>{
- if spec.trim().is_empty()||spec=="all"{return if allow_all{Ok((0..count).collect())}else{Err("Select at least one page".into())};}
- let mut out=Vec::new();for part in spec.split(','){let part=part.trim();let nums:Vec<_>=part.split('-').collect();if nums.len()>2{return Err("Invalid page range".into())}let a:usize=nums[0].trim().parse().map_err(|_|"Invalid page range")?;let b=if nums.len()==2{nums[1].trim().parse().map_err(|_|"Invalid page range")?}else{a};if a==0||b==0||a>count||b>count{return Err("Page out of range".into())}if a<=b{out.extend((a-1)..b)}else{out.extend(((b-1)..a).rev())}if out.len()>20000{return Err("Too many pages".into())}}
+ if spec.trim().is_empty()||spec=="all"{return if allow_all{if count>20000{return Err("Too many pages".into())}Ok((0..count).collect())}else{Err("Select at least one page".into())};}
+ let mut out=Vec::new();for part in spec.split(','){let part=part.trim();let nums:Vec<_>=part.split('-').collect();if nums.len()>2{return Err("Invalid page range".into())}let a:usize=nums[0].trim().parse().map_err(|_|"Invalid page range")?;let b=if nums.len()==2{nums[1].trim().parse().map_err(|_|"Invalid page range")?}else{a};if a==0||b==0||a>count||b>count{return Err("Page out of range".into())}if a.abs_diff(b)>=20000-out.len(){return Err("Too many pages".into())}if a<=b{out.extend((a-1)..b)}else{out.extend(((b-1)..a).rev())}}
  Ok(out)
 }
 
@@ -254,5 +254,19 @@ mod hardening_tests {
   assert_eq!(worker_poll_interval(Duration::ZERO),Duration::from_millis(2));
   assert_eq!(worker_poll_interval(Duration::from_millis(100)),Duration::from_millis(8));
   assert_eq!(worker_poll_interval(Duration::from_secs(10)),Duration::from_millis(30));
+ }
+}
+
+#[cfg(test)]
+mod page_budget_tests {
+ use super::*;
+ #[test]
+ fn rejects_excessive_ranges_before_allocating() {
+  assert!(selected_pages("all", usize::MAX, true).is_err());
+  assert!(selected_pages(&format!("1-{}", usize::MAX), usize::MAX, true).is_err());
+  assert!(selected_pages(&format!("{}-1", usize::MAX), usize::MAX, true).is_err());
+  assert!(selected_pages("1-20000,1", 20000, true).is_err());
+  assert_eq!(selected_pages("1-20000", 20000, true).unwrap().len(), 20000);
+  assert_eq!(selected_pages("all", 20000, true).unwrap().len(), 20000);
  }
 }

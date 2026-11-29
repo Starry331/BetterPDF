@@ -27,3 +27,11 @@ Windows installed-package validation exposed non-ASCII installation-path loss in
 macOS worker file/network restrictions are covered by native isolation tests. **Windows Job Objects are not a filesystem or network sandbox**; equivalent OS-level Windows isolation remains outstanding. LAN is opt-in and TLS-protected, but no cross-device Windows/macOS hardware session or sustained hostile-LAN penetration test has been completed. Physical Windows printing and clean offline Windows 11 installation remain unverified.
 
 References: [URL advisory](https://rustsec.org/advisories/RUSTSEC-2026-0592.html), [ZIP consistency advisory](https://rustsec.org/advisories/RUSTSEC-2026-0548.html), [Windows UTF-8 process manifests](https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page).
+
+## Follow-up: staged saves and bounded work (2026-11-30)
+
+Installed Windows validation now passes native reading under a Unicode installation path, but exposed `Access is denied` when flushing single-file conversion output. The staged file was opened read-only; Windows requires a writable handle for flushing. The save path now opens the existing temporary file for writing without truncation. A cross-platform regression verifies byte preservation and that missing files are not created. Full installed Windows validation must pass before release.
+
+Page-range limits are now checked before allocation, including “all” and repeated ranges. Oversized numeric inputs cannot allocate an unbounded vector before being rejected. Failed PDF edits use a temporary staging directory that is removed on failure, including collaboration edits. A native regression repeats overflowing text edits and verifies that the document revision, original bytes, and session file count remain unchanged.
+
+Local source and native tests passed for these changes, including the TLS collaboration roundtrip and macOS worker isolation regression. Windows installation validation is running separately; this update does not claim Windows filesystem/network sandboxing or hardware certification.
