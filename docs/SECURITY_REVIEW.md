@@ -5,6 +5,7 @@ Scope: shared macOS arm64 and Windows x64 code, local native workers, Office arc
 ## Changes
 
 - Strip dynamic-loader, Ghostscript, interpreter and UNO bootstrap environment overrides. Windows workers use controlled DLL search paths and private working directories.
+- Create macOS/Unix run and document cache directories with owner-only permissions (0700), protecting snapshots and tool-input copies from other local accounts. Windows retains the user-profile ACLs.
 - Reap workers on every return path, including errors. Unix process groups and Windows kill-on-close Job Objects contain child processes; Windows also limits each worker tree to 1.5 GiB.
 - Bound the entire LAN handshake/request read lifetime (15 seconds on hosts, 120 seconds on clients), and connection write lifetime (120 seconds), rather than resetting the budget for each incoming byte. Slow connections fail explicitly; an incomplete snapshot never replaces the local document.
 - Release the document lock before unchanged-sync replies; bound lock acquisition to 2 seconds. Enable TCP_NODELAY for small collaboration messages.

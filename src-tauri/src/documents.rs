@@ -8,6 +8,11 @@ use uuid::Uuid;
 pub struct SessionView{pub format:String,pub id:String,pub path:String,pub name:String,pub pages:usize,pub bounds:Value,pub outline:Value,pub revision:u64,pub dirty:bool,pub can_undo:bool,pub can_redo:bool}
 pub struct Session{pub original_stamp:Option<(u64,std::time::SystemTime)>,pub view:SessionView,pub dir:PathBuf,pub versions:Vec<PathBuf>,pub cursor:usize,pub password:String,pub saved_cursor:usize,pub page_revisions:std::collections::HashMap<usize,u64>,pub revision_floor:u64}
 fn file_stamp(path:&Path)->Option<(u64,std::time::SystemTime)>{let m=fs::metadata(path).ok()?;Some((m.len(),m.modified().ok()?))}
+pub fn create_private_session_dir(path:&Path)->std::io::Result<()>{
+ let mut builder=fs::DirBuilder::new();builder.recursive(true);
+ #[cfg(unix)] {use std::os::unix::fs::DirBuilderExt;builder.mode(0o700);}
+ builder.create(path)
+}
 impl Session{
  pub fn open(engine:&Engine,cache:&Path,path:&Path,password:String)->Result<Self,String>{
   if crate::office::supported(path){
@@ -23,7 +28,7 @@ impl Session{
    session.original_stamp=file_stamp(&original);session.view.format=modern.into();session.view.path=original.to_string_lossy().into();session.view.name=original.file_name().unwrap_or_default().to_string_lossy().into();return Ok(session)
   }
   let path=path.canonicalize().map_err(|e|e.to_string())?;if !path.is_file(){return Err("Not a file".into())}let info=engine.info(&path,&password)?;
-  let id=Uuid::new_v4().to_string();let dir=cache.join(&id);fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
+  let id=Uuid::new_v4().to_string();let dir=cache.join(&id);create_private_session_dir(&dir).map_err(|e|e.to_string())?;
   let snapshot=dir.join("original.pdf");fs::copy(&path,&snapshot).map_err(|e|e.to_string())?;
   let view=SessionView{format:"pdf".into(),id,path:path.to_string_lossy().into(),name:path.file_name().unwrap_or_default().to_string_lossy().into(),pages:info["pages"].as_u64().unwrap_or(0) as usize,bounds:info["bounds"].clone(),outline:info["outline"].clone(),revision:0,dirty:false,can_undo:false,can_redo:false};
   Ok(Self{original_stamp:file_stamp(&path),view,dir,versions:vec![snapshot],cursor:0,password,saved_cursor:0,page_revisions:Default::default(),revision_floor:0})
@@ -113,6 +118,14 @@ impl Drop for Session{fn drop(&mut self){let _=fs::remove_dir_all(&self.dir);}}
 #[cfg(test)]
 mod tests {
  use super::*;
+ #[cfg(unix)]
+ #[test]
+ fn session_cache_is_private_to_its_owner(){
+  use std::os::unix::fs::PermissionsExt;
+  let temp=tempfile::tempdir().unwrap();let path=temp.path().join("session");create_private_session_dir(&path).unwrap();
+  assert_eq!(fs::metadata(path).unwrap().permissions().mode()&0o777,0o700);
+ }
+
  #[test]
  fn cache_eviction_preserves_requested_page_and_document() {
   let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("session");fs::create_dir(&dir).unwrap();
