@@ -1,7 +1,7 @@
 export interface KeyState {key:string;ctrlKey:boolean;metaKey:boolean;shiftKey:boolean;altKey:boolean}
 export function shortcut(e:KeyState,typing=false):string|undefined {
  const key=e.key.toLowerCase(),mod=e.metaKey||e.ctrlKey;
- if(e.altKey)return;
+ if(e.altKey){if(!typing&&!mod&&!e.shiftKey){if(key==='arrowleft')return 'back-location';if(key==='arrowright')return 'forward-location';}return;}
  if(mod){
   if(typing&&['arrowup','arrowdown','pageup','pagedown'].includes(key))return;
   if(key==='tab'||key==='f6')return e.shiftKey?'previous-tab':'next-tab';
