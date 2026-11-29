@@ -4,13 +4,17 @@
 
 **[下载安装包（GitHub Releases）](https://github.com/Starry331/BetterPDF/releases)** · [当前开发预览版](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.5)
 
-当前 DMG 构建目标为 **macOS 14+ / Apple Silicon**，尚未经过 Developer ID 签名公证。干净 macOS 14 系统的安装验证仍待完成；Windows 版本暂缓。
+当前 DMG 构建目标为 **macOS 14+ / Apple Silicon**，尚未经过 Developer ID 签名公证。干净 macOS 14 系统的安装验证仍待完成；Windows 11 x64 离线安装包正在进行安装后验证，详见 [Windows 构建与验证](docs/WINDOWS.md)。
 
 本地 PDF 阅读、编辑与转换桌面应用。Tauri 2 / Svelte 5 / TypeScript / Rust，原生 MuPDF 渲染，AGPL-3.0-only。
 
 **当前是开发版本，尚未达到完整首版发布标准。** 34 个工具已接入实际处理流程，并在本机生成和检查输出；这不等于所有格式、排版、损坏文件和平台均已验收。详见 [当前验证状态](docs/STATUS.md)。
 
 DMG 内置全部运行引擎、OCR 模型和字体，无需另外下载组件。完整安装约 **583 MB**。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
+
+## 安全与可靠性
+
+文档处理进程与阅读窗口分离。局域网协作使用邀请证书固定的 TLS、消息大小限制、连接时限与冲突检查。已验证的防护及平台限制见 [安全检查报告](docs/SECURITY_REVIEW.md)。
 
 ## 开发
 
@@ -56,7 +60,7 @@ python3 scripts/audit-macos.py src-tauri/target/release/bundle/macos/BPDF.app --
 
 处理默认另存，已有路径会拒绝覆盖。文件密码仅经私有临时文件传给引擎，不放入进程命令行。转换及 OCR 使用单重型任务队列，默认不上传文档；显式开启局域网协作后，仅将共享副本发送给持有邀请码的局域网成员。正文修改删除原文字内容后写入新内容；图片资源按页面复制，图片移动不修改其他页面。
 
-应用的输出仍应由用户核对，尤其是复杂表格、阅读顺序、字体替换和 CAJ。工具报告转换警告；未知格式返回明确错误。打印暂调用系统 PDF 查看器。
+应用的输出仍应由用户核对，尤其是复杂表格、阅读顺序、字体替换和 CAJ。工具报告转换警告；未知格式返回明确错误。macOS 打印调用系统 PDF 查看器；Windows 使用原生打印进程，实体打印机验证仍待完成。
 
 ## 许可
 

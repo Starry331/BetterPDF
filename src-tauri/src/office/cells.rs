@@ -198,9 +198,8 @@ pub(super) fn apply(
         .find(|(_, _, r)| r == address)
         .ok_or("Cell no longer exists")?;
     let mut cell = sheet[ca..cb].to_string();
-    let names = z
-        .file_names()
-        .map(str::to_string)
+    let names = archive_names(&z)?
+        .into_iter()
         .collect::<std::collections::HashSet<_>>();
     let mut styles = if names.contains("xl/styles.xml") {
         xml(z, "xl/styles.xml")?

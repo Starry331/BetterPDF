@@ -49,7 +49,8 @@ impl Engine {
   cmd.env_remove("BPDF_SCOPE_READ").env_remove("BPDF_SCOPE_WRITE").env("TEMP",private_temp.path()).env("TMP",private_temp.path()).env("TMPDIR",private_temp.path()).env("XDG_CACHE_HOME",private_temp.path());
   cmd.stdin(Stdio::null()).stdout(out.reopen().map_err(|e|e.to_string())?).stderr(err.reopen().map_err(|e|e.to_string())?);
   #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000004);}
-  let mut child=cmd.spawn().map_err(|e|e.to_string())?;
+  #[cfg(unix)] {use std::os::unix::process::CommandExt;cmd.process_group(0);}
+  let mut child=WorkerProcess(cmd.spawn().map_err(|e|e.to_string())?);
   #[cfg(windows)]
   let _job=match windows_job::Job::attach(&child){Ok(job)=>job,Err(error)=>{let _=child.kill();let _=child.wait();return Err(error)}};
   let started=Instant::now();
@@ -80,6 +81,16 @@ impl Engine {
  }
  pub fn info(&self,path:&Path,password:&str)->Result<Value,String>{self.request(json!({"action":"info","input":path,"password":password}),&fresh_cancel())}
 }
+
+// Every return path (including I/O errors) must reap the worker. Unix workers
+// always have a private process group; Windows additionally owns a Job Object.
+struct WorkerProcess(std::process::Child);
+impl std::ops::Deref for WorkerProcess{type Target=std::process::Child;fn deref(&self)->&Self::Target{&self.0}}
+impl std::ops::DerefMut for WorkerProcess{fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
+impl Drop for WorkerProcess{fn drop(&mut self){
+ #[cfg(unix)] unsafe{libc::kill(-(self.0.id() as i32),libc::SIGKILL);}
+ let _=self.0.kill();let _=self.0.wait();
+}}
 
 // Keep worker configuration under application control, including when BPDF is
 // launched from a shell with interpreter or dynamic-loader overrides.
@@ -120,6 +131,15 @@ pub fn selected_pages(spec:&str,count:usize,allow_all:bool)->Result<Vec<usize>,S
 #[cfg(all(test,unix))]
 mod process_tests {
  use super::*;
+ #[test]
+ fn early_return_reaps_worker() {
+  use std::os::unix::process::CommandExt;
+  let mut command=Command::new("/bin/sleep");command.arg("30").process_group(0);
+  let child=WorkerProcess(command.spawn().unwrap());let pid=child.id() as i32;
+  drop(child);
+  let mut status=0;assert_eq!(unsafe{libc::waitpid(pid,&mut status,libc::WNOHANG)},-1);
+  assert_eq!(std::io::Error::last_os_error().raw_os_error(),Some(libc::ECHILD));
+ }
  #[test]
  fn worker_crash_is_reported_and_next_request_succeeds() {
   let engine=Engine{resources:PathBuf::new()};let cancel=fresh_cancel();

@@ -52,6 +52,7 @@ pub fn supported(path: &Path) -> bool {
         "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx"
     )
 }
+fn archive_names(z:&ZipArchive<File>)->Result<Vec<String>,String>{z.file_names().map(|n|n.map(|n|n.into_owned()).map_err(err)).collect()}
 fn archive(path: &Path) -> Result<ZipArchive<File>, String> {
     let z = ZipArchive::new(File::open(path).map_err(err)?).map_err(err)?;
     if z.len() > 20_000 {
@@ -61,15 +62,15 @@ fn archive(path: &Path) -> Result<ZipArchive<File>, String> {
     let mut total = 0u64;
     let mut names = std::collections::HashSet::new();
     for i in 0..z.len() {
-        let f = z.by_index(i).map_err(err)?;
+        let f = z.by_index_with_options(i, zip::read::ZipReadOptions::new().enforce_header_consistency(true)).map_err(err)?;
         total = total.checked_add(f.size()).ok_or("Package too large")?;
         if total > PACKAGE_LIMIT {
             return Err("Office package exceeds the 512 MB expanded limit".into());
         }
-        if !names.insert(f.name().to_string()) {
+        if !names.insert(f.name().map_err(err)?.into_owned()) {
             return Err("Duplicate Office package entries".into());
         }
-        if f.name().starts_with("_xmlsignatures/") {
+        if f.name().map_err(err)?.starts_with("_xmlsignatures/") {
             return Err("Signed Office documents cannot be edited in compatibility mode".into());
         }
     }
@@ -157,8 +158,8 @@ fn children_text(s: &str, tag: &str) -> Result<String, String> {
     Ok(out)
 }
 fn main_parts(z: &mut ZipArchive<File>, fmt: &str) -> Result<Vec<(String, String)>, String> {
-    let mut p: Vec<_> = z
-        .file_names()
+    let mut p: Vec<_> = archive_names(z)?
+        .into_iter()
         .filter(|n| match fmt {
             "docx" => *n == "word/document.xml",
             "pptx" => {
@@ -171,7 +172,6 @@ fn main_parts(z: &mut ZipArchive<File>, fmt: &str) -> Result<Vec<(String, String
             }
             _ => false,
         })
-        .map(str::to_string)
         .collect();
     p.sort_by_key(|s| {
         let n = s
@@ -210,7 +210,7 @@ fn main_parts(z: &mut ZipArchive<File>, fmt: &str) -> Result<Vec<(String, String
         ),
         _ => return Ok(fallback),
     };
-    if !z.file_names().any(|n| n == index) || !z.file_names().any(|n| n == rels) {
+    if !z.file_names().any(|n| n.is_ok_and(|n|n == index)) || !z.file_names().any(|n| n.is_ok_and(|n|n == rels)) {
         return Ok(fallback);
     }
     let mut targets = std::collections::HashMap::new();
@@ -268,7 +268,7 @@ fn items(path: &Path) -> Result<Vec<Item>, String> {
     if parts.is_empty() {
         return Err("Unsupported Office package structure".into());
     }
-    let shared = if fmt == "xlsx" && z.file_names().any(|n| n == "xl/sharedStrings.xml") {
+    let shared = if fmt == "xlsx" && z.file_names().any(|n| n.is_ok_and(|n|n == "xl/sharedStrings.xml")) {
         let s = xml(&mut z, "xl/sharedStrings.xml")?;
         spans(&s, "si")?
             .iter()
@@ -279,7 +279,7 @@ fn items(path: &Path) -> Result<Vec<Item>, String> {
     };
     let mut out = Vec::new();
     let mut text_bytes = 0usize;
-    let word_protected = fmt == "docx" && z.file_names().any(|n| n == "word/settings.xml") && {
+    let word_protected = fmt == "docx" && z.file_names().any(|n| n.is_ok_and(|n|n == "word/settings.xml")) && {
         let settings = xml(&mut z, "word/settings.xml")?;
         !spans(&settings, "documentProtection")?.is_empty()
     };
@@ -571,12 +571,12 @@ fn write_package_changes(mut z:ZipArchive<File>,output:&Path,mut changes:std::co
         .map_err(err)?;
     let mut writer = ZipWriter::new(file);
     for i in 0..z.len() {
-        let f = z.by_index(i).map_err(err)?;
-        if let Some(content) = changes.remove(f.name()) {
+        let f = z.by_index_with_options(i, zip::read::ZipReadOptions::new().enforce_header_consistency(true)).map_err(err)?;
+        if let Some(content) = changes.remove(f.name().map_err(err)?.as_ref()) {
             let Some(content)=content else {continue};
             writer
                 .start_file(
-                    f.name(),
+                    f.name().map_err(err)?,
                     SimpleFileOptions::default()
                         .compression_method(zip::CompressionMethod::Deflated),
                 )
@@ -766,6 +766,19 @@ fn style_run(run: &str, word: bool, style: &serde_json::Value) -> Result<String,
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mismatched_zip_headers_are_rejected() {
+        let temp=tempfile::tempdir().unwrap();let path=temp.path().join("mismatch.docx");
+        let mut writer=ZipWriter::new(File::create(&path).unwrap());
+        writer.start_file("word/document.xml",SimpleFileOptions::default()).unwrap();
+        writer.write_all(b"<document/>").unwrap();writer.finish().unwrap();
+        assert!(archive(&path).is_ok());
+        let mut bytes=std::fs::read(&path).unwrap();
+        let offset=bytes.windows(17).position(|w|w==b"word/document.xml").unwrap();
+        bytes[offset+12]=b'z';std::fs::write(&path,bytes).unwrap();
+        assert!(archive(&path).is_err());
+    }
+
     use super::*;
     fn package(path: &Path, entries: &[(&str, &str)]) {
         let mut w = ZipWriter::new(File::create(path).unwrap());
@@ -949,7 +962,7 @@ mod tests {
         assert!(content(&copy,"ppt/notesSlides/_rels/notesSlide2.xml.rels").contains("/ppt/slides/slide3.xml"));assert!(content(&copy,"ppt/slides/_rels/slide3.xml.rels").contains("/ppt/notesSlides/notesSlide2.xml"));
         edit(&copy,&changed,1,"Only copy","text",&serde_json::json!({})).unwrap();assert_eq!(page(&changed,0,"","").unwrap().items[0].text,"First");assert_eq!(page(&changed,0,"","").unwrap().items[1].text,"Only copy");
         edit(&changed,&removed,ITEM_LIMIT+1,"","slide_delete",&serde_json::json!({"part":"ppt/slides/slide3.xml"})).unwrap();
-        assert_eq!(page(&removed,0,"","").unwrap().parts.len(),2);let z=archive(&removed).unwrap();for part in ["ppt/slides/slide3.xml","ppt/slides/_rels/slide3.xml.rels","ppt/notesSlides/notesSlide2.xml","ppt/notesSlides/_rels/notesSlide2.xml.rels"]{assert!(!z.file_names().any(|n|n==part));}
+        assert_eq!(page(&removed,0,"","").unwrap().parts.len(),2);let z=archive(&removed).unwrap();for part in ["ppt/slides/slide3.xml","ppt/slides/_rels/slide3.xml.rels","ppt/notesSlides/notesSlide2.xml","ppt/notesSlides/_rels/notesSlide2.xml.rels"]{assert!(!z.file_names().any(|n|n.is_ok_and(|n|n==part)));}
         assert_eq!(content(&removed,"ppt/media/image.png"),"IMAGE");assert!(!content(&removed,"[Content_Types].xml").contains("slide3.xml"));
         let one=t.path().join("one.pptx");edit(&removed,&one,ITEM_LIMIT+1,"","slide_delete",&serde_json::json!({"part":"ppt/slides/slide1.xml"})).unwrap();assert_eq!(page(&one,0,"","").unwrap().parts.len(),1);
         let empty=t.path().join("empty.pptx");assert!(edit(&one,&empty,ITEM_LIMIT+1,"","slide_delete",&serde_json::json!({"part":"ppt/slides/slide2.xml"})).unwrap_err().contains("at least one"));assert!(!empty.exists());

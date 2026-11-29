@@ -25,9 +25,8 @@ pub(super) fn edit(
             [(item.part.clone(), changed)].into_iter().collect(),
         );
     }
-    let names = z
-        .file_names()
-        .map(str::to_string)
+    let names = archive_names(&z)?
+        .into_iter()
         .collect::<std::collections::HashSet<_>>();
     let relpath = "word/_rels/document.xml.rels";
     let mut rels = if names.contains(relpath) {

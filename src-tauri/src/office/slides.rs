@@ -130,7 +130,7 @@ pub(super) fn edit(
     if rid.is_empty() {
         return Err("Missing slide relationship".into());
     }
-    let names = z.file_names().map(str::to_owned).collect::<HashSet<_>>();
+    let names = archive_names(&z)?.into_iter().collect::<HashSet<_>>();
     let relpath = relationship_path(part)?;
     let slide_rels = if names.contains(&relpath) {
         xml(&mut z, &relpath)?

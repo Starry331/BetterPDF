@@ -37,6 +37,21 @@ def main():
             elif name.lower().startswith(('api-ms-win-','ext-ms-win-')):continue
             elif not (Path(os.environ['SystemRoot'])/'System32'/name).is_file():raise RuntimeError(f'Unresolved DLL: {name} in {source}')
     for name in ['mutool.exe','qpdf.exe','gs.exe','tesseract.exe']:copy_binary(bin/name)
+    # UCRT main(argc, argv) otherwise loses non-ACP characters in install paths.
+    # Embed a per-process UTF-8 manifest; do not change the user's system locale.
+    sdk=Path(os.environ['ProgramFiles(x86)'])/'Windows Kits/10/bin'
+    mt=next(iter(sorted(sdk.glob('*/x64/mt.exe'),reverse=True)),None)
+    if mt is None:raise RuntimeError('Windows SDK manifest tool is required')
+    manifest=WORK/'worker-utf8.manifest'
+    manifest.write_text('''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+ <assemblyIdentity type="win32" name="BetterPDF.Worker" version="1.0.0.0"/>
+ <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
+ <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage></windowsSettings></application>
+</assembly>''',encoding='utf-8')
+    for name in ['mutool.exe','qpdf.exe','gs.exe','tesseract.exe']:
+        run(mt,'-nologo','-manifest',manifest,f'-outputresource:{dest/name};#1')
+
     run(bin/'gcc.exe','-O2','-s','-municode','-I'+str(prefix/'include'),ROOT/'native/reader.c','-L'+str(prefix/'lib'),'-lmupdf','-o',WORK/'bpdf-render.exe')
     copy_binary(WORK/'bpdf-render.exe')
     run(bin/'gcc.exe','-O2','-s','-municode','-I'+str(prefix/'include'),ROOT/'native/print-windows.c','-L'+str(prefix/'lib'),'-lmupdf','-lcomdlg32','-lgdi32','-o',WORK/'bpdf-print.exe')

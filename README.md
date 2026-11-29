@@ -6,7 +6,7 @@ Make PDF better. A lightweight, local-first PDF workspace.
 
 **[Download from Releases](https://github.com/Starry331/BetterPDF/releases)** · [Current development preview](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.5)
 
-The current DMG targets **macOS 14+ on Apple Silicon** and is not Developer ID signed or notarized. Clean macOS 14 installation testing remains pending; Windows is deferred.
+The current DMG targets **macOS 14+ on Apple Silicon** and is not Developer ID signed or notarized. Clean macOS 14 installation testing remains pending; the Windows 11 x64 offline installer is undergoing installed-package validation. See [Windows build and validation](docs/WINDOWS.md).
 
 ## Features and status
 
@@ -15,6 +15,10 @@ Read, edit, annotate, convert, and organize PDFs locally. Built with Tauri 2, Sv
 **This is a development preview, not the complete first release.** All 34 tools have processing pipelines and locally verified output samples. This does not establish compatibility with every format, layout, damaged document, or target platform. See [validation status](docs/STATUS.md) for current coverage and limitations.
 
 The DMG includes all runtime engines, OCR models and fonts; no additional component download is needed. Installed size is about **583 MB**. See [stress-test results](docs/PRESSURE_TESTS.md).
+
+## Security and reliability
+
+Document workers run separately from the reading window. LAN sharing uses invitation-pinned TLS, bounded messages, connection deadlines and conflict checks. See the [security review](docs/SECURITY_REVIEW.md) for tested protections and remaining platform limits.
 
 ## Development
 
@@ -60,7 +64,7 @@ python3 scripts/audit-macos.py src-tauri/target/release/bundle/macos/BPDF.app --
 
 Changes are saved as new files; existing output paths are never overwritten. Passwords reach the engine through private temporary files rather than command-line arguments. Conversion and OCR use a single heavy-task queue. Documents stay local unless you explicitly share a copy with invited LAN peers.
 
-Text editing removes the original content before writing the replacement. Image resources are copied per page so moving an image does not modify other pages. Check converted output, especially complex tables, reading order, substituted fonts, and CAJ documents. Tools report conversion warnings and reject unknown formats. Printing currently opens the system PDF viewer.
+Text editing removes the original content before writing the replacement. Image resources are copied per page so moving an image does not modify other pages. Check converted output, especially complex tables, reading order, substituted fonts, and CAJ documents. Tools report conversion warnings and reject unknown formats. macOS printing opens the system PDF viewer; Windows uses a native print worker (physical printer validation is pending).
 
 ## LAN collaboration — experimental
 
