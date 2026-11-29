@@ -64,6 +64,10 @@ impl Engine {
   Ok(stdout)
  }
  pub fn request(&self,request:Value,cancel:&Cancel)->Result<Value,String>{
+  // MuPDF's document resource resolver expects slash-separated Windows paths.
+  // Preserve native spelling on Unix, where a backslash can be a filename character.
+  #[cfg(windows)]
+  let request=worker_paths(request);
   if request["action"]=="render" && self.tool("bpdf-render").is_ok(){
    let password=NamedTempFile::new().map_err(|e|e.to_string())?;fs::write(password.path(),request["password"].as_str().unwrap_or("")).map_err(|e|e.to_string())?;
    let input=Path::new(request["input"].as_str().ok_or("Missing render input")?);let output=Path::new(request["output"].as_str().ok_or("Missing render output")?);let mut cmd=self.command("bpdf-render",&[input,password.path()],&[output])?;cmd.arg(request["input"].as_str().ok_or("Missing render input")?).arg(password.path()).arg(request["page"].to_string()).arg(request["scale"].to_string()).arg(request["output"].as_str().ok_or("Missing render output")?);self.execute(cmd,cancel,120)?;return Ok(json!({}));
@@ -268,5 +272,22 @@ mod page_budget_tests {
   assert!(selected_pages("1-20000,1", 20000, true).is_err());
   assert_eq!(selected_pages("1-20000", 20000, true).unwrap().len(), 20000);
   assert_eq!(selected_pages("all", 20000, true).unwrap().len(), 20000);
+ }
+}
+
+#[cfg(any(windows,test))]
+fn worker_paths(mut request:Value)->Value {
+ fn slash(value:&mut Value){if let Some(path)=value.as_str(){*value=Value::String(path.replace('\\',"/"));}}
+ for key in ["input","output","assetDir","resourceRoot"]{if let Some(value)=request.get_mut(key){slash(value);}}
+ if let Some(inputs)=request.get_mut("inputs").and_then(Value::as_array_mut){for input in inputs{slash(input);}}
+ if let Some(path)=request.get_mut("edit").and_then(|e|e.get_mut("path")){slash(path);}
+ request
+}
+#[cfg(test)]
+mod worker_path_tests {
+ use super::*;
+ #[test]fn normalizes_windows_resource_paths_without_changing_content(){
+  let r=worker_paths(json!({"input":r"C:\中文 文档\local.html","output":r"C:\out.pdf","inputs":[r"\\server\share\a.pdf"],"edit":{"path":r"C:\image.png","text":r"keep\text"},"password":r"keep\password"}));
+  assert_eq!(r["input"],"C:/中文 文档/local.html");assert_eq!(r["inputs"][0],"//server/share/a.pdf");assert_eq!(r["edit"]["text"],r"keep\text");assert_eq!(r["password"],r"keep\password");
  }
 }
