@@ -162,6 +162,7 @@ mod process_tests {
 mod isolation_tests {
  use super::*;
  #[test]
+ #[ignore = "requires bundled native runtime; run explicitly in native validation"]
  fn worker_cannot_read_unselected_files_or_follow_escaping_symlinks() {
   let engine=Engine{resources:PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")};
   let allowed=tempfile::tempdir().unwrap();let outside=tempfile::tempdir().unwrap();
