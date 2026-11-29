@@ -1,5 +1,7 @@
 name: Cross-platform source checks
 on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   check:
     strategy:
@@ -20,3 +22,22 @@ jobs:
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 # Native pipeline and LAN round-trip tests require a vetted per-platform runtime.
 # This workflow checks source compatibility; it does not publish installers.
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-linux-0.23.0
+      - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=low
+      - name: Install pinned audit tool
+        run: command -v cargo-audit || cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit --file src-tauri/Cargo.lock
