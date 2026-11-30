@@ -4,9 +4,9 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[Download from Releases](https://github.com/Starry331/BetterPDF/releases)** · [Current development preview](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.5)
+**[Download from Releases](https://github.com/Starry331/BetterPDF/releases)** · [Current development preview](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)
 
-The current DMG targets **macOS 14+ on Apple Silicon** and is not Developer ID signed or notarized. Clean macOS 14 installation testing remains pending; the Windows 11 x64 offline installer is undergoing installed-package validation. See [Windows build and validation](docs/WINDOWS.md).
+Download **[macOS Apple Silicon DMG](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_aarch64.dmg)** or the **Windows x64 installer** from the same [release](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6). Targets: macOS 14+ and Windows 11 x64. These are unsigned development previews; macOS is not notarized. Windows installed-package tests passed on a Windows Server 2022 runner; clean Windows 11 and macOS 14 hardware checks remain pending. See [Windows validation](docs/WINDOWS.md).
 
 ## Features and status
 
@@ -14,7 +14,7 @@ Read, edit, annotate, convert, and organize PDFs locally. Built with Tauri 2, Sv
 
 **This is a development preview, not the complete first release.** All 34 tools have processing pipelines and locally verified output samples. This does not establish compatibility with every format, layout, damaged document, or target platform. See [validation status](docs/STATUS.md) for current coverage and limitations.
 
-The DMG includes all runtime engines, OCR models and fonts; no additional component download is needed. Installed size is about **583 MB**. See [stress-test results](docs/PRESSURE_TESTS.md).
+Both installers include all runtime engines, OCR models and fonts; no additional component download is needed. Installed application size is about **583 MB on macOS / 914 MB on Windows**. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
 
 ## Security and reliability
 

@@ -2,15 +2,15 @@
 
 [English](README.md) · **简体中文**
 
-**[下载安装包（GitHub Releases）](https://github.com/Starry331/BetterPDF/releases)** · [当前开发预览版](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.5)
+**[下载安装包（GitHub Releases）](https://github.com/Starry331/BetterPDF/releases)** · [当前开发预览版](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)
 
-当前 DMG 构建目标为 **macOS 14+ / Apple Silicon**，尚未经过 Developer ID 签名公证。干净 macOS 14 系统的安装验证仍待完成；Windows 11 x64 离线安装包正在进行安装后验证，详见 [Windows 构建与验证](docs/WINDOWS.md)。
+同一版本提供 **[macOS Apple Silicon DMG](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_aarch64.dmg)** 和 **[Windows x64 安装程序](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)**，分别面向 macOS 14+ 与 Windows 11。安装包均为未签名开发预览版，macOS 尚未公证。Windows 已通过 Server 2022 构建机上的安装后测试；干净 Windows 11／macOS 14 实机验证仍待完成。详见 [Windows 构建与验证](docs/WINDOWS.md)。
 
 本地 PDF 阅读、编辑与转换桌面应用。Tauri 2 / Svelte 5 / TypeScript / Rust，原生 MuPDF 渲染，AGPL-3.0-only。
 
 **当前是开发版本，尚未达到完整首版发布标准。** 34 个工具已接入实际处理流程，并在本机生成和检查输出；这不等于所有格式、排版、损坏文件和平台均已验收。详见 [当前验证状态](docs/STATUS.md)。
 
-DMG 内置全部运行引擎、OCR 模型和字体，无需另外下载组件。完整安装约 **583 MB**。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
+两端安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。应用安装占用约 **macOS 583 MB / Windows 914 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
 
 ## 安全与可靠性
 
@@ -68,7 +68,7 @@ python3 scripts/audit-macos.py src-tauri/target/release/bundle/macos/BPDF.app --
 
 ## 局域网协作（开发功能）
 
-从侧栏“协作”主持当前文档副本，或粘贴邀请码加入。指定本机局域网 IPv4 地址；双方需要运行带完整运行组件的 BPDF。使用 TLS 和邀请证书验证，主持端统一提交修改，冲突时明确提示重新选择内容。跨 macOS/Windows 的网络实现共用 Rust 代码，但 Windows 实机和安装包验收尚未完成。详见状态说明中的限制。
+从侧栏“协作”主持当前文档副本，或粘贴邀请码加入。指定本机局域网 IPv4 地址；双方需要运行带完整运行组件的 BPDF。使用 TLS 和邀请证书验证，主持端统一提交修改，冲突时明确提示重新选择内容。跨 macOS/Windows 的网络实现共用 Rust 代码，但 Windows 实机验收尚未完成。详见状态说明中的限制。
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml lan_roundtrip -- --ignored

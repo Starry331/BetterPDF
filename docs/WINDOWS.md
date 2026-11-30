@@ -1,6 +1,6 @@
 # Windows x64 build and validation
 
-Windows support is being validated. A successful source build alone does not certify the installer or every tool. macOS releases remain available independently.
+The dev.6 preview ships macOS and Windows together. [Windows installed-package validation](https://github.com/Starry331/BetterPDF/actions/runs/46289696394) passed: 9,435 runtime files verified; 70 PDF checks, 18 Office checks, three additional legacy-format checks, and 1,000-page / 200 MB pressure and cancellation checks. The application directory occupies 913,592,729 bytes; the installer is 539,847,863 bytes. These results use a Windows Server 2022 runner and do not certify a clean Windows 11 machine, GUI responsiveness, physical printing or cross-device LAN operation.
 
 ## Offline package
 
