@@ -288,6 +288,11 @@ mod windows_process_tests {
  #[ignore = "launched by filesystem_and_network_are_denied"]
  fn isolated_probe(){
   if std::env::var_os("BPDF_PROBE_SELECTED").is_none(){return}
+  let address=std::env::var("BPDF_PROBE_ADDRESS").unwrap().parse().unwrap();
+  if std::env::var_os("BPDF_PROBE_NETWORK_CONTROL").is_some(){
+   assert!(!windows_sandbox::inside_container().unwrap());
+   std::net::TcpStream::connect_timeout(&address,Duration::from_secs(2)).unwrap();return
+  }
   assert!(windows_sandbox::inside_container().unwrap());
   let selected=std::env::var_os("BPDF_PROBE_SELECTED").unwrap();
   let forbidden=std::env::var_os("BPDF_PROBE_FORBIDDEN").unwrap();
@@ -296,9 +301,11 @@ mod windows_process_tests {
   assert_eq!(fs::read(&forbidden).unwrap_err().kind(),std::io::ErrorKind::PermissionDenied);
   assert!(fs::write(&forbidden,b"changed").is_err());
   fs::write(output,b"isolated output").unwrap();
-  let address=std::env::var("BPDF_PROBE_ADDRESS").unwrap().parse().unwrap();
-  let error=std::net::TcpStream::connect_timeout(&address,Duration::from_secs(1)).unwrap_err();
-  assert_eq!(error.kind(),std::io::ErrorKind::PermissionDenied);
+  let error=std::net::TcpStream::connect_timeout(&address,Duration::from_secs(2)).unwrap_err();
+  // Windows can silently drop AppContainer traffic. The parent runs an identical
+  // uncontained control and verifies no connection reaches the live listener.
+  assert!(matches!(error.kind(),std::io::ErrorKind::PermissionDenied|std::io::ErrorKind::TimedOut),"{error}");
+  println!("Contained network result: {:?}",error.kind());
  }
  #[test]
  fn filesystem_and_network_are_denied(){
@@ -307,20 +314,40 @@ mod windows_process_tests {
   let selected=temp.path().join("selected.txt");let forbidden=temp.path().join("private.txt");let output=temp.path().join("output.txt");
   fs::write(&selected,b"selected").unwrap();fs::write(&forbidden,b"private").unwrap();
   let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-  let engine=Engine::new(resources);let mut command=engine.command("probe",&[&selected],&[&output]).unwrap();
+  let engine=Engine::new(resources);
+  let mut control=Command::new(&executable);
+  control.args(["--exact","engine::windows_process_tests::isolated_probe","--ignored","--nocapture"]);
+  control.env("BPDF_PROBE_SELECTED",&selected).env("BPDF_PROBE_NETWORK_CONTROL","1").env("BPDF_PROBE_ADDRESS",listener.local_addr().unwrap().to_string());
+  assert!(engine.execute(control,&fresh_cancel(),30).unwrap().contains("1 passed"));
+  listener.accept().unwrap();listener.set_nonblocking(true).unwrap();
+  let mut command=engine.command("probe",&[&selected],&[&output]).unwrap();
   command.args(["--exact","engine::windows_process_tests::isolated_probe","--ignored","--nocapture"]);
   command.env("BPDF_PROBE_SELECTED",&selected).env("BPDF_PROBE_FORBIDDEN",&forbidden).env("BPDF_PROBE_OUTPUT",&output).env("BPDF_PROBE_ADDRESS",listener.local_addr().unwrap().to_string());
   let result=engine.execute(command,&fresh_cancel(),30).unwrap();assert!(result.contains("1 passed"),"{result}");
+  assert_eq!(listener.accept().unwrap_err().kind(),std::io::ErrorKind::WouldBlock);
   assert_eq!(fs::read(output).unwrap(),b"isolated output");assert_eq!(fs::read(forbidden).unwrap(),b"private");
+ }
+ #[test]
+ #[ignore = "launched by cancellation_and_crash_leave_the_engine_usable"]
+ fn lifecycle_probe(){
+  match std::env::var("BPDF_LIFECYCLE_MODE").as_deref(){
+   Ok("sleep")=>thread::sleep(Duration::from_secs(30)),
+   Ok("fail")=>std::process::exit(17),
+   Ok("ready")=>println!("BPDF_WORKER_READY"),_=>{}
+  }
+ }
+ fn lifecycle_command(mode:&str)->Command{
+  let mut command=Command::new(std::env::current_exe().unwrap());
+  command.args(["--exact","engine::windows_process_tests::lifecycle_probe","--ignored","--nocapture"]).env("BPDF_LIFECYCLE_MODE",mode);command
  }
  #[test]
  fn cancellation_and_crash_leave_the_engine_usable(){
   let engine=Engine::new(PathBuf::new());let signal=fresh_cancel();let cancel=signal.clone();
   let thread=thread::spawn(move||{thread::sleep(Duration::from_millis(150));signal.store(true,Ordering::Relaxed);});
-  let mut sleeping=Command::new("powershell.exe");sleeping.args(["-NoProfile","-NonInteractive","-Command","Start-Sleep -Seconds 30"]);
+  let sleeping=lifecycle_command("sleep");
   let start=Instant::now();assert_eq!(engine.execute(sleeping,&cancel,60).unwrap_err(),"CANCELLED");assert!(start.elapsed()<Duration::from_secs(5));thread.join().unwrap();
-  let mut failed=Command::new("cmd.exe");failed.args(["/D","/C","exit 17"]);assert!(engine.execute(failed,&fresh_cancel(),10).is_err());
-  let mut healthy=Command::new("cmd.exe");healthy.args(["/D","/C","echo ready"]);assert_eq!(engine.execute(healthy,&fresh_cancel(),10).unwrap().trim(),"ready");
+  assert!(engine.execute(lifecycle_command("fail"),&fresh_cancel(),10).unwrap_err().contains("(17)"));
+  assert!(engine.execute(lifecycle_command("ready"),&fresh_cancel(),10).unwrap().contains("BPDF_WORKER_READY"));
  }
 }
 
