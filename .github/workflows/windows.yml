@@ -55,6 +55,8 @@ jobs:
       - run: npm run check
       - run: npm run test:ui
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build bundled Rust parser
+        run: python scripts/build-worker.py
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --bin bpdf-cli
       - name: Build offline installer

@@ -74,6 +74,13 @@ test('HN inverted JPEG orientation preserves pixels without recompression',()=>{
 test('generic file to PDF',()=>{const file=join(run,'hello.txt');writeFileSync(file,'Hello BPDF\nLocal text document.');assert(info(job('file_pdf',[file]).output).pages>=1);});
 test('HTML local image resources survive conversion without running scripts',()=>{const input=join(run,'local.html');writeFileSync(input,'<html><body><h1>Local resources</h1><img src="sample.png" width="120" height="160"/><script>document.write("SCRIPT_EXECUTED")</script></body></html>');const output=job('file_pdf',[input]).output;assert(page(output).images.length>0);assert(page(output).lines.some(l=>l.text.includes('Local resources')));assert(!page(output).lines.some(l=>l.text.includes('SCRIPT_EXECUTED')));});
 test('lossless compression',()=>assert.equal(info(job('compress',[sample],{quality:'lossless'}).output).pages,3));
+for(const quality of ['balanced','screen','print'])test(`${quality} compression preserves pages and editable text`,()=>{
+ const result=job('compress',[sample],{quality});
+ assert.equal(info(result.output).pages,3);
+ assert(page(result.output).lines.some(line=>line.text.includes('Original editable sentence')));
+ assert.equal(createHash('sha256').update(readFileSync(sample)).digest('hex'),originalHash);
+ assert(result.data[1]?.some(warning=>warning.includes('Lossy'))||result.data.warnings?.some(warning=>warning.includes('Lossy')));
+});
 test('repair',()=>assert.equal(info(job('repair',[sample]).output).pages,3));
 test('OCR with bundled English model',()=>{const r=job('ocr',[simple],{dpi:144,language:'eng'});assert.equal(info(r.output).pages,3);assert(page(r.output).lines.some(l=>l.text.toLowerCase().includes('bpdf')));});
 test('OCR corrects a rotated scanned page',()=>{const rotated=join(run,'orientation.pdf');assert.equal(spawnSync(mutool,['run',join(root,'tests/orientation-fixture.js'),rotated]).status,0);assert(info(rotated).bounds[0][2]>info(rotated).bounds[0][3]);const r=job('ocr',[rotated],{dpi:144,language:'eng',autoRotate:true});const b=info(r.output).bounds[0];assert(b[2]<b[3],'Corrected output should be portrait');assert(page(r.output).lines.some(l=>l.text.includes('document')));});

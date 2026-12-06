@@ -118,6 +118,41 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
  if output.is_file()&&ext(output)=="pdf"{engine.request(json!({"action":"info","input":output,"password":if tool=="protect"{str_opt(options,"newPassword","")}else{""}}),cancel)?;}
  Ok(warnings)
 }
+pub fn run_isolated(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(Vec<String>,Vec<String>),String>{
+ validate(tool,inputs,options)?;cancelled(cancel)?;
+ if output.exists(){return Err("Output already exists. Choose a new name.".into())}
+ let parent=output.parent().ok_or("Invalid destination")?;
+ let workspace=TempDir::new_in(parent).map_err(|_|"Could not create private task workspace")?;
+ let target=workspace.path().join(output.file_name().ok_or("Invalid destination name")?);
+ let progress_path=workspace.path().join("progress.json");
+ let mut read=inputs.to_vec();
+ // HTML resources remain local and inside the explicitly scoped source folder.
+ for input in inputs{if matches!(ext(input).as_str(),"html"|"htm"){if let Some(dir)=input.parent(){read.push(dir.to_owned());}}}
+ let tick=std::cell::Cell::new(std::time::Instant::now());
+ let poll=||{if tick.get().elapsed()<std::time::Duration::from_millis(100){return}tick.set(std::time::Instant::now());if let Ok(file)=fs::File::open(&progress_path){use std::io::Read;let mut bytes=Vec::new();if file.take(4096).read_to_end(&mut bytes).is_ok(){if let Ok(value)=serde_json::from_slice::<Value>(&bytes){if let Some(p)=value["progress"].as_f64().filter(|p|p.is_finite()&&(0.0..=1.0).contains(p)){progress(p,"Processing locally");}}}}};
+ let result=engine.worker_progress(json!({"mode":"job","tool":tool,"inputs":inputs,"output":target,"options":options,"progress":progress_path}),&read.iter().map(PathBuf::as_path).collect::<Vec<_>>(),&[workspace.path()],cancel,&poll)?;
+ cancelled(cancel)?;validate_output_tree(&target,0)?;
+ // The parser reports warnings, never authoritative paths to publish.
+ let warnings=result["warnings"].as_array().ok_or("Invalid worker report")?.iter().map(|v|v.as_str().map(str::to_owned).ok_or("Invalid worker warning")).collect::<Result<Vec<_>,_>>()?;
+ publish_output(&target,output)?;Ok((vec![output.to_string_lossy().into()],warnings))
+}
+fn validate_output_tree(path:&Path,depth:usize)->Result<(),String>{
+ if depth>32{return Err("Output directory nesting exceeds limit".into())}
+ let meta=fs::symlink_metadata(path).map_err(|_|"Missing task output")?;
+ if meta.file_type().is_symlink(){return Err("Symbolic links are not valid task outputs".into())}
+ #[cfg(windows)]{use std::os::windows::fs::MetadataExt;if meta.file_attributes()&0x400!=0{return Err("Reparse points are not valid task outputs".into())}}
+ if meta.is_dir(){for entry in fs::read_dir(path).map_err(|_|"Unreadable task output")?{validate_output_tree(&entry.map_err(|_|"Unreadable task output")?.path(),depth+1)?;}}
+ else if !meta.is_file(){return Err("Invalid task output type".into())}Ok(())
+}
+fn publish_output(stage:&Path,output:&Path)->Result<(),String>{
+ let parent=output.parent().ok_or("Invalid destination")?;
+ if stage.is_file(){sync_staged_file(stage).map_err(|e|e.to_string())?;if fs::hard_link(stage,output).is_err(){let f=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(stage,f.path()).map_err(|e|e.to_string())?;f.as_file().sync_all().map_err(|e|e.to_string())?;f.persist_noclobber(output).map_err(|e|e.to_string())?;}}
+ else if stage.is_dir(){
+  #[cfg(target_os="macos")] {use std::os::unix::ffi::OsStrExt;let source=std::ffi::CString::new(stage.as_os_str().as_bytes()).map_err(|_|"Invalid output")?;let dest=std::ffi::CString::new(output.as_os_str().as_bytes()).map_err(|_|"Invalid output")?;if unsafe{libc::renamex_np(source.as_ptr(),dest.as_ptr(),libc::RENAME_EXCL)}!=0{return Err(std::io::Error::last_os_error().to_string())}}
+  #[cfg(windows)] {use std::os::windows::ffi::OsStrExt;let source:Vec<_>=stage.as_os_str().encode_wide().chain(Some(0)).collect();let dest:Vec<_>=output.as_os_str().encode_wide().chain(Some(0)).collect();if unsafe{windows_sys::Win32::Storage::FileSystem::MoveFileExW(source.as_ptr(),dest.as_ptr(),windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH)}==0{return Err(std::io::Error::last_os_error().to_string())}}
+  #[cfg(not(any(target_os="macos",windows)))] return Err("Atomic directory publication is unsupported on this platform".into());
+ }else{return Err("No output produced".into())}Ok(())
+}
 pub fn run(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(Vec<String>,Vec<String>),String>{
  validate(tool,inputs,options)?;cancelled(cancel)?;
  if output.exists(){return Err("Output already exists. Choose a new name.".into())}let parent=output.parent().ok_or("Invalid destination")?;if !parent.is_dir(){return Err("Destination folder does not exist".into())}

@@ -2,7 +2,7 @@
  import {safePreset} from './tool-presets';
  import {motion,surfaceTransition} from './motion';
  import {untrack,onDestroy} from 'svelte';
- import {invoke,convertFileSrc} from '@tauri-apps/api/core';
+ import {invoke} from '@tauri-apps/api/core';import {imageUrl} from './api';
  import {open,save} from '@tauri-apps/plugin-dialog';
  import {X,Plus,ArrowUp,ArrowDown,FileText,Eye,ArrowRight,FolderOpen,LockKeyhole,LoaderCircle} from 'lucide-svelte';
  import type {Tool,Language} from './types';import {api,native} from './api';
@@ -26,7 +26,7 @@
  async function detectWatermarks(){if(!files.length||busy)return;busy=true;localError='';const key=sourceSignature;try{const result=await invoke<NonNullable<typeof suggestions>>('watermark_suggestions',{input:files[0],password:options.password||''});if(key===sourceSignature)suggestions=result;}catch(e){localError=String(e);}finally{busy=false;}}
  function selectSuggestion(c:NonNullable<typeof suggestions>['candidates'][number]){watermarkKind=c.kind;options.watermarkText=c.text;options.watermarkImageHash=c.hash;options.watermarkRegion=c.region;preview=null;}
  $effect(()=>{sourceSignature;untrack(()=>{suggestions=null;options.watermarkRegion=null;});});
- async function findImages(){if(!files.length||busy)return;busy=true;localError='';const signature=sourceSignature;try{const result=await invoke<{bounds:number[];image:string;candidates:{id:number;rect:number[];hash:string}[]}>('watermark_candidates',{input:files[0],password:options.password||'',page:imagePage-1});if(signature===sourceSignature)imageSelection={...result,image:convertFileSrc(result.image)};}catch(e){localError=String(e);}finally{busy=false;}}
+ async function findImages(){if(!files.length||busy)return;busy=true;localError='';const signature=sourceSignature;try{const result=await invoke<{bounds:number[];image:string;candidates:{id:number;rect:number[];hash:string}[]}>('watermark_candidates',{input:files[0],password:options.password||'',page:imagePage-1});if(signature===sourceSignature)imageSelection={...result,image:imageUrl(result.image)};}catch(e){localError=String(e);}finally{busy=false;}}
  async function choose(){if(!native){localError=t('请在桌面应用中打开本地文件。','Open local files in the desktop application.');return;}const result=await open({multiple:tool.multiple||tool.id==='merge',filters:[{name:t('支持的文件','Supported files'),extensions:tool.input||['pdf']}]});if(result){const selected=Array.isArray(result)?result:[result];files=tool.multiple?[...new Set([...files,...selected])]:[...new Set(selected)];preview=null;}}
  function move(i:number,d:number){const a=[...files];[a[i],a[i+d]]=[a[i+d],a[i]];files=a;preview=null;}
  async function inspect(){if(busy)return;busy=true;previewError='';const key=signature;const request=++generation;try{const result=await api.preview(tool.id,[...files],$state.snapshot(options));if(request===generation&&key===signature)preview=result;}catch(e){if(request===generation&&key===signature)previewError=String(e);}finally{busy=false;}}

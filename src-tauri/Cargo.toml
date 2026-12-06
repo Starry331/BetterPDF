@@ -9,7 +9,7 @@ default-run = "bpdf"
 [build-dependencies]
 tauri-build = { version = "2.6", features = [] }
 [dependencies]
-tauri = { version = "2.11", features = ["protocol-asset"] }
+tauri = { version = "2.11", features = [] }
 tauri-plugin-dialog = "2.7"
 tauri-plugin-opener = "2.5"
 serde = { version = "1", features = ["derive"] }
@@ -31,7 +31,7 @@ rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+panic = "unwind"
 opt-level = "s"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -40,4 +40,4 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }

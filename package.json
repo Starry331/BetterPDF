@@ -16,7 +16,8 @@
     "test:engine": "node tests/engine.integration.mjs",
     "release:check": "python3 scripts/release-check.py",
     "bundle:dev": "python3 scripts/build-dev.py",
-    "test:ui": "node --test tests/*.test.mjs"
+    "test:ui": "node --test tests/*.test.mjs",
+    "prepare:worker": "python3 scripts/build-worker.py"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",

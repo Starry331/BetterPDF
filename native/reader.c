@@ -9,6 +9,19 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+static void save_print_pixels(fz_context *ctx,fz_pixmap *pix,const char *path){
+ int w=fz_pixmap_width(ctx,pix),h=fz_pixmap_height(ctx,pix),stride=fz_pixmap_stride(ctx,pix);
+ if(w<=0||h<=0||(double)w*h>40000000)fz_throw(ctx,FZ_ERROR_LIMIT,"Print page exceeds pixel budget");
+ unsigned char header[12]={'B','P','D','1'};
+ for(int i=0;i<4;i++){header[4+i]=(unsigned)w>>(8*i);header[8+i]=(unsigned)h>>(8*i);}
+ fz_output *out=NULL;unsigned char *row=NULL;fz_var(out);fz_var(row);
+ fz_try(ctx){
+  size_t length=((size_t)w*3+3)&~(size_t)3;row=fz_calloc(ctx,1,length);out=fz_new_output_with_path(ctx,path,0);
+  fz_write_data(ctx,out,header,sizeof(header));unsigned char *samples=fz_pixmap_samples(ctx,pix);
+  for(int y=0;y<h;y++){for(int x=0;x<w;x++){unsigned char *a=samples+(size_t)y*stride+x*3;row[x*3]=a[2];row[x*3+1]=a[1];row[x*3+2]=a[0];}fz_write_data(ctx,out,row,length);}
+  fz_close_output(ctx,out);
+ }fz_always(ctx){fz_drop_output(ctx,out);fz_free(ctx,row);}fz_catch(ctx){fz_rethrow(ctx);}
+}
 int bpdf_render(const char *input,const char *password,int index,float scale,const char *output,char *error,size_t error_len){
  fz_context *ctx=fz_new_context(NULL,NULL,64*1024*1024);
  if(!ctx){snprintf(error,error_len,"Cannot allocate PDF context");return 1;}
@@ -19,8 +32,10 @@ int bpdf_render(const char *input,const char *password,int index,float scale,con
   if(fz_needs_password(ctx,doc)&&!fz_authenticate_password(ctx,doc,password))fz_throw(ctx,FZ_ERROR_ARGUMENT,"PASSWORD_REQUIRED");
   if(index<0||index>=fz_count_pages(ctx,doc)||!isfinite(scale)||scale<.1||scale>4)fz_throw(ctx,FZ_ERROR_ARGUMENT,"Invalid page or scale");
   page=fz_load_page(ctx,doc,index);fz_rect b=fz_bound_page(ctx,page);double pixels=(b.x1-b.x0)*(b.y1-b.y0)*scale*scale;
-  if(!isfinite(pixels)||pixels>40000000)fz_throw(ctx,FZ_ERROR_LIMIT,"Page exceeds render memory limit; reduce zoom");
-  pix=fz_new_pixmap_from_page(ctx,page,fz_scale(scale,scale),fz_device_rgb(ctx),0);fz_save_pixmap_as_png(ctx,pix,output);
+  int print_pixels=strlen(output)>4&&!strcmp(output+strlen(output)-4,".bpd");
+  if(print_pixels&&isfinite(pixels)&&pixels>39000000){scale*=sqrt(39000000/pixels);pixels=(b.x1-b.x0)*(b.y1-b.y0)*scale*scale;}
+  if(!isfinite(pixels)||pixels<=0||pixels>40000000)fz_throw(ctx,FZ_ERROR_LIMIT,"Page exceeds render memory limit; reduce zoom");
+  pix=fz_new_pixmap_from_page(ctx,page,fz_scale(scale,scale),fz_device_rgb(ctx),0);if(print_pixels)save_print_pixels(ctx,pix,output);else fz_save_pixmap_as_png(ctx,pix,output);
  }
  fz_always(ctx){fz_drop_pixmap(ctx,pix);fz_drop_page(ctx,page);fz_drop_document(ctx,doc);}
  fz_catch(ctx){snprintf(error,error_len,"%s",fz_caught_message(ctx));result=1;}

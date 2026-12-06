@@ -1,13 +1,41 @@
+#[cfg(windows)]
+#[path="windows_sandbox.rs"]
+mod windows_sandbox;
 use serde_json::{Value,json};
 use std::{fs,io::{Read,Seek,SeekFrom},path::{Path,PathBuf},process::{Command,Stdio},sync::{Arc,atomic::{AtomicBool,Ordering}},thread,time::{Duration,Instant}};
 use tempfile::NamedTempFile;
 
 #[derive(Clone)]
-pub struct Engine { pub resources:PathBuf }
+pub struct Engine { pub resources:PathBuf, contained:bool }
 pub type Cancel = Arc<AtomicBool>;
 pub fn fresh_cancel()->Cancel{Arc::new(AtomicBool::new(false))}
 pub fn cancelled(c:&Cancel)->Result<(),String>{if c.load(Ordering::Relaxed){Err("CANCELLED".into())}else{Ok(())}}
 impl Engine {
+ pub fn new(resources:PathBuf)->Self{Self{resources,contained:false}}
+ pub fn inside_worker(resources:PathBuf)->Result<Self,String>{
+  #[cfg(target_os="macos")] {
+   unsafe extern "C" {fn sandbox_check(pid:libc::pid_t,operation:*const libc::c_char,filter:libc::c_int,...)->libc::c_int;}
+   if unsafe{sandbox_check(libc::getpid(),std::ptr::null(),0)}<=0{return Err("Document worker requires an OS sandbox".into())}
+  }
+  #[cfg(windows)] if !windows_sandbox::inside_container()?{return Err("Document worker requires an AppContainer".into())}
+  #[cfg(not(any(target_os="macos",windows)))] return Err("Unsupported worker platform".into());
+  Ok(Self{resources,contained:true})
+ }
+
+ pub fn worker(&self,request:Value,reads:&[&Path],writes:&[&Path],cancel:&Cancel)->Result<Value,String>{self.worker_progress(request,reads,writes,cancel,&||{})}
+ pub fn worker_progress(&self,request:Value,reads:&[&Path],writes:&[&Path],cancel:&Cancel,poll:&dyn Fn())->Result<Value,String>{
+  let file=NamedTempFile::new().map_err(|_|"Could not stage worker request")?;
+  let bytes=serde_json::to_vec(&request).map_err(|_|"Invalid worker request")?;
+  if bytes.len()>1024*1024{return Err("Worker request exceeds limit".into())}
+  fs::write(file.path(),bytes).map_err(|_|"Could not stage worker request")?;
+  let mut inputs=reads.to_vec();inputs.push(file.path());
+  let mut command=self.command("bpdf-worker",&inputs,writes)?;
+  command.arg(file.path()).env("BPDF_RESOURCES",&self.resources);
+  let output=self.execute_progress(command,cancel,1800,poll)?;
+  let result=output.lines().rev().find_map(|line|line.strip_prefix("BPDF_RESULT:")).ok_or("Document worker returned no result")?;
+  let value:Value=serde_json::from_str(result).map_err(|_|"Invalid document worker response")?;
+  if value["ok"]==true{Ok(value["result"].clone())}else{Err(value["error"].as_str().unwrap_or("Document worker failed").into())}
+ }
  pub fn tool(&self,name:&str)->Result<PathBuf,String>{
   let exe=if cfg!(windows){format!("{name}.exe")}else{name.to_string()};
   let mut candidates=vec![self.resources.join("runtime/bin").join(&exe)];
@@ -21,11 +49,12 @@ impl Engine {
   c.env("TESSDATA_PREFIX",self.resources.join("runtime/tessdata"));c.env("GS_LIB",std::env::join_paths([self.resources.join("runtime/ghostscript/Resource/Init"),self.resources.join("runtime/ghostscript/lib"),self.resources.join("runtime/ghostscript/Resource/Font"),self.resources.join("runtime/ghostscript/fonts")]).map_err(|e|e.to_string())?);c.env("OMP_THREAD_LIMIT","2");
   #[cfg(target_os="macos")]
   if name=="soffice"{let fonts=self.resources.join("runtime/office/Contents/Resources/fontconfig");c.env("FONTCONFIG_FILE",fonts.join("fonts.conf")).env("FONTCONFIG_PATH",fonts);}
-  #[cfg(unix)] {use std::os::unix::process::CommandExt;c.process_group(0);}
+  #[cfg(unix)] {use std::os::unix::process::CommandExt;if !self.contained{c.process_group(0);}}
   #[cfg(windows)]{use std::os::windows::process::CommandExt;c.creation_flags(0x08000000);}
   Ok(c)
  }
- pub fn execute(&self,mut cmd:Command,cancel:&Cancel,timeout:u64)->Result<String,String>{
+ pub fn execute(&self,cmd:Command,cancel:&Cancel,timeout:u64)->Result<String,String>{self.execute_progress(cmd,cancel,timeout,&||{})}
+ pub fn execute_progress(&self,mut cmd:Command,cancel:&Cancel,timeout:u64,poll:&dyn Fn())->Result<String,String>{
   cancelled(cancel)?;let mut out=NamedTempFile::new().map_err(|e|e.to_string())?;let mut err=NamedTempFile::new().map_err(|e|e.to_string())?;
   let private_temp=tempfile::tempdir().map_err(|e|e.to_string())?;
   harden_worker_environment(&mut cmd);
@@ -37,25 +66,34 @@ impl Engine {
    cmd.current_dir(private_temp.path());
   }
   #[cfg(target_os="macos")]
-  if cmd.get_envs().any(|(key,_)|key=="BPDF_SCOPE_READ"){
-   let scope=|name:&str|->Vec<PathBuf>{cmd.get_envs().find(|(key,_)|*key==name).and_then(|(_,v)|v).and_then(|v|v.to_str()).and_then(|v|serde_json::from_str(v).ok()).unwrap_or_default()};
-   let read=scope("BPDF_SCOPE_READ");let mut write=scope("BPDF_SCOPE_WRITE");write.extend([out.path().to_owned(),err.path().to_owned(),private_temp.path().to_owned()]);
+  if !self.contained&&cmd.get_envs().any(|(key,_)|key=="BPDF_SCOPE_READ"){
+   let scope=|name:&str|->Result<Vec<PathBuf>,String>{let value=cmd.get_envs().find(|(key,_)|*key==name).and_then(|(_,v)|v).and_then(|v|v.to_str()).ok_or("Missing worker scope")?;serde_json::from_str(value).map_err(|_|"Invalid worker scope".into())};
+   let read=scope("BPDF_SCOPE_READ")?;let mut write=scope("BPDF_SCOPE_WRITE")?;write.extend([out.path().to_owned(),err.path().to_owned(),private_temp.path().to_owned()]);
    let profile=sandbox_profile(&self.resources,&read,&write)?;
    let mut wrapped=Command::new("/usr/bin/sandbox-exec");wrapped.args(["-p",&profile]).arg(cmd.get_program()).args(cmd.get_args());
    for(key,value)in cmd.get_envs(){if key=="BPDF_SCOPE_READ"||key=="BPDF_SCOPE_WRITE"{continue}if let Some(value)=value{wrapped.env(key,value);}else{wrapped.env_remove(key);}}
    if let Some(dir)=cmd.get_current_dir(){wrapped.current_dir(dir);}
    use std::os::unix::process::CommandExt;wrapped.process_group(0);cmd=wrapped;
   }
-  cmd.env_remove("BPDF_SCOPE_READ").env_remove("BPDF_SCOPE_WRITE").env("TEMP",private_temp.path()).env("TMP",private_temp.path()).env("TMPDIR",private_temp.path()).env("XDG_CACHE_HOME",private_temp.path());
+  #[cfg(windows)]
+  let scope:Option<(Vec<PathBuf>,Vec<PathBuf>)>=if cmd.get_envs().any(|(key,_)|key=="BPDF_SCOPE_READ"){
+   let read_scope=|name:&str|->Result<Vec<PathBuf>,String>{let value=cmd.get_envs().find(|(key,_)|*key==name).and_then(|(_,value)|value).and_then(|v|v.to_str()).ok_or("Missing worker scope")?;serde_json::from_str(value).map_err(|_|"Invalid worker scope".into())};
+   Some((read_scope("BPDF_SCOPE_READ")?,read_scope("BPDF_SCOPE_WRITE")?))
+  }else{None};
+  cmd.env_remove("BPDF_SCOPE_READ").env_remove("BPDF_SCOPE_WRITE").env("TEMP",private_temp.path()).env("TMP",private_temp.path()).env("TMPDIR",private_temp.path()).env("XDG_CACHE_HOME",private_temp.path()).env("HOME",private_temp.path()).env("USERPROFILE",private_temp.path()).env("APPDATA",private_temp.path()).env("LOCALAPPDATA",private_temp.path());
   cmd.stdin(Stdio::null()).stdout(out.reopen().map_err(|e|e.to_string())?).stderr(err.reopen().map_err(|e|e.to_string())?);
   #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000004);}
-  #[cfg(unix)] {use std::os::unix::process::CommandExt;cmd.process_group(0);}
-  let mut child=WorkerProcess(cmd.spawn().map_err(|e|e.to_string())?);
+  #[cfg(unix)] {use std::os::unix::process::CommandExt;if !self.contained{cmd.process_group(0);}}
+  #[cfg(not(windows))]
+  let process=cmd.spawn().map_err(|e|e.to_string())?;
+  #[cfg(windows)]
+  let process=windows_sandbox::spawn(&cmd,&self.resources,scope.as_ref().map(|(r,w)|(r.as_slice(),w.as_slice())),out.as_file(),err.as_file(),private_temp.path())?;
+  let mut child=WorkerProcess(process,!self.contained);
   #[cfg(windows)]
   let _job=match windows_job::Job::attach(&child){Ok(job)=>job,Err(error)=>{let _=child.kill();let _=child.wait();return Err(error)}};
   let started=Instant::now();
-  let status=loop{let output_exceeded=out.as_file().metadata().map(|m|m.len()>32*1024*1024).unwrap_or(false)||err.as_file().metadata().map(|m|m.len()>8*1024*1024).unwrap_or(false);if cancel.load(Ordering::Relaxed)||started.elapsed().as_secs()>timeout||output_exceeded{
-   #[cfg(unix)] unsafe {libc::kill(-(child.id() as i32),libc::SIGKILL);}
+  let status=loop{poll();let output_exceeded=out.as_file().metadata().map(|m|m.len()>32*1024*1024).unwrap_or(false)||err.as_file().metadata().map(|m|m.len()>8*1024*1024).unwrap_or(false);if cancel.load(Ordering::Relaxed)||started.elapsed().as_secs()>timeout||output_exceeded{
+   #[cfg(unix)] unsafe {if !self.contained{libc::kill(-(child.id() as i32),libc::SIGKILL);}}
    #[cfg(windows)] _job.terminate();
    let _=child.kill();let _=child.wait();return Err(if cancel.load(Ordering::Relaxed){"CANCELLED"}else if output_exceeded{"Component output exceeded safety limit"}else{"Operation timed out"}.into());
   }if let Some(s)=child.try_wait().map_err(|e|e.to_string())?{break s;}thread::sleep(worker_poll_interval(started.elapsed()));};
@@ -88,17 +126,23 @@ impl Engine {
 
 // Every return path (including I/O errors) must reap the worker. Unix workers
 // always have a private process group; Windows additionally owns a Job Object.
-struct WorkerProcess(std::process::Child);
-impl std::ops::Deref for WorkerProcess{type Target=std::process::Child;fn deref(&self)->&Self::Target{&self.0}}
+#[cfg(windows)]type Child=windows_sandbox::Process;
+#[cfg(not(windows))]type Child=std::process::Child;
+struct WorkerProcess(Child,bool);
+impl std::ops::Deref for WorkerProcess{type Target=Child;fn deref(&self)->&Self::Target{&self.0}}
 impl std::ops::DerefMut for WorkerProcess{fn deref_mut(&mut self)->&mut Self::Target{&mut self.0}}
 impl Drop for WorkerProcess{fn drop(&mut self){
- #[cfg(unix)] unsafe{libc::kill(-(self.0.id() as i32),libc::SIGKILL);}
+ #[cfg(unix)] unsafe{if self.1{libc::kill(-(self.0.id() as i32),libc::SIGKILL);}}
  let _=self.0.kill();let _=self.0.wait();
 }}
 
 // Keep worker configuration under application control, including when BPDF is
 // launched from a shell with interpreter or dynamic-loader overrides.
 fn harden_worker_environment(cmd:&mut Command) {
+ // A document parser has no reason to inherit API keys, proxy credentials or
+ // shell startup configuration. Explicit application-owned overrides survive.
+ let explicit:std::collections::HashSet<_>=cmd.get_envs().map(|(key,_)|key.to_string_lossy().to_uppercase()).collect();
+ for(key,_)in std::env::vars_os(){let upper=key.to_string_lossy().to_uppercase();if !explicit.contains(&upper)&&!matches!(upper.as_str(),"SYSTEMROOT"|"WINDIR"|"LANG"|"LC_ALL"|"TZ"){cmd.env_remove(key);}}
  for key in ["LD_PRELOAD","LD_LIBRARY_PATH","DYLD_INSERT_LIBRARIES","DYLD_LIBRARY_PATH","DYLD_FRAMEWORK_PATH","DYLD_FALLBACK_LIBRARY_PATH","GS_OPTIONS","GS_FONTPATH","PYTHONPATH","PYTHONHOME","PYTHONSTARTUP","UNO_PATH","URE_BOOTSTRAP"] {
   cmd.env_remove(key);
  }
@@ -116,7 +160,17 @@ fn sandbox_profile(resources:&Path,read:&[PathBuf],write:&[PathBuf])->Result<Str
   let kind=if resolved.is_dir(){"subpath"}else{"literal"};
   Ok(format!("({kind} {})",serde_json::to_string(&resolved.to_string_lossy()).map_err(|e|e.to_string())?))
  }
- let mut profile=String::from("(version 1)(allow default)(deny network*)(deny file-read-data)(deny file-write*)(allow file-read-data (literal \"/\") (subpath \"/System\") (subpath \"/usr\") (subpath \"/Library/Fonts\") (subpath \"/dev\") (subpath \"/private/etc\"))(allow file-write-data (literal \"/dev/null\"))");
+ let mut profile=String::from(r#"(version 1)(deny default)
+ (allow file-read-metadata)(allow sysctl-read)(allow process-fork)
+ (allow process-info* (target self))(allow signal (target same-sandbox))
+ (allow mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.FontObjectsServer") (global-name "com.apple.system.logger"))
+ (allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
+ (allow file-read-data (literal "/") (subpath "/System") (subpath "/usr/lib") (subpath "/Library/Fonts") (subpath "/dev") (subpath "/private/etc"))
+ (allow file-write-data (literal "/dev/null"))
+ (allow file-ioctl (subpath "/dev"))
+ "#);
+ profile+=&format!("(allow process-exec {})",rule(resources)?);
+
  let mut inputs=vec![resources.to_owned()];inputs.extend_from_slice(read);inputs.extend_from_slice(write);
  if let Some(home)=std::env::var_os("HOME"){let fonts=PathBuf::from(home).join("Library/Fonts");if fonts.exists(){inputs.push(fonts);}}
  for path in inputs{profile+=&format!("(allow file-read-data {})",rule(&path)?);let mut parent=path.parent();while let Some(dir)=parent{if let Ok(dir)=dir.canonicalize(){profile+=&format!("(allow file-read-data (literal {}))",serde_json::to_string(&dir.to_string_lossy()).map_err(|e|e.to_string())?);}parent=dir.parent();}}
@@ -139,14 +193,14 @@ mod process_tests {
  fn early_return_reaps_worker() {
   use std::os::unix::process::CommandExt;
   let mut command=Command::new("/bin/sleep");command.arg("30").process_group(0);
-  let child=WorkerProcess(command.spawn().unwrap());let pid=child.id() as i32;
+  let child=WorkerProcess(command.spawn().unwrap(),true);let pid=child.id() as i32;
   drop(child);
   let mut status=0;assert_eq!(unsafe{libc::waitpid(pid,&mut status,libc::WNOHANG)},-1);
   assert_eq!(std::io::Error::last_os_error().raw_os_error(),Some(libc::ECHILD));
  }
  #[test]
  fn worker_crash_is_reported_and_next_request_succeeds() {
-  let engine=Engine{resources:PathBuf::new()};let cancel=fresh_cancel();
+  let engine=Engine::new(PathBuf::new());let cancel=fresh_cancel();
   let mut command=Command::new("/bin/sh");command.args(["-c","kill -KILL $$"]);
   assert!(engine.execute(command,&cancel,5).unwrap_err().contains("Component failed"));
   let mut healthy=Command::new("/usr/bin/printf");healthy.arg("ready");
@@ -155,7 +209,7 @@ mod process_tests {
  #[test]
  fn cancellation_stops_running_process_promptly() {
   use std::os::unix::process::CommandExt;
-  let engine=Engine{resources:PathBuf::new()};let cancel=fresh_cancel();let signal=cancel.clone();
+  let engine=Engine::new(PathBuf::new());let cancel=fresh_cancel();let signal=cancel.clone();
   let thread=thread::spawn(move||{thread::sleep(Duration::from_millis(120));signal.store(true,Ordering::Relaxed);});
   let mut command=Command::new("/bin/sleep");command.arg("30").process_group(0);let start=Instant::now();
   assert_eq!(engine.execute(command,&cancel,60).unwrap_err(),"CANCELLED");assert!(start.elapsed()<Duration::from_secs(3));thread.join().unwrap();
@@ -168,7 +222,7 @@ mod isolation_tests {
  #[test]
  #[ignore = "requires bundled native runtime; run explicitly in native validation"]
  fn worker_cannot_read_unselected_files_or_follow_escaping_symlinks() {
-  let engine=Engine{resources:PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")};
+  let engine=Engine::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"));
   let allowed=tempfile::tempdir().unwrap();let outside=tempfile::tempdir().unwrap();
   let secret=outside.path().join("unselected.txt");fs::write(&secret,"unselected content").unwrap();
   let link=allowed.path().join("escape.txt");std::os::unix::fs::symlink(&secret,&link).unwrap();
@@ -192,7 +246,8 @@ mod isolation_tests {
 // leave soffice.bin or OCR children behind. This is not a filesystem sandbox.
 #[cfg(windows)]
 mod windows_job {
- use std::{mem::size_of,os::windows::io::AsRawHandle,process::Child};
+ use std::{mem::size_of,os::windows::io::AsRawHandle};
+ use super::windows_sandbox::Process as Child;
  use windows_sys::Win32::{Foundation::{CloseHandle,HANDLE,INVALID_HANDLE_VALUE},System::{JobObjects::*,Diagnostics::ToolHelp::*,Threading::{OpenThread,ResumeThread,THREAD_SUSPEND_RESUME}}};
  pub struct Job(HANDLE);
  impl Job {
@@ -230,8 +285,37 @@ mod windows_job {
 mod windows_process_tests {
  use super::*;
  #[test]
+ #[ignore = "launched by filesystem_and_network_are_denied"]
+ fn isolated_probe(){
+  if std::env::var_os("BPDF_PROBE_SELECTED").is_none(){return}
+  assert!(windows_sandbox::inside_container().unwrap());
+  let selected=std::env::var_os("BPDF_PROBE_SELECTED").unwrap();
+  let forbidden=std::env::var_os("BPDF_PROBE_FORBIDDEN").unwrap();
+  let output=std::env::var_os("BPDF_PROBE_OUTPUT").unwrap();
+  assert_eq!(fs::read(selected).unwrap(),b"selected");
+  assert_eq!(fs::read(&forbidden).unwrap_err().kind(),std::io::ErrorKind::PermissionDenied);
+  assert!(fs::write(&forbidden,b"changed").is_err());
+  fs::write(output,b"isolated output").unwrap();
+  let address=std::env::var("BPDF_PROBE_ADDRESS").unwrap().parse().unwrap();
+  let error=std::net::TcpStream::connect_timeout(&address,Duration::from_secs(1)).unwrap_err();
+  assert_eq!(error.kind(),std::io::ErrorKind::PermissionDenied);
+ }
+ #[test]
+ fn filesystem_and_network_are_denied(){
+  let temp=tempfile::tempdir().unwrap();let resources=temp.path().join("resources");fs::create_dir_all(resources.join("runtime/bin")).unwrap();
+  let executable=resources.join("runtime/bin/probe.exe");fs::copy(std::env::current_exe().unwrap(),&executable).unwrap();
+  let selected=temp.path().join("selected.txt");let forbidden=temp.path().join("private.txt");let output=temp.path().join("output.txt");
+  fs::write(&selected,b"selected").unwrap();fs::write(&forbidden,b"private").unwrap();
+  let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let engine=Engine::new(resources);let mut command=engine.command("probe",&[&selected],&[&output]).unwrap();
+  command.args(["--exact","engine::windows_process_tests::isolated_probe","--ignored","--nocapture"]);
+  command.env("BPDF_PROBE_SELECTED",&selected).env("BPDF_PROBE_FORBIDDEN",&forbidden).env("BPDF_PROBE_OUTPUT",&output).env("BPDF_PROBE_ADDRESS",listener.local_addr().unwrap().to_string());
+  let result=engine.execute(command,&fresh_cancel(),30).unwrap();assert!(result.contains("1 passed"),"{result}");
+  assert_eq!(fs::read(output).unwrap(),b"isolated output");assert_eq!(fs::read(forbidden).unwrap(),b"private");
+ }
+ #[test]
  fn cancellation_and_crash_leave_the_engine_usable(){
-  let engine=Engine{resources:PathBuf::new()};let signal=fresh_cancel();let cancel=signal.clone();
+  let engine=Engine::new(PathBuf::new());let signal=fresh_cancel();let cancel=signal.clone();
   let thread=thread::spawn(move||{thread::sleep(Duration::from_millis(150));signal.store(true,Ordering::Relaxed);});
   let mut sleeping=Command::new("powershell.exe");sleeping.args(["-NoProfile","-NonInteractive","-Command","Start-Sleep -Seconds 30"]);
   let start=Instant::now();assert_eq!(engine.execute(sleeping,&cancel,60).unwrap_err(),"CANCELLED");assert!(start.elapsed()<Duration::from_secs(5));thread.join().unwrap();

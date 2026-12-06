@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod office;mod native_icon;mod native_menu;mod collaboration;mod engine;mod documents;mod jobs;mod export;mod caj;
+mod printing;mod scheduler;mod images;mod lan_control;mod operations;mod office;mod native_icon;mod native_menu;mod collaboration;mod engine;mod documents;mod jobs;mod export;mod caj;
 use engine::{Engine,Cancel,fresh_cancel};
 use documents::{Session,SessionView};
 use jobs::Task;
@@ -8,21 +8,44 @@ use serde_json::{Value,json};
 use std::{collections::HashMap,path::PathBuf,sync::{Arc,mpsc,atomic::Ordering}};
 use tauri::{Manager,Emitter,State};
 struct Job{id:String,tool:String,inputs:Vec<PathBuf>,output:PathBuf,options:Value,cancel:Cancel}
-struct AppState{hosts:Mutex<HashMap<String,collaboration::Host>>,clients:Mutex<HashMap<String,Arc<Mutex<collaboration::Client>>>>,engine:Engine,cache:PathBuf,docs:Mutex<HashMap<String,Arc<Mutex<Session>>>>,tasks:Arc<Mutex<Vec<Task>>>,cancels:Mutex<HashMap<String,Cancel>>,queue:mpsc::Sender<Job>}
+struct AppState{scheduler:scheduler::Scheduler,images:Arc<images::Images>,client_connections:Mutex<HashMap<String,lan_control::Connections>>,operations:operations::Operations,hosts:Mutex<HashMap<String,collaboration::Host>>,clients:Mutex<HashMap<String,Arc<Mutex<collaboration::Client>>>>,engine:Engine,cache:PathBuf,docs:Mutex<HashMap<String,Arc<Mutex<Session>>>>,tasks:Arc<Mutex<Vec<Task>>>,cancels:Mutex<HashMap<String,Cancel>>,queue:mpsc::Sender<Job>}
 fn doc(state:&AppState,id:&str)->Result<Arc<Mutex<Session>>,String>{state.docs.lock().get(id).cloned().ok_or_else(||"Document is closed".into())}
+fn expose_document_image(state:&AppState,id:&str,path:&std::path::Path)->Result<String,String>{
+ let documents=state.docs.lock();if !documents.contains_key(id){return Err("Document is closed".into())}state.images.register(&state.cache,path,id)
+}
+fn expose_tool_image(state:&AppState,value:&mut Value)->Result<(),String>{
+ if let Some(path)=value["image"].as_str(){let token=state.images.register(&state.cache,&PathBuf::from(path),"tools")?;value["image"]=json!(token);}Ok(())
+}
 async fn blocking<T:Send+'static>(f:impl FnOnce()->Result<T,String>+Send+'static)->Result<T,String>{tauri::async_runtime::spawn_blocking(f).await.map_err(|e|e.to_string())?}
 #[tauri::command]
-async fn open_document(state:State<'_,AppState>,path:String,password:String)->Result<SessionView,String>{let engine=state.engine.clone();let cache=state.cache.clone();let session=blocking(move||Session::open(&engine,&cache,&PathBuf::from(path),password)).await?;let view=session.view.clone();state.docs.lock().insert(view.id.clone(),Arc::new(Mutex::new(session)));Ok(view)}
-#[tauri::command]async fn office_content(state:State<'_,AppState>,id:String,offset:usize,query:String,part:String)->Result<office::Page,String>{let d=doc(&state,&id)?;blocking(move||d.lock().office_page(offset,&query,&part)).await}
-#[tauri::command]async fn edit_office(state:State<'_,AppState>,id:String,item:usize,text:String,kind:String,style:Value,revision:u64)->Result<SessionView,String>{let d=doc(&state,&id)?;let engine=state.engine.clone();let cancel=fresh_cancel();{let mut cancels=state.cancels.lock();if cancels.contains_key(&id){return Err("An Office edit is already running".into())}cancels.insert(id.clone(),cancel.clone());}let result=blocking(move||d.lock().office_edit(&engine,item,&text,&kind,&style,revision,&cancel)).await;state.cancels.lock().remove(&id);result}
-#[tauri::command]fn close_document(state:State<AppState>,id:String){state.hosts.lock().remove(&id);state.clients.lock().remove(&id);state.docs.lock().remove(&id);}
-#[tauri::command]async fn render_page(state:State<'_,AppState>,id:String,page:usize,scale:f64)->Result<String,String>{let doc=doc(&state,&id)?;let engine=state.engine.clone();blocking(move||doc.lock().render(&engine,page,scale).map(|p|p.to_string_lossy().into())).await}
-#[tauri::command]async fn page_data(state:State<'_,AppState>,id:String,page:usize,include_chars:Option<bool>)->Result<Value,String>{let doc=doc(&state,&id)?;let engine=state.engine.clone();blocking(move||{let d=doc.lock();if page>=d.view.pages{return Err("Invalid page".into())}engine.request(json!({"action":"page","input":d.current(),"password":d.password,"page":page,"includeChars":include_chars.unwrap_or(false)}),&fresh_cancel())}).await}
-#[tauri::command]async fn search_document(state:State<'_,AppState>,id:String,query:String)->Result<Value,String>{if query.is_empty()||query.len()>1000{return Err("Enter a search phrase".into())}let doc=doc(&state,&id)?;let engine=state.engine.clone();let (path,password)={let d=doc.lock();(d.current().to_path_buf(),d.password.clone())};blocking(move||engine.request(json!({"action":"search","input":path,"password":password,"query":query}),&fresh_cancel())).await}
-#[tauri::command]async fn preview_edit(state:State<'_,AppState>,id:String,edit:Value,revision:u64)->Result<String,String>{let d=doc(&state,&id)?;let engine=state.engine.clone();blocking(move||{let session=d.lock();if revision!=session.view.revision{return Err("Document changed. Select the content again before previewing.".into())}session.preview_edit(&engine,edit)}).await}
+async fn open_document(state:State<'_,AppState>,path:String,password:String)->Result<SessionView,String>{let engine=state.engine.clone();let cache=state.cache.clone();let session=blocking(move||Session::open(&engine,&cache,&PathBuf::from(path),password)).await?;let view=session.view.clone();state.operations.open(&view.id);state.docs.lock().insert(view.id.clone(),Arc::new(Mutex::new(session)));Ok(view)}
+#[tauri::command]async fn office_content(state:State<'_,AppState>,id:String,offset:usize,query:String,part:String)->Result<Value,String>{
+ let d=doc(&state,&id)?;let engine=state.engine.clone();let operation=state.operations.begin(&id,None)?;
+ blocking(move||{let snapshot=d.lock().snapshot(None)?;let source=snapshot.office.as_ref().ok_or("Not an Office document")?;let result=engine.worker(json!({"mode":"office_page","input":source,"offset":offset,"query":query,"part":part}),&[source],&[],&operation.cancel)?;operation.check()?;Ok(result)}).await
+}
+#[tauri::command]async fn edit_office(state:State<'_,AppState>,id:String,item:usize,text:String,kind:String,style:Value,revision:u64)->Result<SessionView,String>{let d=doc(&state,&id)?;let operation=state.operations.begin(&id,None)?;let engine=state.engine.clone();let cancel=operation.cancel.clone();{let mut cancels=state.cancels.lock();if cancels.contains_key(&id){return Err("An Office edit is already running".into())}cancels.insert(id.clone(),cancel.clone());}let result=blocking(move||{let view=documents::apply_office(&d,&engine,item,&text,&kind,&style,revision,&cancel)?;operation.check()?;Ok(view)}).await;state.cancels.lock().remove(&id);result}
+#[tauri::command]fn close_document(state:State<AppState>,id:String){state.operations.close(&id);state.hosts.lock().remove(&id);if let Some(c)=state.client_connections.lock().remove(&id){c.close();}state.clients.lock().remove(&id);state.docs.lock().remove(&id);state.images.close(&id);}
+#[tauri::command]fn cancel_request(state:State<AppState>,request_id:String){state.operations.cancel(&request_id);}
+#[tauri::command]async fn render_page(state:State<'_,AppState>,id:String,page:usize,scale:f64,revision:Option<u64>,thumbnail:Option<bool>,request_id:Option<String>)->Result<String,String>{
+ let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();
+ let scheduler=state.scheduler.clone();let path=blocking(move||{let _permit=scheduler.acquire(scheduler::Lane::Render,thumbnail.unwrap_or(false),&operation.cancel)?;let snapshot=d.lock().snapshot(revision)?;let path=snapshot.render(&engine,page,scale,&operation.cancel)?;operation.check()?;Ok(path)}).await?;expose_document_image(&state,&id,&path)
+}
+#[tauri::command]async fn page_data(state:State<'_,AppState>,id:String,page:usize,include_chars:Option<bool>,revision:Option<u64>,request_id:Option<String>)->Result<Value,String>{
+ let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();
+ let scheduler=state.scheduler.clone();blocking(move||{let _permit=scheduler.acquire(scheduler::Lane::Text,false,&operation.cancel)?;let s=d.lock().snapshot(revision)?;if page>=s.view.pages{return Err("Invalid page".into())}let data=engine.request(json!({"action":"page","input":s.path,"password":s.password,"page":page,"includeChars":include_chars.unwrap_or(false)}),&operation.cancel)?;operation.check()?;Ok(data)}).await
+}
+#[tauri::command]async fn search_document(state:State<'_,AppState>,id:String,query:String,revision:Option<u64>,request_id:Option<String>)->Result<Value,String>{
+ if query.is_empty()||query.len()>1000{return Err("Enter a search phrase".into())}
+ let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();
+ let scheduler=state.scheduler.clone();blocking(move||{let _permit=scheduler.acquire(scheduler::Lane::Text,false,&operation.cancel)?;let s=d.lock().snapshot(revision)?;let data=engine.request(json!({"action":"search","input":s.path,"password":s.password,"query":query}),&operation.cancel)?;operation.check()?;Ok(data)}).await
+}
+#[tauri::command]async fn preview_edit(state:State<'_,AppState>,id:String,edit:Value,revision:u64,request_id:Option<String>)->Result<String,String>{
+ let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();
+ let path=blocking(move||{let snapshot=d.lock().snapshot(Some(revision))?;let image=snapshot.preview_edit(&engine,edit,&operation.cancel)?;operation.check()?;Ok(image)}).await?;expose_document_image(&state,&id,&PathBuf::from(path))
+}
 #[tauri::command]async fn edit_document(state:State<'_,AppState>,id:String,edit:Value,expected_revision:Option<u64>)->Result<SessionView,String>{
- let document=doc(&state,&id)?;let engine=state.engine.clone();let client=state.clients.lock().get(&id).cloned();let cache=state.cache.clone();
- blocking(move||{if let Some(client)=client{let mut client=client.lock();let base=expected_revision.ok_or("Missing revision")?;let snapshot=client.exchange(Some((edit,base)),&cache)?.ok_or("Missing edited snapshot")?;let result=document.lock().adopt(&engine,&snapshot.path,snapshot.name,snapshot.revision);let _=std::fs::remove_file(&snapshot.path);if result.is_ok(){client.accepted(snapshot.revision);}result}else{let mut d=document.lock();if let Some(expected)=expected_revision{if !d.can_apply(&edit,expected){return Err("COLLAB_CONFLICT: document changed; refresh before editing".into())}}d.edit(&engine,edit)}}).await
+ let document=doc(&state,&id)?;let operation=state.operations.begin(&id,None)?;let engine=state.engine.clone();let client=state.clients.lock().get(&id).cloned();let cache=state.cache.clone();
+ blocking(move||{if let Some(client)=client{let mut client=client.lock();let base=expected_revision.ok_or("Missing revision")?;let snapshot=client.exchange(Some((edit,base)),&cache)?.ok_or("Missing edited snapshot")?;let result=document.lock().adopt(&engine,&snapshot.path,snapshot.name,snapshot.revision);let _=std::fs::remove_file(&snapshot.path);if result.is_ok(){client.accepted(snapshot.revision);}result}else{documents::apply_edit(&document,&engine,edit,expected_revision,&operation.cancel)}}).await
 }
 #[tauri::command]async fn document_history(state:State<'_,AppState>,id:String,direction:String)->Result<SessionView,String>{if state.hosts.lock().contains_key(&id)||state.clients.lock().contains_key(&id){return Err("Undo is unavailable during collaboration. End the session to edit a local copy.".into())}let d=doc(&state,&id)?;let engine=state.engine.clone();blocking(move||{let mut d=d.lock();let old=d.cursor;match direction.as_str(){"undo" if old>0=>{},"redo" if old+1<d.versions.len()=>{},_=>return Err("No history in that direction".into())};let target=if direction=="undo"{old-1}else{old+1};let info=engine.info(&d.versions[target],&d.password)?;let _=d.history(&direction)?;d.view.pages=info["pages"].as_u64().ok_or("Invalid preview")?as usize;d.view.bounds=info["bounds"].clone();d.view.outline=info["outline"].clone();Ok(d.view.clone())}).await}
 #[tauri::command]async fn save_original_document(state:State<'_,AppState>,id:String)->Result<(),String>{let doc=doc(&state,&id)?;blocking(move||doc.lock().save_original()).await}
@@ -37,44 +60,66 @@ async fn open_document(state:State<'_,AppState>,path:String,password:String)->Re
  tasks.push(task);state.cancels.lock().insert(id.clone(),cancel.clone());state.queue.send(Job{id:id.clone(),tool,inputs,output:PathBuf::from(output),options,cancel}).map_err(|e|e.to_string())?;Ok(id)
 }
 #[tauri::command]async fn watermark_suggestions(state:State<'_,AppState>,input:String,password:String)->Result<Value,String>{let engine=state.engine.clone();blocking(move||{jobs::validate("remove_watermark",&[PathBuf::from(&input)],&serde_json::json!({}))?;engine.request(serde_json::json!({"action":"watermark_suggestions","input":input,"password":password}),&engine::fresh_cancel())}).await}
-#[tauri::command]async fn watermark_candidates(state:State<'_,AppState>,input:String,password:String,page:usize)->Result<Value,String>{let engine=state.engine.clone();let cache=state.cache.clone();blocking(move||jobs::watermark_candidates(&engine,&PathBuf::from(input),&password,page,&cache)).await}
-#[tauri::command]async fn preview_task(state:State<'_,AppState>,tool:String,inputs:Vec<String>,options:Value)->Result<Value,String>{let engine=state.engine.clone();let cache=state.cache.clone();blocking(move||jobs::preview(&engine,&tool,&inputs.into_iter().map(PathBuf::from).collect::<Vec<_>>(),&options,&cache)).await}
-#[tauri::command]async fn print_document(state:State<'_,AppState>,id:String)->Result<(),String>{let d=doc(&state,&id)?;let path=d.lock().current().to_path_buf();
- #[cfg(windows)] let password=d.lock().password.clone();
- #[cfg(windows)] let engine=state.engine.clone();
- blocking(move||{
- #[cfg(target_os="macos")] {let status=std::process::Command::new("/usr/bin/open").args(["-a","Preview"]).arg(path).status().map_err(|e|e.to_string())?;if !status.success(){return Err("Could not open the system print preview".into())}}
- #[cfg(windows)] {let secret=tempfile::NamedTempFile::new().map_err(|e|e.to_string())?;std::fs::write(secret.path(),password).map_err(|e|e.to_string())?;let mut command=engine.command("bpdf-print",&[&path,secret.path()],&[])?;command.arg(&path).arg(secret.path());engine.execute(command,&fresh_cancel(),1800)?;}
- Ok(())}).await}
+#[tauri::command]async fn watermark_candidates(state:State<'_,AppState>,input:String,password:String,page:usize)->Result<Value,String>{
+ let engine=state.engine.clone();let cache=state.cache.clone();let mut value=blocking(move||jobs::watermark_candidates(&engine,&PathBuf::from(input),&password,page,&cache)).await?;
+ expose_tool_image(&state,&mut value)?;Ok(value)
+}
+#[tauri::command]async fn preview_task(state:State<'_,AppState>,tool:String,inputs:Vec<String>,options:Value)->Result<Value,String>{
+ let engine=state.engine.clone();let cache=state.cache.clone();let mut value=blocking(move||jobs::preview(&engine,&tool,&inputs.into_iter().map(PathBuf::from).collect::<Vec<_>>(),&options,&cache)).await?;
+ expose_tool_image(&state,&mut value)?;Ok(value)
+}
+#[tauri::command]async fn print_document(state:State<'_,AppState>,id:String)->Result<(),String>{
+ let d=doc(&state,&id)?;let operation=state.operations.begin(&id,None)?;
+ #[cfg(windows)]let engine=state.engine.clone();
+ #[cfg(target_os="macos")]let cache=state.cache.clone();
+ blocking(move||{let snapshot=d.lock().snapshot(None)?;operation.check()?;
+ #[cfg(target_os="macos")] {
+  // Preview opens asynchronously. Keep its independent copy for this app session.
+  let path=cache.join(format!("print-{}.pdf",uuid::Uuid::new_v4()));
+  if std::fs::hard_link(&snapshot.path,&path).is_err(){std::fs::copy(&snapshot.path,&path).map_err(|_|"Cannot prepare print preview")?;}
+  operation.check()?;
+  let status=std::process::Command::new("/usr/bin/open").args(["-a","Preview"]).arg(&path).status().map_err(|_|"Could not open system print preview")?;
+  if !status.success(){let _=std::fs::remove_file(path);return Err("Could not open system print preview".into())}
+ }
+ #[cfg(windows)]printing::print(&engine,&snapshot,&operation.cancel)?;
+ Ok(())}).await
+}
 #[tauri::command]async fn prepare_tool_input(state:State<'_,AppState>,id:String)->Result<String,String>{let d=doc(&state,&id)?;let engine=state.engine.clone();let output=state.cache.join(format!("document-{}.pdf",uuid::Uuid::new_v4()));blocking(move||{let d=d.lock();engine.request(json!({"action":"unlock","input":d.current(),"password":d.password,"output":output}),&fresh_cancel())?;Ok(output.to_string_lossy().into())}).await}
 #[tauri::command]fn lan_address()->String{std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s|{s.connect("192.168.0.1:9")?;s.local_addr()}).map(|a|a.ip().to_string()).unwrap_or_else(|_|"127.0.0.1".into())}
 #[tauri::command]async fn collaboration_host(state:State<'_,AppState>,id:String,address:String)->Result<Value,String>{
  let original=doc(&state,&id)?;let engine=state.engine.clone();let cache=state.cache.clone();let bind:std::net::SocketAddr=format!("{address}:0").parse().map_err(|_|"Enter a local IPv4 address")?;
  let (session,host)=blocking(move||{let d=original.lock();if d.view.format!="pdf"{return Err("Office collaboration is not supported yet. Export a PDF copy to share.".into())}if std::fs::metadata(d.current()).map_err(|e|e.to_string())?.len()>2*1024*1024*1024{return Err("Shared document exceeds 2 GB".into())}let temp=tempfile::Builder::new().suffix(".pdf").tempfile_in(&cache).map_err(|e|e.to_string())?;engine.request(json!({"action":"unlock","input":d.current(),"password":d.password,"output":temp.path()}),&fresh_cancel())?;let mut s=Session::open(&engine,&cache,temp.path(),String::new())?;s.view.name=d.view.name.clone();let session=Arc::new(Mutex::new(s));let host=collaboration::Host::start(session.clone(),engine,bind)?;Ok((session,host))}).await?;
- let view=session.lock().view.clone();let invitation=host.invitation.clone();state.docs.lock().insert(view.id.clone(),session);state.hosts.lock().insert(view.id.clone(),host);Ok(json!({"document":view,"invitation":invitation,"role":"host"}))
+ let view=session.lock().view.clone();let invitation=host.invitation.clone();state.operations.open(&view.id);state.docs.lock().insert(view.id.clone(),session);state.hosts.lock().insert(view.id.clone(),host);Ok(json!({"document":view,"invitation":invitation,"role":"host"}))
 }
 #[tauri::command]async fn collaboration_join(state:State<'_,AppState>,invitation:String)->Result<Value,String>{
- let engine=state.engine.clone();let cache=state.cache.clone();let (session,client)=blocking(move||{let mut client=collaboration::Client::new(&invitation)?;let snapshot=client.exchange(None,&cache)?.ok_or("Missing snapshot")?;let result=Session::open(&engine,&cache,&snapshot.path,String::new());let _=std::fs::remove_file(snapshot.path);let mut session=result?;session.view.name=snapshot.name;session.view.revision=snapshot.revision;client.accepted(snapshot.revision);Ok((session,client))}).await?;let view=session.view.clone();state.docs.lock().insert(view.id.clone(),Arc::new(Mutex::new(session)));state.clients.lock().insert(view.id.clone(),Arc::new(Mutex::new(client)));Ok(json!({"document":view,"role":"guest"}))
+ let engine=state.engine.clone();let cache=state.cache.clone();let (session,client)=blocking(move||{let mut client=collaboration::Client::new(&invitation)?;let snapshot=client.exchange(None,&cache)?.ok_or("Missing snapshot")?;let result=Session::open(&engine,&cache,&snapshot.path,String::new());let _=std::fs::remove_file(snapshot.path);let mut session=result?;session.view.name=snapshot.name;session.view.revision=snapshot.revision;client.accepted(snapshot.revision);Ok((session,client))}).await?;let view=session.view.clone();state.operations.open(&view.id);state.docs.lock().insert(view.id.clone(),Arc::new(Mutex::new(session)));state.client_connections.lock().insert(view.id.clone(),client.connections.clone());state.clients.lock().insert(view.id.clone(),Arc::new(Mutex::new(client)));Ok(json!({"document":view,"role":"guest"}))
 }
 #[tauri::command]async fn collaboration_sync(state:State<'_,AppState>,id:String)->Result<SessionView,String>{
  let document=doc(&state,&id)?;let client=state.clients.lock().get(&id).cloned();let engine=state.engine.clone();let cache=state.cache.clone();blocking(move||{if let Some(client)=client{let mut client=client.lock();if let Some(snapshot)=client.exchange(None,&cache)?{let result=document.lock().adopt(&engine,&snapshot.path,snapshot.name,snapshot.revision);let _=std::fs::remove_file(snapshot.path);let view=result?;client.accepted(snapshot.revision);return Ok(view)}}Ok(document.lock().view.clone())}).await
 }
-#[tauri::command]fn collaboration_leave(state:State<AppState>,id:String){state.hosts.lock().remove(&id);state.clients.lock().remove(&id);}
+#[tauri::command]fn collaboration_leave(state:State<AppState>,id:String){state.hosts.lock().remove(&id);if let Some(c)=state.client_connections.lock().remove(&id){c.close();}state.clients.lock().remove(&id);}
 #[tauri::command]fn quit_application(app:tauri::AppHandle){app.exit(0);}
 #[tauri::command]fn launch_files()->Vec<String>{std::env::args().skip(1).filter(|s|(s.to_lowercase().ends_with(".pdf")||office::supported(std::path::Path::new(s)))&&std::path::Path::new(s).is_file()).collect()}
 fn main(){
- let app=tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init()).setup(|app|{
+ let app=tauri::Builder::default().register_asynchronous_uri_scheme_protocol("bpdf-image",|context,request,responder|{
+  let images=context.app_handle().state::<AppState>().images.clone();
+  tauri::async_runtime::spawn_blocking(move||{
+   let data=if request.method()==tauri::http::Method::GET{images.read(request.uri().path().trim_start_matches('/'))}else{Err("Method not allowed".into())};
+   let(status,bytes)=match data{Ok(bytes)=>(200,bytes),Err(_)=>(404,Vec::new())};
+   responder.respond(tauri::http::Response::builder().status(status).header("Content-Type","image/png").header("Cache-Control","no-store").header("X-Content-Type-Options","nosniff").body(bytes).expect("Static image response"));
+  });
+ }).plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init()).setup(|app|{
   #[cfg(target_os="macos")] native_icon::install().map_err(std::io::Error::other)?;
-  let resources=if cfg!(debug_assertions){PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")}else{app.path().resource_dir()?.join("resources")};let engine=Engine{resources};let cache=app.path().app_cache_dir()?.join(uuid::Uuid::new_v4().to_string());documents::create_private_session_dir(&cache)?;
+  let resources=if cfg!(debug_assertions){PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")}else{app.path().resource_dir()?.join("resources")};let engine=Engine::new(resources);let cache=app.path().app_cache_dir()?.join(uuid::Uuid::new_v4().to_string());documents::create_private_session_dir(&cache)?;
   let (tx,rx)=mpsc::channel::<Job>();let tasks:Arc<Mutex<Vec<Task>>>=Arc::new(Mutex::new(Vec::new()));let worker_tasks=tasks.clone();let worker_engine=engine.clone();let handle=app.handle().clone();
-  std::thread::spawn(move||{for job in rx{let last_update=Mutex::new(std::time::Instant::now()-std::time::Duration::from_secs(1));let update=|progress:f64,message:&str|{let mut last=last_update.lock();if last.elapsed()<std::time::Duration::from_millis(100){return}*last=std::time::Instant::now();let mut tasks=worker_tasks.lock();if let Some(t)=tasks.iter_mut().find(|t|t.id==job.id){t.state="running".into();t.progress=progress;t.message=message.into();let _=handle.emit("task-updated",t.clone());}};update(0.01,"Processing locally");let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||jobs::run(&worker_engine,&job.tool,&job.inputs,&job.output,&job.options,&job.cancel,&update))).unwrap_or_else(|_|Err("Task worker failed".into()));let mut tasks=worker_tasks.lock();if let Some(t)=tasks.iter_mut().find(|t|t.id==job.id){match result{Ok((outputs,warnings))=>{t.state="completed".into();t.progress=1.;t.message="Completed".into();t.outputs=outputs;t.warnings=warnings},Err(e)=>{t.state=if e=="CANCELLED"{"cancelled"}else{"failed"}.into();t.message=e;}}let _=handle.emit("task-updated",t.clone());}drop(tasks);handle.state::<AppState>().cancels.lock().remove(&job.id);}});
-  app.manage(AppState{hosts:Mutex::new(HashMap::new()),clients:Mutex::new(HashMap::new()),engine,cache,docs:Mutex::new(HashMap::new()),tasks,cancels:Mutex::new(HashMap::new()),queue:tx});Ok(())
+  std::thread::spawn(move||{for job in rx{let last_update=Mutex::new(std::time::Instant::now()-std::time::Duration::from_secs(1));let update=|progress:f64,message:&str|{let mut last=last_update.lock();if last.elapsed()<std::time::Duration::from_millis(100){return}*last=std::time::Instant::now();let mut tasks=worker_tasks.lock();if let Some(t)=tasks.iter_mut().find(|t|t.id==job.id){t.state="running".into();t.progress=progress;t.message=message.into();let _=handle.emit("task-updated",t.clone());}};update(0.01,"Processing locally");let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||jobs::run_isolated(&worker_engine,&job.tool,&job.inputs,&job.output,&job.options,&job.cancel,&update))).unwrap_or_else(|_|Err("Task worker failed".into()));let mut tasks=worker_tasks.lock();if let Some(t)=tasks.iter_mut().find(|t|t.id==job.id){match result{Ok((outputs,warnings))=>{t.state="completed".into();t.progress=1.;t.message="Completed".into();t.outputs=outputs;t.warnings=warnings},Err(e)=>{t.state=if e=="CANCELLED"{"cancelled"}else{"failed"}.into();t.message=e;}}let _=handle.emit("task-updated",t.clone());}drop(tasks);handle.state::<AppState>().cancels.lock().remove(&job.id);}});
+  app.manage(AppState{scheduler:scheduler::Scheduler::default(),images:Default::default(),client_connections:Default::default(),operations:Default::default(),hosts:Mutex::new(HashMap::new()),clients:Mutex::new(HashMap::new()),engine,cache,docs:Mutex::new(HashMap::new()),tasks,cancels:Mutex::new(HashMap::new()),queue:tx});Ok(())
  }).on_menu_event(|app,event|{
   if event.id().as_ref()=="quit"{if let Some(window)=app.get_webview_window("main"){let _=window.close();}}
   else{let _=app.emit("menu-action",event.id().as_ref());}
- }).invoke_handler(tauri::generate_handler![native_menu::update_native_menu,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
+ }).invoke_handler(tauri::generate_handler![native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
  app.run(|handle,event|{match event{
-  tauri::RunEvent::Exit=>{let state=handle.state::<AppState>();for c in state.cancels.lock().values(){c.store(true,Ordering::Relaxed);}state.hosts.lock().clear();state.clients.lock().clear();state.docs.lock().clear();let _=std::fs::remove_dir_all(&state.cache);},
+  tauri::RunEvent::Exit=>{let state=handle.state::<AppState>();state.operations.shutdown();for c in state.cancels.lock().values(){c.store(true,Ordering::Relaxed);}state.hosts.lock().clear();for c in state.client_connections.lock().values(){c.close();}state.client_connections.lock().clear();state.clients.lock().clear();state.docs.lock().clear();let _=std::fs::remove_dir_all(&state.cache);},
   #[cfg(target_os="macos")] tauri::RunEvent::Opened{urls}=>{let files:Vec<_>=urls.into_iter().filter_map(|u|u.to_file_path().ok()).map(|p|p.to_string_lossy().to_string()).collect();let _=handle.emit("open-files",files);},_=>{}
  }});
 }
