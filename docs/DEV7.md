@@ -21,13 +21,15 @@ Implemented in the current candidate:
 - 61 Rust checks passed, including the native isolation, collaboration and raw print-render checks.
 - 73 PDF integration checks passed, including all compression presets.
 - Office integration checks passed, including DOC/XLS/PPT compatibility and editable DOCX/XLSX/PPTX round trips.
+- RustSec reported no vulnerability entries, but maintenance notices, a yanked `pin-project-lite` version and a `glib` soundness notice remain under review. `glib` is absent from the Mac/Windows target dependency trees. The production npm audit reported zero advisories.
+- Workflow actions are pinned to commit SHAs and the Rust toolchain to 1.95.0. Native-component audit remains pending.
 - 32 frontend tests passed; Svelte/TypeScript reported no errors or warnings; production frontend build passed.
 - Windows isolation/printing Rust modules passed cross-target type checking. **This does not establish Windows runtime correctness.**
 - Bundled macOS runtime inventory: approximately 576.48 MB. This excludes the application shell and is not the final installed-size report.
 
 ### Remaining release gates
 
-Windows AppContainer execution and compatibility, junction/loader-injection negative tests, print-spool cancellation and physical printing; complete backend file-selection authorization; remaining snapshot/lock and temporary-space budgets; UI surfacing of legacy collaboration and retained conflict drafts; actual dev.6/new-version interoperability in both directions; dependency/native-component audit and pinned workflow revisions; clean offline installations on the target systems; two-hour mixed pressure testing and fault injection; dev.6 performance comparisons and physical high-refresh frame-time measurements. Preview protocol behavior still needs desktop UI verification on both platforms.
+Windows AppContainer execution and compatibility, junction/loader-injection negative tests, print-spool cancellation and physical printing; complete backend file-selection authorization; remaining snapshot/lock and temporary-space budgets; UI surfacing of legacy collaboration and retained conflict drafts; actual dev.6/new-version interoperability in both directions; remaining dependency notices and native-component audit; clean offline installations on the target systems; two-hour mixed pressure testing and fault injection; dev.6 performance comparisons and physical high-refresh frame-time measurements. Preview protocol behavior still needs desktop UI verification on both platforms.
 
 Windows CI is supplementary evidence and cannot replace the user's Windows 11 machine. Hardware-only checks stay pending until run. No final release size, performance target or full-security completion is claimed here.
 
