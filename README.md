@@ -8,6 +8,8 @@ Make PDF better. A lightweight, local-first PDF workspace.
 
 Development: [dev.7 hardening progress and release gates](docs/DEV7.md). The current public preview remains dev.6.
 
+iPhone/iPad: [implementation status and build prerequisites](docs/IOS.md). No iOS release is available yet.
+
 Download **[macOS Apple Silicon DMG](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_aarch64.dmg)** or the **Windows x64 installer** from the same [release](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6). Targets: macOS 14+ and Windows 11 x64. These are unsigned development previews; macOS is not notarized. Windows installed-package tests passed on a Windows Server 2022 runner; clean Windows 11 and macOS 14 hardware checks remain pending. See [Windows validation](docs/WINDOWS.md).
 
 ## Features and status

@@ -1,5 +1,5 @@
 //! Backend limits apply even when callers bypass the WebView's queue.
-use crate::engine::{cancelled, Cancel};
+use crate::{cancelled, Cancel};
 use parking_lot::{Condvar, Mutex};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,7 @@ impl Drop for Permit {
 }
 #[cfg(test)] mod tests {
  use super::*;
- use crate::engine::fresh_cancel;
+ use crate::fresh_cancel;
  use std::{sync::{mpsc, atomic::Ordering}, thread, time::Instant};
  fn wait_for_queue(s: &Scheduler, count: usize) {
   let deadline = Instant::now() + Duration::from_secs(2);

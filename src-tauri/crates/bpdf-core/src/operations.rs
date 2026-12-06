@@ -1,5 +1,5 @@
 //! Cancellation belongs to a request and document, never to a UI component's lifetime alone.
-use crate::engine::{cancelled, fresh_cancel, Cancel};
+use crate::{cancelled, fresh_cancel, Cancel};
 use parking_lot::Mutex;
 use std::{collections::{HashMap, HashSet, VecDeque}, sync::{Arc, atomic::Ordering}, time::{Duration, Instant}};
 

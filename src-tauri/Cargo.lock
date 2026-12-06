@@ -345,6 +345,7 @@ name = "bpdf"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bpdf-core",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -367,6 +368,14 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "bpdf-core"
+version = "0.1.0"
+dependencies = [
+ "parking_lot",
+ "uuid",
 ]
 
 [[package]]

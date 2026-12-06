@@ -1,0 +1,10 @@
+[package]
+name = "bpdf-core"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Platform-neutral BPDF cancellation and bounded scheduling"
+
+[dependencies]
+parking_lot = "0.12"
+uuid = { version = "1", features = ["v4"] }

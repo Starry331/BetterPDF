@@ -7,9 +7,7 @@ use tempfile::NamedTempFile;
 
 #[derive(Clone)]
 pub struct Engine { pub resources:PathBuf, contained:bool }
-pub type Cancel = Arc<AtomicBool>;
-pub fn fresh_cancel()->Cancel{Arc::new(AtomicBool::new(false))}
-pub fn cancelled(c:&Cancel)->Result<(),String>{if c.load(Ordering::Relaxed){Err("CANCELLED".into())}else{Ok(())}}
+pub use bpdf_core::{Cancel,fresh_cancel,cancelled};
 impl Engine {
  pub fn new(resources:PathBuf)->Self{Self{resources,contained:false}}
  pub fn inside_worker(resources:PathBuf)->Result<Self,String>{
