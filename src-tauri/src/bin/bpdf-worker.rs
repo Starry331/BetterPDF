@@ -21,7 +21,7 @@ fn run()->Result<Value,String>{
   "job"=>{
    let inputs=r["inputs"].as_array().ok_or("Missing inputs")?.iter().map(|v|v.as_str().map(PathBuf::from).ok_or("Invalid input")).collect::<Result<Vec<_>,_>>()?;
    let progress=r["progress"].as_str().map(PathBuf::from);let last=std::cell::Cell::new(std::time::Instant::now()-std::time::Duration::from_secs(1));
-   let update=|value:f64,message:&str|{if last.get().elapsed()<std::time::Duration::from_millis(100){return}last.set(std::time::Instant::now());if let Some(path)=&progress{let _=fs::write(path,json!({"progress":value,"message":message}).to_string());}};
+   let update=|value:f64,message:&str|{if r["tool"]!="compress"&&last.get().elapsed()<std::time::Duration::from_millis(100){return}last.set(std::time::Instant::now());if let Some(path)=&progress{let _=fs::write(path,json!({"progress":value,"message":message}).to_string());}};
    let (outputs,warnings)=jobs::run(&engine,r["tool"].as_str().ok_or("Missing tool")?,&inputs,output()?,&r["options"],&cancel,&update)?;
    Ok(json!({"outputs":outputs,"warnings":warnings}))
   },

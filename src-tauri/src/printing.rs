@@ -13,7 +13,6 @@ fn validate_pixels(path:&Path)->Result<(),String>{
 pub fn print(engine:&crate::engine::Engine,snapshot:&crate::documents::Snapshot,cancel:&crate::engine::Cancel)->Result<(),String>{
  use std::{fs,process::{Command,Stdio},thread,time::{Duration,Instant}};
  let workspace=tempfile::tempdir().map_err(|_|"Cannot create print workspace")?;
- let secret=workspace.path().join("password");fs::write(&secret,&snapshot.password).map_err(|_|"Cannot prepare print request")?;
  let cancel_path=workspace.path().join("cancel");
  struct Broker{child:std::process::Child,cancel:std::path::PathBuf}
  impl Drop for Broker{fn drop(&mut self){
@@ -40,9 +39,9 @@ pub fn print(engine:&crate::engine::Engine,snapshot:&crate::documents::Snapshot,
    if previous.is_some_and(|p|page<=p){return Err("Repeated print page request".into())}previous=Some(page);
    fs::remove_file(&request).map_err(|_|"Cannot consume print request")?;
    let staged=workspace.path().join("pending.bpd");
-   let mut renderer=engine.command("bpdf-render",&[&snapshot.path,&secret],&[&staged])?;
-   renderer.arg(&snapshot.path).arg(&secret).arg(page.to_string()).arg("4").arg(&staged);
-   engine.execute(renderer,cancel,120)?;validate_pixels(&staged)?;crate::engine::cancelled(cancel)?;
+   engine.tool("bpdf-render")?;
+   engine.request(serde_json::json!({"action":"render","input":snapshot.path,"password":snapshot.password,"page":page,"scale":4,"output":staged}),cancel)?;
+   validate_pixels(&staged)?;crate::engine::cancelled(cancel)?;
    fs::rename(staged,workspace.path().join("page.bpd")).map_err(|_|"Cannot deliver print page")?;
   }
   thread::sleep(Duration::from_millis(20));
@@ -54,13 +53,13 @@ pub fn print(engine:&crate::engine::Engine,snapshot:&crate::documents::Snapshot,
  #[ignore = "requires bundled native runtime"]
  fn isolated_renderer_delivers_bounded_pixels_without_pdf_in_spooler(){
   let engine=crate::engine::Engine::new(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"));
-  let temp=tempfile::tempdir().unwrap();let input=temp.path().join("中文文档.pdf");let output=temp.path().join("page.bpd");let secret=temp.path().join("password");
-  std::fs::write(&secret,b"").unwrap();let cancel=crate::engine::fresh_cancel();
+  let temp=tempfile::tempdir().unwrap();let input=temp.path().join("中文文档.pdf");let output=temp.path().join("page.bpd");
+  let cancel=crate::engine::fresh_cancel();
   engine.request(serde_json::json!({"action":"fixture","output":input,"pages":1}),&cancel).unwrap();
   let original=std::fs::read(&input).unwrap();
-  let mut command=engine.command("bpdf-render",&[&input,&secret],&[&output]).unwrap();
-  command.arg(&input).arg(&secret).arg("0").arg("2").arg(&output);
-  engine.execute(command,&cancel,30).unwrap();validate_pixels(&output).unwrap();
+  engine.tool("bpdf-render").unwrap();
+  engine.request(serde_json::json!({"action":"render","input":input,"page":0,"scale":2,"output":output}),&cancel).unwrap();
+  validate_pixels(&output).unwrap();
   assert_eq!(std::fs::read(&input).unwrap(),original);
   let bytes=std::fs::read(output).unwrap();assert!(bytes[12..].iter().any(|v|*v==0));assert!(bytes[12..].iter().any(|v|*v==255));
  }

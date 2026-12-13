@@ -70,7 +70,9 @@ impl Engine {
    let profile=sandbox_profile(&self.resources,&read,&write)?;
    let mut wrapped=Command::new("/usr/bin/sandbox-exec");wrapped.args(["-p",&profile]).arg(cmd.get_program()).args(cmd.get_args());
    for(key,value)in cmd.get_envs(){if key=="BPDF_SCOPE_READ"||key=="BPDF_SCOPE_WRITE"{continue}if let Some(value)=value{wrapped.env(key,value);}else{wrapped.env_remove(key);}}
-   if let Some(dir)=cmd.get_current_dir(){wrapped.current_dir(dir);}
+   // LibreOffice resolves paths relative to its inherited launch folder.
+   // Never depend on read permission for the caller's working directory.
+   wrapped.current_dir(private_temp.path());
    use std::os::unix::process::CommandExt;wrapped.process_group(0);cmd=wrapped;
   }
   #[cfg(windows)]
@@ -100,13 +102,44 @@ impl Engine {
   Ok(stdout)
  }
  pub fn request(&self,request:Value,cancel:&Cancel)->Result<Value,String>{
+  // MuPDF may delete and recreate a destination. An individual precreated
+  // file grant cannot authorize this on Windows. Give the child only a fresh
+  // sibling directory, then transfer the validated result in the parent.
+  #[cfg(windows)]
+  if !self.contained {
+   if let Some(dest)=request["output"].as_str().map(PathBuf::from).filter(|p|!p.is_dir()){
+    use std::os::windows::fs::MetadataExt;
+    let parent=dest.parent().ok_or("Missing output directory")?;
+    let dir=tempfile::tempdir_in(parent).map_err(|_|"Cannot prepare output folder")?;
+    let stage=dir.path().join(dest.file_name().ok_or("Missing output name")?);
+    let mut staged=request;
+    staged["output"]=json!(stage);
+    let response=self.request_scoped(staged,cancel,Some(dir.path()))?;
+    cancelled(cancel)?;
+    let meta=fs::symlink_metadata(&stage).map_err(|_|"Missing worker output")?;
+    if !meta.is_file()||meta.file_attributes()&0x400!=0||meta.len()==0{return Err("Invalid worker output".into())}
+    let mut source=fs::File::open(&stage).map_err(|_|"Cannot read worker result")?;
+    let mut target=NamedTempFile::new_in(parent).map_err(|_|"Cannot stage worker result")?;
+    std::io::copy(&mut source,&mut target).map_err(|_|"Cannot copy worker result")?;
+    cancelled(cancel)?;
+    if dest.is_file()&&dest.metadata().map(|m|m.len()==0).unwrap_or(false){
+     target.persist(&dest).map_err(|_|"Cannot store rendered image")?;
+    }else{
+     target.persist_noclobber(&dest).map_err(|_|"Cannot store worker result")?;
+    }
+    return Ok(response)
+   }
+  }
+  self.request_scoped(request,cancel,None)
+ }
+ fn request_scoped(&self,request:Value,cancel:&Cancel,output_dir:Option<&Path>)->Result<Value,String>{
   // MuPDF's document resource resolver expects slash-separated Windows paths.
   // Preserve native spelling on Unix, where a backslash can be a filename character.
   #[cfg(windows)]
   let request=worker_paths(request);
   if request["action"]=="render" && self.tool("bpdf-render").is_ok(){
    let password=NamedTempFile::new().map_err(|e|e.to_string())?;fs::write(password.path(),request["password"].as_str().unwrap_or("")).map_err(|e|e.to_string())?;
-   let input=Path::new(request["input"].as_str().ok_or("Missing render input")?);let output=Path::new(request["output"].as_str().ok_or("Missing render output")?);let mut cmd=self.command("bpdf-render",&[input,password.path()],&[output])?;cmd.arg(request["input"].as_str().ok_or("Missing render input")?).arg(password.path()).arg(request["page"].to_string()).arg(request["scale"].to_string()).arg(request["output"].as_str().ok_or("Missing render output")?);self.execute(cmd,cancel,120)?;return Ok(json!({}));
+   let input=Path::new(request["input"].as_str().ok_or("Missing render input")?);let output=Path::new(request["output"].as_str().ok_or("Missing render output")?);let mut cmd=self.command("bpdf-render",&[input,password.path()],&[output_dir.unwrap_or(output)])?;cmd.arg(request["input"].as_str().ok_or("Missing render input")?).arg(password.path()).arg(request["page"].to_string()).arg(request["scale"].to_string()).arg(request["output"].as_str().ok_or("Missing render output")?);self.execute(cmd,cancel,120)?;return Ok(json!({}));
   }
   let file=NamedTempFile::new().map_err(|e|e.to_string())?;fs::write(file.path(),serde_json::to_vec(&request).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
   let mut reads=vec![file.path().to_owned()];let mut writes=Vec::new();
@@ -114,7 +147,7 @@ impl Engine {
   if let Some(inputs)=request["inputs"].as_array(){for input in inputs{if let Some(input)=input.as_str(){reads.push(PathBuf::from(input));}}}
   if let Some(image)=request["edit"]["path"].as_str(){reads.push(PathBuf::from(image));}
   if let Some(base)=request["resourceRoot"].as_str(){reads.push(PathBuf::from(base));}
-  for key in ["output","assetDir"]{if let Some(path)=request[key].as_str(){writes.push(PathBuf::from(path));}}
+  for key in ["output","assetDir"]{if let Some(path)=request[key].as_str(){writes.push(if key=="output"{output_dir.unwrap_or(Path::new(path)).to_owned()}else{PathBuf::from(path)});}}
   let mut cmd=self.command("mutool",&reads.iter().map(PathBuf::as_path).collect::<Vec<_>>(),&writes.iter().map(PathBuf::as_path).collect::<Vec<_>>())?;cmd.arg("run").arg(self.resources.join("engine/worker.js")).arg(file.path());
   let out=self.execute(cmd,cancel,1800)?;let line=out.lines().rev().find_map(|l|l.strip_prefix("BPDF_RESULT:")).ok_or_else(||format!("Engine returned no result: {}",out.chars().take(200).collect::<String>()))?;
   let v:Value=serde_json::from_str(line).map_err(|e|e.to_string())?;if v["ok"]==true{Ok(v["result"].clone())}else{Err(v["error"].as_str().unwrap_or("PDF operation failed").into())}
@@ -386,7 +419,9 @@ mod page_budget_tests {
 
 #[cfg(any(windows,test))]
 fn worker_paths(mut request:Value)->Value {
- fn slash(value:&mut Value){if let Some(path)=value.as_str(){*value=Value::String(path.replace('\\',"/"));}}
+ fn slash(value:&mut Value){if let Some(path)=value.as_str(){
+  let path=path.strip_prefix(r"\\?\").filter(|v|v.as_bytes().get(1)==Some(&b':')).unwrap_or(path);
+  *value=Value::String(path.replace('\\',"/"));}}
  for key in ["input","output","assetDir","resourceRoot"]{if let Some(value)=request.get_mut(key){slash(value);}}
  if let Some(inputs)=request.get_mut("inputs").and_then(Value::as_array_mut){for input in inputs{slash(input);}}
  if let Some(path)=request.get_mut("edit").and_then(|e|e.get_mut("path")){slash(path);}
@@ -396,6 +431,7 @@ fn worker_paths(mut request:Value)->Value {
 mod worker_path_tests {
  use super::*;
  #[test]fn normalizes_windows_resource_paths_without_changing_content(){
+  assert_eq!(worker_paths(json!({"input":r"\\?\D:\docs\report.pdf"}))["input"],"D:/docs/report.pdf");
   let r=worker_paths(json!({"input":r"C:\中文 文档\local.html","output":r"C:\out.pdf","inputs":[r"\\server\share\a.pdf"],"edit":{"path":r"C:\image.png","text":r"keep\text"},"password":r"keep\password"}));
   assert_eq!(r["input"],"C:/中文 文档/local.html");assert_eq!(r["inputs"][0],"//server/share/a.pdf");assert_eq!(r["edit"]["text"],r"keep\text");assert_eq!(r["password"],r"keep\password");
  }

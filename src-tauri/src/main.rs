@@ -51,13 +51,23 @@ async fn open_document(state:State<'_,AppState>,path:String,password:String)->Re
 #[tauri::command]async fn save_original_document(state:State<'_,AppState>,id:String)->Result<(),String>{let doc=doc(&state,&id)?;blocking(move||doc.lock().save_original()).await}
 #[tauri::command]async fn save_document(state:State<'_,AppState>,id:String,output:String)->Result<(),String>{let doc=doc(&state,&id)?;blocking(move||doc.lock().save(&PathBuf::from(output))).await}
 #[tauri::command]fn list_tasks(state:State<AppState>)->Vec<Task>{state.tasks.lock().clone()}
-#[tauri::command]fn cancel_task(state:State<AppState>,id:String)->Result<(),String>{if let Some(c)=state.cancels.lock().get(&id){c.store(true,Ordering::Relaxed);Ok(())}else{Err("Task not found".into())}}
+#[tauri::command]fn cancel_task(app:tauri::AppHandle,state:State<AppState>,id:String)->Result<Option<Task>,String>{
+ let cancel=state.cancels.lock().get(&id).cloned();
+ if let Some(cancel)=&cancel{cancel.store(true,Ordering::Release);}
+ let task={let mut tasks=state.tasks.lock();tasks.iter_mut().find(|task|task.id==id).map(|task|{
+  if task.state=="queued"{task.state="cancelled".into();task.message="Cancelled before starting".into();task.revision+=1;}
+  else if task.state=="running"&&cancel.is_some(){task.message="Cancelling…".into();task.revision+=1;}
+  task.clone()
+ })};
+ if let Some(task)=&task{let _=app.emit("task-updated",task);}
+ if task.is_none()&&cancel.is_none(){return Err("Task not found; refresh the task list".into())}Ok(task)
+}
 #[tauri::command]fn capabilities(state:State<AppState>)->HashMap<String,bool>{["mutool","qpdf","tesseract","gs","soffice"].into_iter().map(|name|(name.into(),state.engine.tool(name).is_ok())).collect()}
 #[tauri::command]fn submit_task(state:State<AppState>,tool:String,inputs:Vec<String>,output:String,options:Value)->Result<String,String>{
  if !jobs::TOOLS.contains(&tool.as_str()){return Err("Unknown tool".into())}if inputs.is_empty(){return Err("Choose input files".into())}let inputs=inputs.into_iter().map(|p|PathBuf::from(p).canonicalize().map_err(|e|e.to_string())).collect::<Result<Vec<_>,_>>()?;
- jobs::validate(&tool,&inputs,&options)?;let mut tasks=state.tasks.lock();if tasks.iter().filter(|t|t.state=="queued"||t.state=="running").count()>=32{return Err("Task queue is full (32). Wait for tasks to finish.".into())}while tasks.len()>=200{if let Some(i)=tasks.iter().position(|t|t.state!="queued"&&t.state!="running"){tasks.remove(i);}else{break;}}
- let id=uuid::Uuid::new_v4().to_string();let cancel=fresh_cancel();let task=Task{id:id.clone(),tool:tool.clone(),state:"queued".into(),progress:0.,message:"Queued".into(),outputs:vec![],warnings:vec![]};
- tasks.push(task);state.cancels.lock().insert(id.clone(),cancel.clone());state.queue.send(Job{id:id.clone(),tool,inputs,output:PathBuf::from(output),options,cancel}).map_err(|e|e.to_string())?;Ok(id)
+ jobs::validate(&tool,&inputs,&options)?;if std::path::Path::new(&output).exists(){return Err("Output already exists. Choose a new name.".into())}let mut tasks=state.tasks.lock();if tasks.iter().filter(|t|t.state=="queued"||t.state=="running").count()>=32{return Err("Task queue is full (32). Wait for tasks to finish.".into())}while tasks.len()>=200{if let Some(i)=tasks.iter().position(|t|t.state!="queued"&&t.state!="running"){tasks.remove(i);}else{break;}}
+ let id=uuid::Uuid::new_v4().to_string();let cancel=fresh_cancel();let task=Task{revision:0,input_bytes:None,output_bytes:None,id:id.clone(),tool:tool.clone(),state:"queued".into(),progress:0.,message:"Queued".into(),outputs:vec![],warnings:vec![]};
+ tasks.push(task);state.cancels.lock().insert(id.clone(),cancel.clone());if state.queue.send(Job{id:id.clone(),tool,inputs,output:PathBuf::from(output),options,cancel}).is_err(){tasks.pop();state.cancels.lock().remove(&id);return Err("Task queue unavailable".into())}Ok(id)
 }
 #[tauri::command]async fn watermark_suggestions(state:State<'_,AppState>,input:String,password:String)->Result<Value,String>{let engine=state.engine.clone();blocking(move||{jobs::validate("remove_watermark",&[PathBuf::from(&input)],&serde_json::json!({}))?;engine.request(serde_json::json!({"action":"watermark_suggestions","input":input,"password":password}),&engine::fresh_cancel())}).await}
 #[tauri::command]async fn watermark_candidates(state:State<'_,AppState>,input:String,password:String,page:usize)->Result<Value,String>{
@@ -112,7 +122,25 @@ fn main(){
   #[cfg(target_os="macos")] native_icon::install().map_err(std::io::Error::other)?;
   let resources=if cfg!(debug_assertions){PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")}else{app.path().resource_dir()?.join("resources")};let engine=Engine::new(resources);let cache=app.path().app_cache_dir()?.join(uuid::Uuid::new_v4().to_string());documents::create_private_session_dir(&cache)?;
   let (tx,rx)=mpsc::channel::<Job>();let tasks:Arc<Mutex<Vec<Task>>>=Arc::new(Mutex::new(Vec::new()));let worker_tasks=tasks.clone();let worker_engine=engine.clone();let handle=app.handle().clone();
-  std::thread::spawn(move||{for job in rx{let last_update=Mutex::new(std::time::Instant::now()-std::time::Duration::from_secs(1));let update=|progress:f64,message:&str|{let mut last=last_update.lock();if last.elapsed()<std::time::Duration::from_millis(100){return}*last=std::time::Instant::now();let mut tasks=worker_tasks.lock();if let Some(t)=tasks.iter_mut().find(|t|t.id==job.id){t.state="running".into();t.progress=progress;t.message=message.into();let _=handle.emit("task-updated",t.clone());}};update(0.01,"Processing locally");let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||jobs::run_isolated(&worker_engine,&job.tool,&job.inputs,&job.output,&job.options,&job.cancel,&update))).unwrap_or_else(|_|Err("Task worker failed".into()));let mut tasks=worker_tasks.lock();if let Some(t)=tasks.iter_mut().find(|t|t.id==job.id){match result{Ok((outputs,warnings))=>{t.state="completed".into();t.progress=1.;t.message="Completed".into();t.outputs=outputs;t.warnings=warnings},Err(e)=>{t.state=if e=="CANCELLED"{"cancelled"}else{"failed"}.into();t.message=e;}}let _=handle.emit("task-updated",t.clone());}drop(tasks);handle.state::<AppState>().cancels.lock().remove(&job.id);}});
+  std::thread::spawn(move||{for job in rx{
+   if job.cancel.load(Ordering::Acquire){handle.state::<AppState>().cancels.lock().remove(&job.id);continue;}
+   let last_update=Mutex::new(std::time::Instant::now()-std::time::Duration::from_secs(1));
+   let update=|progress:f64,message:&str|{
+    let mut last=last_update.lock();if last.elapsed()<std::time::Duration::from_millis(100){return}*last=std::time::Instant::now();
+    let task={let mut tasks=worker_tasks.lock();tasks.iter_mut().find(|t|t.id==job.id).and_then(|t|{
+     if job.cancel.load(Ordering::Acquire)||t.state=="cancelled"||(t.progress==progress&&t.message==message){return None}
+     t.state="running".into();t.progress=progress;t.message=message.into();t.revision+=1;Some(t.clone())
+    })};if let Some(task)=task{let _=handle.emit("task-updated",task);}
+   };
+   update(0.01,"Processing locally");
+   let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||jobs::run_isolated(&worker_engine,&job.tool,&job.inputs,&job.output,&job.options,&job.cancel,&update))).unwrap_or_else(|_|Err("Task worker failed".into()));
+   let sizes=if job.tool=="compress"&&job.inputs.len()==1{std::fs::metadata(&job.inputs[0]).ok().zip(std::fs::metadata(&job.output).ok()).filter(|(_,out)|out.is_file()).map(|(input,out)|(input.len(),out.len()))}else{None};
+   let task={let mut tasks=worker_tasks.lock();tasks.iter_mut().find(|t|t.id==job.id).map(|t|{
+    match result{Ok((outputs,warnings))=>{t.state="completed".into();t.progress=1.;t.message="Completed".into();t.outputs=outputs;t.warnings=warnings;if let Some((input,output))=sizes{t.input_bytes=Some(input);t.output_bytes=Some(output);}},Err(e)=>{t.state=if e=="CANCELLED"{"cancelled"}else{"failed"}.into();t.message=e;}}
+    t.revision+=1;t.clone()
+   })};if let Some(task)=task{let _=handle.emit("task-updated",task);}
+   handle.state::<AppState>().cancels.lock().remove(&job.id);
+  }});
   app.manage(AppState{scheduler:scheduler::Scheduler::default(),images:Default::default(),client_connections:Default::default(),operations:Default::default(),hosts:Mutex::new(HashMap::new()),clients:Mutex::new(HashMap::new()),engine,cache,docs:Mutex::new(HashMap::new()),tasks,cancels:Mutex::new(HashMap::new()),queue:tx});Ok(())
  }).on_menu_event(|app,event|{
   if event.id().as_ref()=="quit"{if let Some(window)=app.get_webview_window("main"){let _=window.close();}}

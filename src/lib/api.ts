@@ -37,9 +37,9 @@ export const api = {
  history:(id:string,direction:string)=>invoke<DocumentSession>('document_history',{id,direction}),
  save:(id:string,output:string)=>invoke('save_document',{id,output}),
  submit:(tool:string,inputs:string[],output:string,options:Record<string,unknown>)=>invoke<string>('submit_task',{tool,inputs,output,options}),
- cancel:(id:string)=>invoke('cancel_task',{id}),
+ cancel:(id:string)=>invoke<Task|null>('cancel_task',{id}),
  tasks:()=>invoke<Task[]>('list_tasks'),
  capabilities:()=>invoke<Record<string,boolean>>('capabilities'),
- preview:(tool:string,inputs:string[],options:Record<string,unknown>)=>invoke<{pages:number;selected:number;message:string;image?:string;affected?:number;instances?:number}>('preview_task',{tool,inputs,options}).then(v=>({...v,image:v.image?imageUrl(v.image):undefined})),
+ preview:(tool:string,inputs:string[],options:Record<string,unknown>)=>invoke<{pages:number;selected:number;message:string;image?:string;affected?:number;instances?:number;sampleSizes?:[number,number]|null}>('preview_task',{tool,inputs,options}).then(v=>({...v,image:v.image?imageUrl(v.image):undefined})),
  print:(id:string)=>invoke('print_document',{id})
 };

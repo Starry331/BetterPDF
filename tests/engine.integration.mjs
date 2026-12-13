@@ -4,7 +4,8 @@ import {resolve,join} from 'node:path';import assert from 'node:assert/strict';i
 const root=resolve(import.meta.dirname,'..'),run=join(root,'work','integration-'+Date.now());mkdirSync(run,{recursive:true});
 const cli=process.env.BPDF_TEST_CLI||join(root,'src-tauri/target/debug/bpdf-cli'+(process.platform==='win32'?'.exe':'')),mutool=join(process.env.BPDF_RESOURCES||join(root,'src-tauri/resources'),'runtime/bin/mutool'+(process.platform==='win32'?'.exe':''));let seq=0;const results=[];
 function request(req){const f=join(run,'request-'+seq+++'.json');writeFileSync(f,JSON.stringify(req));const start=performance.now();const p=spawnSync(cli,[f],{encoding:'utf8',timeout:180000,cwd:root});let parsed;try{parsed=JSON.parse(p.stdout.trim());}catch{throw Error(p.stderr||p.error||p.stdout)}if(!parsed.ok)throw Error(parsed.error);return {data:parsed.result,ms:performance.now()-start};}
-function job(tool,inputs,options={},suffix='pdf'){const output=join(run,tool+'-'+seq+(suffix?'.'+suffix:''));return {...request({mode:'job',tool,inputs,output,options}),output};}
+const successfulJobs=new Map();
+function job(tool,inputs,options={},suffix='pdf'){const output=join(run,tool+'-'+seq+(suffix?'.'+suffix:''));const result=request({mode:'job',tool,inputs,output,options});if(!successfulJobs.has(tool))successfulJobs.set(tool,{tool,inputs,options,output});return {...result,output};}
 function info(path,password=''){return request({action:'info',input:path,password}).data;}
 function page(path,p=0){return request({action:'page',input:path,page:p}).data;}
 function test(name,fn){if(process.env.BPDF_TEST_FILTER&&!name.includes(process.env.BPDF_TEST_FILTER))return;const start=performance.now();try{fn();results.push({name,ok:true,ms:Math.round(performance.now()-start)});console.log('PASS',name);}catch(e){results.push({name,ok:false,error:String(e)});console.log('FAIL',name,String(e));}}
@@ -73,8 +74,26 @@ test('HN inverted JPEG orientation preserves pixels without recompression',()=>{
 });
 test('generic file to PDF',()=>{const file=join(run,'hello.txt');writeFileSync(file,'Hello BPDF\nLocal text document.');assert(info(job('file_pdf',[file]).output).pages>=1);});
 test('HTML local image resources survive conversion without running scripts',()=>{const input=join(run,'local.html');writeFileSync(input,'<html><body><h1>Local resources</h1><img src="sample.png" width="120" height="160"/><script>document.write("SCRIPT_EXECUTED")</script></body></html>');const output=job('file_pdf',[input]).output;assert(page(output).images.length>0);assert(page(output).lines.some(l=>l.text.includes('Local resources')));assert(!page(output).lines.some(l=>l.text.includes('SCRIPT_EXECUTED')));});
+test('balanced compression shrinks an image-heavy PDF and keeps preview and cancellation transactional',()=>{
+ const large=job('rasterize',[sample],{dpi:288}).output;
+ const digest=()=>createHash('sha256').update(readFileSync(large)).digest('hex');
+ const initial=digest(),cache=join(run,'compression-preview');mkdirSync(cache);
+ const preview=request({mode:'preview',tool:'compress',inputs:[large],options:{quality:'balanced'},cache}).data;
+ assert.equal(preview.sampleSizes.length,2);assert(preview.sampleSizes[0]>preview.sampleSizes[1]);assert.match(preview.message,/after processing/);assert(statSync(preview.image).size>1000);
+ assert.deepEqual(readdirSync(cache),[preview.image.split(/[\\/]/).pop()]);
+ const output=join(cache,'cancelled.pdf');
+ const start=performance.now();
+ assert.throws(()=>request({mode:'job',tool:'compress',inputs:[large],output,options:{},cancelAfterMs:40}),/CANCELLED/);
+ assert(performance.now()-start<2000);assert(!existsSync(output));assert.equal(readdirSync(cache).length,1);
+ assert.throws(()=>job('compress',[large],{quality:'bad'}),/Invalid compression preset/);
+ const result=job('compress',[large],{quality:'balanced'});
+ assert.equal(info(result.output).pages,3);
+ const before=statSync(large).size,after=statSync(result.output).size;
+ assert(after<before,`Expected balanced preset to shrink a raster PDF: ${before} -> ${after}`);
+ assert.equal(digest(),initial);
+});
 test('lossless compression',()=>assert.equal(info(job('compress',[sample],{quality:'lossless'}).output).pages,3));
-for(const quality of ['balanced','screen','print'])test(`${quality} compression preserves pages and editable text`,()=>{
+for(const quality of ['light','fine','print','standard','balanced','compact','screen'])test(`${quality} compression preserves pages and editable text`,()=>{
  const result=job('compress',[sample],{quality});
  assert.equal(info(result.output).pages,3);
  assert(page(result.output).lines.some(line=>line.text.includes('Original editable sentence')));
@@ -135,6 +154,26 @@ test('highlight / note / ink annotations',()=>{for(const e of [{kind:'highlight'
 test('reject invalid ranges, unknown CAJ and clobber',()=>{assert.throws(()=>job('delete',[sample],{pages:'0'}));assert.throws(()=>request({mode:'job',tool:'rotate',inputs:[sample],output:sample,options:{angle:90}}),/already exists/);const unknown=join(run,'unknown.caj');writeFileSync(unknown,'not a supported document');assert.throws(()=>job('caj_pdf',[unknown]),/Unsupported/);});
 test('image move, replacement and deletion preserve other pages',()=>{const input=job('images_pdf',[png,png]).output;const before=page(input).images[0];const moved=join(run,'image-moved.pdf');request({action:'edit',input,output:moved,edit:{kind:'image',page:0,rect:before.rect,targetRect:[20,30,220,330]}});assert.deepEqual(page(moved).images[0].rect,[20,30,220,330]);assert.deepEqual(page(moved,1).images[0].rect,before.rect);const replaced=join(run,'image-replaced.pdf');request({action:'edit',input:moved,output:replaced,edit:{kind:'image',page:0,rect:[20,30,220,330],path:png,targetRect:[40,50,240,350]}});assert.deepEqual(page(replaced).images[0].rect,[40,50,240,350]);const deleted=join(run,'image-deleted.pdf');request({action:'edit',input:replaced,output:deleted,edit:{kind:'image',page:0,rect:[40,50,240,350],remove:true}});assert.equal(page(deleted).images.length,0);assert.equal(page(deleted,1).images.length,1);});
 test('font synchronization preserves font, size and color',()=>{const input=join(run,'font-source.pdf');assert.equal(spawnSync(mutool,['run',join(root,'tests/font-fixture.js'),input]).status,0);const l=page(input).lines[0],output=join(run,'font-synced.pdf');const color=l.color;request({action:'edit',input,output,edit:{kind:'text',page:0,rect:l.rect,targetRect:[50,120,500,170],text:'Styled text edited',font:'__original__',size:l.size,color}});const next=page(output).lines[0];assert.equal(next.text,'Styled text edited');assert.equal(next.font.replace(/^[A-Z]{6}\+/,''),'NimbusRoman-BoldItalic');assert.equal(next.size,l.size);assert.deepEqual(next.color,l.color);assert.throws(()=>request({action:'edit',input,output:join(run,'unsupported-font.pdf'),edit:{kind:'text',page:0,rect:l.rect,targetRect:[50,120,500,170],text:'中文',font:'__original__',size:l.size}}),/FONT_SYNC/);});
+if(!process.env.BPDF_TEST_FILTER){
+ const catalog=readFileSync(join(root,'src/lib/catalog.ts'),'utf8');
+ const ids=[...catalog.matchAll(/^ \['(\w+)',/gm)].map(m=>m[1]);
+ test('each tool in the UI has a successful execution',()=>{
+  assert.equal(ids.length,34);
+  assert.deepEqual([...successfulJobs.keys()].sort(),[...ids].sort());
+ });
+ for(const id of ids)test(id+': preview, cancellation, cleanup and existing destination',()=>{
+  const r=successfulJobs.get(id);assert(r);
+  const cache=join(run,'审查 '+id);mkdirSync(cache);
+  const preview=request({...r,mode:'preview',cache}).data;
+  if(r.inputs[0].endsWith('.pdf'))assert(statSync(preview.image).size>0);
+  else assert(preview.selected>0);
+  const before=readdirSync(cache);
+  const output=join(cache,'取消 '+r.output.split(/[\\/]/).pop());
+  assert.throws(()=>request({...r,mode:'job',output,cancelAfterMs:1}),/CANCELLED/);
+  assert.deepEqual(readdirSync(cache),before);
+  assert.throws(()=>request({...r,mode:'job'}),/already exists/);
+ });
+}
 test('all 34 tools reject missing and unsupported inputs without output',()=>{
  const source=readFileSync(join(root,'src-tauri/src/jobs.rs'),'utf8');const tools=source.match(/pub const TOOLS:&\[&str\]=&\[(.*?)\];/)[1].match(/"([^"]+)"/g).map(s=>JSON.parse(s));assert.equal(tools.length,34);
  const unknown=join(run,'unsupported.xyz');writeFileSync(unknown,'not a document');
