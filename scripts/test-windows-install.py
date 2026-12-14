@@ -46,8 +46,11 @@ def request(name,req,expected=True):
 source=work/'中文 测试.pdf'
 request('1000-page fixture',{'action':'fixture','output':str(source),'pages':1000})
 original=hashlib.sha256(source.read_bytes()).hexdigest()
-for page in [0,499,999]*3:
- request(f'render {page}',{'action':'render','input':str(source),'output':str(work/'页面.png'),'page':page,'scale':1})
+for index,page in enumerate([0,499,999]*3):
+ preview=work/f'页面-{index}.png'
+ request(f'render {page}',{'action':'render','input':str(source),'output':str(preview),'page':page,'scale':1})
+ with preview.open('rb') as image:assert image.read(8)==bytes.fromhex('89504e470d0a1a0a')
+ preview.unlink()
 for n in range(3):
  output=work/f'cancel-{n}.pdf'
  result=request('cancel rasterization',{'mode':'job','tool':'rasterize','inputs':[str(source)],'output':str(output),'options':{'dpi':150},'cancelAfterMs':100},False)

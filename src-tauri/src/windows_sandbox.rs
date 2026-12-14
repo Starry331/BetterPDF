@@ -57,7 +57,12 @@ struct Container { name:Vec<u16>, sid:Sid, grants:Vec<PathBuf> }
 impl Container{
  fn create(resources:&Path,read:&[PathBuf],write:&[PathBuf],temp:&Path)->Result<Self,String>{
   runtime_access(resources)?;
-  let name=wide(OsStr::new(&format!("BPDF.Worker.{}",uuid::Uuid::new_v4().simple())))?;let mut sid=null_mut();
+  let package=format!("BPDF.Worker.{}",uuid::Uuid::new_v4().simple());
+  // GetTempPath in native child processes resolves relative to our private
+  // LOCALAPPDATA. Create that path before granting the container access.
+  std::fs::create_dir_all(temp.join("Packages").join(&package).join("AC").join("Temp"))
+   .map_err(|_|"Cannot prepare isolated application scratch directory")?;
+  let name=wide(OsStr::new(&package))?;let mut sid=null_mut();
   let result=unsafe{CreateAppContainerProfile(name.as_ptr(),name.as_ptr(),name.as_ptr(),null(),0,&mut sid)};
   if result<0{return Err(format!("Could not create isolated worker ({result:#x})"))}
   let mut container=Self{name,sid:Sid(sid),grants:Vec::new()};

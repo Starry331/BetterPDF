@@ -8,6 +8,13 @@ use serde_json::{json,Value};
 use std::{fs,io::Read,path::{Path,PathBuf}};
 fn run()->Result<Value,String>{
  let engine=engine::Engine::inside_worker(PathBuf::from(std::env::var_os("BPDF_RESOURCES").ok_or("Missing bundled resources")?))?;
+ // Windows redirects GetTempPath inside AppContainer to a per-package
+ // subdirectory. Use the parent's already authorized, per-process workspace.
+ #[cfg(windows)]
+ {
+  let scratch=std::env::var_os("TMPDIR").map(PathBuf::from).filter(|p|p.is_absolute()&&p.is_dir()).ok_or("Missing private worker directory")?;
+  tempfile::env::override_temp_dir(&scratch).map_err(|_|"Cannot select private worker directory")?;
+ }
  let path=std::env::args_os().nth(1).ok_or("Missing worker request")?;
  let mut bytes=Vec::new();fs::File::open(path).map_err(|_|"Missing worker request")?.take(1024*1024+1).read_to_end(&mut bytes).map_err(|_|"Unreadable worker request")?;
  if bytes.len()>1024*1024{return Err("Worker request exceeds limit".into())}

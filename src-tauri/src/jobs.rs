@@ -197,6 +197,11 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
  if visual.contains(&tool){
   let single=dir.path().join("source.pdf");engine.request(json!({"action":"extract","input":inputs[0],"password":password,"output":single,"options":{"pages":(first+1).to_string()}}),&cancel)?;
   let pdf=dir.path().join("preview.pdf");let mut opts=options.clone();opts["pages"]=json!("1");opts["password"]=json!("");
+  // Windows native tools may recreate intermediate files. Use the same
+  // private workspace and AppContainer as the complete conversion.
+  #[cfg(windows)]
+  run_isolated(engine,tool,&[single],&pdf,&opts,&cancel,&|_,_|{})?;
+  #[cfg(not(windows))]
   one(engine,tool,&[single.clone()],&pdf,dir.path(),&opts,&cancel,&|_,_|{})?;
   if tool=="compress"{sample_sizes=Some([fs::metadata(&single).map_err(|e|e.to_string())?.len(),fs::metadata(&pdf).map_err(|e|e.to_string())?.len()]);}
   engine.request(json!({"action":"render","input":pdf,"page":0,"scale":0.65,"output":image}),&cancel)?;
