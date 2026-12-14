@@ -22,7 +22,8 @@ env=dict(os.environ,BPDF_RESOURCES=str(resources),PATH=str(Path(os.environ['Syst
 node=shutil.which('node');assert node
 for suite in ['engine.integration.mjs','office.integration.mjs']:
  subprocess.run([node,str(root/'tests'/suite)],env=env,cwd=root,check=True,timeout=1800)
-subprocess.run([node,str(root/'tests/office.integration.mjs')],env=dict(env,BPDF_TEST_LEGACY='1'),cwd=root,check=True,timeout=600)
+# The Office suite already includes DOC, XLS and PPT. A second legacy-only
+# run used to overwrite the full compatibility report with just three results.
 sequence=0;results=[]
 def request(name,req,expected=True):
  global sequence

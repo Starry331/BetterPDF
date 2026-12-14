@@ -159,6 +159,17 @@ function run(r){
  var o=r.options||{},d,i,p,selected;
  if(r.action==='fixture'){d=new PDFDocument();for(i=0;i<(r.pages||3);i++){var f=d.addSimpleFont(new Font('Helvetica'));d.insertPage(-1,d.addPage([0,0,595,842],0,{Font:{F:f}},'BT /F 24 Tf 50 770 Td (BPDF Test '+(i+1)+') Tj /F 12 Tf 0 -35 Td (Local documents. Real editable text.) Tj ET'));}save(d,r.output);return info(d);}
  if(r.action==='images_pdf'){d=new PDFDocument();for(i=0;i<r.inputs.length;i++){var im=new Image(r.inputs[i]),w=im.getWidth(),h=im.getHeight(),scale=Math.min(1,1440/Math.max(w,h));w*=scale;h*=scale;d.insertPage(-1,d.addPage([0,0,w,h],0,{XObject:{Im:d.addImage(im)}},'q '+w+' 0 0 '+(r.flipVertical&&r.flipVertical[i]?-h:h)+' 0 '+(r.flipVertical&&r.flipVertical[i]?h:0)+' cm /Im Do Q'));}save(d,r.output);return {};}
+ // A preview needs the page count, not every page's bounds and outline.
+ if(r.action==='page_count'){
+  var paths=r.inputs||[r.input],total=0;
+  for(i=0;i<paths.length;i++){
+   var n=open(paths[i],r.password||o.password).countPages();
+   if(n<1)fail('Document contains no pages');
+   total+=n;
+   if(total>20000)fail('Document exceeds the 20,000-page safety limit');
+  }
+  return {pages:total};
+ }
  d=open(r.input||r.inputs[0],r.password||o.password);
  if(r.action==='info')return info(d);
  if(r.action==='watermark_suggestions')return watermarkSuggestions(d);

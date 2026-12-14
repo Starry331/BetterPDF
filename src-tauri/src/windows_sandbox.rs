@@ -107,10 +107,16 @@ fn inherited(file:&File)->Result<OwnedHandle,String>{unsafe{
  if DuplicateHandle(process,file.as_raw_handle() as _,process,&mut target,0,1,DUPLICATE_SAME_ACCESS)==0{return Err(error())}
  Ok(OwnedHandle::from_raw_handle(target as _))
 }}
-pub struct Process { handle:OwnedHandle, id:u32, _container:Option<Container> }
+pub struct Process { handle:OwnedHandle, initial_thread:OwnedHandle, id:u32, _container:Option<Container> }
 impl AsRawHandle for Process{fn as_raw_handle(&self)->std::os::windows::io::RawHandle{self.handle.as_raw_handle()}}
 impl Process{
  pub fn id(&self)->u32{self.id}
+ pub fn resume_initial_thread(&self)->io::Result<()>{
+  let suspended=unsafe{ResumeThread(self.initial_thread.as_raw_handle() as _)};
+  if suspended==u32::MAX{return Err(io::Error::last_os_error())}
+  if suspended!=1{return Err(io::Error::other("Unexpected worker suspension count"))}
+  Ok(())
+ }
  pub fn try_wait(&mut self)->io::Result<Option<ExitStatus>>{unsafe{
   match WaitForSingleObject(self.as_raw_handle() as _,0){WAIT_OBJECT_0=>self.wait().map(Some),WAIT_TIMEOUT=>Ok(None),_=>Err(io::Error::last_os_error())}
  }}
@@ -134,7 +140,11 @@ pub fn spawn(cmd:&Command,resources:&Path,scope:Option<(&[PathBuf],&[PathBuf])>,
  let mut variables:BTreeMap<OsString,OsString>=std::env::vars_os().map(|(k,v)|(OsString::from(k.to_string_lossy().to_uppercase()),v)).collect();
  for(key,value)in cmd.get_envs(){let key=OsString::from(key.to_string_lossy().to_uppercase());if let Some(value)=value{variables.insert(key,value.into());}else{variables.remove(&key);}}
  let mut environment=Vec::<u16>::new();for(key,value)in variables{let mut line=key;line.push("=");line.push(value);environment.extend(wide(&line)?);}environment.push(0);
- let input=File::open("NUL").map_err(|_|"Could not open worker input")?;
+ // The nested parser cannot open the global NUL device in its AppContainer.
+ // Give it EOF from a fresh file in the process-private scratch directory.
+ let stdin_path=temp.join("stdin.empty");
+ File::options().write(true).create_new(true).open(&stdin_path).map_err(|_|"Could not stage empty worker input")?;
+ let input=File::open(&stdin_path).map_err(|_|"Could not open empty worker input")?;
  let input=inherited(&input)?;let stdout=inherited(out)?;let stderr=inherited(err)?;
  let handles=[input.as_raw_handle() as HANDLE,stdout.as_raw_handle() as HANDLE,stderr.as_raw_handle() as HANDLE];
  let capabilities=SECURITY_CAPABILITIES{AppContainerSid:container.as_ref().map_or(null_mut(),|c|c.sid.0),Capabilities:null_mut(),CapabilityCount:0,Reserved:0};
@@ -146,8 +156,7 @@ pub fn spawn(cmd:&Command,resources:&Path,scope:Option<(&[PathBuf],&[PathBuf])>,
   startup.StartupInfo.hStdInput=handles[0];startup.StartupInfo.hStdOutput=handles[1];startup.StartupInfo.hStdError=handles[2];startup.lpAttributeList=attributes.ptr();
   let directory=wide(cmd.get_current_dir().unwrap_or(temp).as_os_str())?;let program=wide(executable.as_os_str())?;let mut process:PROCESS_INFORMATION=zeroed();
   if CreateProcessW(program.as_ptr(),command.as_mut_ptr(),null(),null(),1,CREATE_NO_WINDOW|CREATE_SUSPENDED|CREATE_UNICODE_ENVIRONMENT|EXTENDED_STARTUPINFO_PRESENT,environment.as_ptr() as _,directory.as_ptr(),&startup.StartupInfo,&mut process)==0{return Err(error())}
-  CloseHandle(process.hThread);
-  Ok(Process{handle:OwnedHandle::from_raw_handle(process.hProcess as _),id:process.dwProcessId,_container:container})
+  Ok(Process{initial_thread:OwnedHandle::from_raw_handle(process.hThread as _),handle:OwnedHandle::from_raw_handle(process.hProcess as _),id:process.dwProcessId,_container:container})
  }
 }
 

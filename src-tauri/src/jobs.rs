@@ -39,7 +39,7 @@ pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
  Ok(())
 }
 fn export_images(engine:&Engine,input:&Path,output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(),String>{
- let password=str_opt(options,"password","");let count=engine.request(json!({"action":"info","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")?as usize;
+ let password=str_opt(options,"password","");let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")?as usize;
  let selected=selected_pages(str_opt(options,"pages",""),count,true)?;fs::create_dir_all(output).map_err(|e|e.to_string())?;
  // Preserve traditional filenames for ascending selections. For sequences
  // such as 3,1,1, include the output index so repeated pages never collide.
@@ -99,11 +99,11 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
  match tool{
  "word_pdf"|"ppt_pdf"|"excel_pdf"|"epub_pdf"|"caj_pdf"|"file_pdf"=>{warnings.extend(convert_pdf(engine,input,output,temp,options,cancel)?);},
  "to_docx"|"to_pptx"|"to_xlsx"|"to_md"|"to_txt"|"to_epub"=>{let assets=temp.join("assets");fs::create_dir_all(&assets).map_err(|e|e.to_string())?;let layout=engine.request(json!({"action":"layout","input":input,"password":password,"assetDir":assets}),cancel)?;progress(0.65,"Rebuilding editable content");cancelled(cancel)?;warnings.extend(export::export(&layout,tool,output)?);},
- "split"=>{fs::create_dir_all(output).map_err(|e|e.to_string())?;let count=engine.request(json!({"action":"info","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;let chunk=options["chunk"].as_u64().unwrap_or(1)as usize;if chunk==0{return Err("Pages per file must be positive".into())}for start in (0..count).step_by(chunk){cancelled(cancel)?;let end=(start+chunk).min(count);let dest=output.join(format!("pages-{:05}-{:05}.pdf",start+1,end));engine.request(json!({"action":"extract","input":input,"password":password,"output":dest,"options":{"pages":format!("{}-{}",start+1,end)}}),cancel)?;progress(end as f64/count as f64,"Splitting pages");}},
+ "split"=>{fs::create_dir_all(output).map_err(|e|e.to_string())?;let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;let chunk=options["chunk"].as_u64().unwrap_or(1)as usize;if chunk==0{return Err("Pages per file must be positive".into())}for start in (0..count).step_by(chunk){cancelled(cancel)?;let end=(start+chunk).min(count);let dest=output.join(format!("pages-{:05}-{:05}.pdf",start+1,end));engine.request(json!({"action":"extract","input":input,"password":password,"output":dest,"options":{"pages":format!("{}-{}",start+1,end)}}),cancel)?;progress(end as f64/count as f64,"Splitting pages");}},
  "to_images"=>{export_images(engine,input,output,options,cancel,progress)?;},
  "file_images"=>{let converted=temp.join("converted.pdf");warnings.extend(convert_pdf(engine,input,&converted,temp,options,cancel)?);export_images(engine,&converted,output,options,cancel,progress)?;},
  "ocr"=>{
-  let count=engine.request(json!({"action":"info","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;
+  let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;
   let lang=str_opt(options,"language","chi_sim+chi_tra+eng");if !["chi_sim+chi_tra+eng","chi_sim+eng","chi_tra+eng","eng"].contains(&lang){return Err("Unsupported OCR language".into())}
   let dpi=options["dpi"].as_f64().unwrap_or(200.);if !(72.0..=288.0).contains(&dpi){return Err("OCR resolution must be 72–288 DPI".into())}
   let auto_rotate=options["autoRotate"].as_bool().unwrap_or(true);let mut orientation_uncertain=false;
@@ -122,7 +122,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
  },
  "compress"=>{
   progress(0.05,"Preparing PDF");
-  let source=engine.request(json!({"action":"info","input":input,"password":password}),cancel)?;
+  let source=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?;
   let quality=str_opt(options,"quality","light");let unlocked=temp.join("unlocked.pdf");engine.request(json!({"action":"unlock","input":input,"password":password,"output":unlocked}),cancel)?;
   progress(0.25,"Compressing PDF");
   if quality=="lossless"{let mut cmd=engine.command("qpdf",&[&unlocked],&[output])?;cmd.args(["--object-streams=generate","--recompress-flate","--compression-level=9"]).arg(&unlocked).arg(output);engine.execute(cmd,cancel,600)?;}else{let dpi=compression_dpi(quality).ok_or("Invalid compression preset")?;
@@ -208,7 +208,9 @@ pub fn run(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Valu
 pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&Path,cancel:Cancel)->Result<Value,String>{
  cancelled(&cancel)?;validate(tool,inputs,options)?;let password=str_opt(options,"password","");
  if ext(&inputs[0])!="pdf"{return Ok(json!({"pages":0,"selected":inputs.len(),"message":"Input files will be converted locally. Review the output before sharing."}));}
- let info=engine.request(json!({"action":"info","input":inputs[0],"password":password}),&cancel)?;let count=info["pages"].as_u64().ok_or("Invalid page count")?as usize;let mut selected=selected_pages(str_opt(options,"pages",""),count,tool!="delete")?;
+ let sources=if tool=="merge"{inputs}else{&inputs[..1]};
+ let info=engine.request(json!({"action":"page_count","inputs":sources,"password":password}),&cancel)?;
+ let count=info["pages"].as_u64().ok_or("Invalid page count")?as usize;let mut selected=selected_pages(str_opt(options,"pages",""),count,tool!="delete")?;
  let mut remaining=None;
  if matches!(tool,"delete"|"rotate"|"resize"|"crop"|"watermark"|"remove_watermark"){
   let mut seen=std::collections::HashSet::new();

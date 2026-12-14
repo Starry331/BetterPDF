@@ -20,6 +20,14 @@ test('ordinary reading omits glyph coordinates but preserves editable lines and 
  const detailed=Buffer.byteLength(JSON.stringify(full)),ordinary=Buffer.byteLength(JSON.stringify(light));assert(ordinary<detailed*.6);writeFileSync(join(run,'reading-payload.json'),JSON.stringify({detailed,ordinary,reduction:1-ordinary/detailed},null,2));
 });
 test('merge',()=>assert.equal(info(job('merge',[sample,simple]).output).pages,6));
+test('merge preview counts all files and rejects unreadable later inputs',()=>{
+ const cache=join(run,'merge-preview');mkdirSync(cache);
+ const preview=inputs=>request({mode:'preview',tool:'merge',inputs,options:{},cache}).data;
+ assert.equal(preview([sample,simple]).pages,6);
+ const broken=join(run,'broken-second.pdf');writeFileSync(broken,'not a valid PDF');
+ assert.throws(()=>preview([sample,broken]));
+ assert.equal(readdirSync(cache).length,1);
+});
 test('split',()=>{const r=job('split',[sample],{chunk:2},'');assert.equal(readdirSync(r.output).length,2);});
 test('rotate',()=>{const r=job('rotate',[sample],{pages:'2',angle:90});assert.equal(info(r.output).bounds[1][2],842);});
 test('delete',()=>assert.equal(info(job('delete',[sample],{pages:'2'}).output).pages,2));

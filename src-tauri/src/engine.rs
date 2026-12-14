@@ -280,7 +280,7 @@ mod isolation_tests {
 mod windows_job {
  use std::{mem::size_of,os::windows::io::AsRawHandle};
  use super::windows_sandbox::Process as Child;
- use windows_sys::Win32::{Foundation::{CloseHandle,HANDLE,INVALID_HANDLE_VALUE},System::{JobObjects::*,Diagnostics::ToolHelp::*,Threading::{OpenThread,ResumeThread,THREAD_SUSPEND_RESUME}}};
+ use windows_sys::Win32::{Foundation::{CloseHandle,HANDLE},System::JobObjects::*};
  pub struct Job(HANDLE);
  impl Job {
   pub fn attach(child:&Child)->Result<Self,String>{unsafe{
@@ -292,20 +292,9 @@ mod windows_job {
    if SetInformationJobObject(handle,JobObjectExtendedLimitInformation,&limits as *const _ as *const _,size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32)==0||AssignProcessToJobObject(handle,child.as_raw_handle() as HANDLE)==0{return Err(std::io::Error::last_os_error().to_string())}
    // The child starts suspended so it cannot launch descendants before being
    // assigned to the job. Resume its initial thread only after containment.
-   let snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
-   if snapshot==INVALID_HANDLE_VALUE{return Err(std::io::Error::last_os_error().to_string())}
-   let mut entry:THREADENTRY32=std::mem::zeroed();entry.dwSize=size_of::<THREADENTRY32>() as u32;
-   let mut found=false;let mut more=Thread32First(snapshot,&mut entry);
-   while more!=0{
-    if entry.th32OwnerProcessID==child.id(){
-     let thread=OpenThread(THREAD_SUSPEND_RESUME,0,entry.th32ThreadID);
-     if !thread.is_null(){found=ResumeThread(thread)!=u32::MAX;CloseHandle(thread);}
-     break;
-    }
-    more=Thread32Next(snapshot,&mut entry);
-   }
-   CloseHandle(snapshot);
-   if !found{return Err("Could not resume contained worker".into())}
+   // CreateProcess returned the exact thread handle. No system-wide thread
+   // enumeration or reopening handles from inside the container is needed.
+   child.resume_initial_thread().map_err(|e|format!("Could not resume contained worker: {e}"))?;
    Ok(job)
   }}
   pub fn terminate(&self){unsafe{TerminateJobObject(self.0,1);}}
