@@ -210,8 +210,9 @@ fn sandbox_profile(resources:&Path,read:&[PathBuf],write:&[PathBuf])->Result<Str
 }
 
 pub fn selected_pages(spec:&str,count:usize,allow_all:bool)->Result<Vec<usize>,String>{
- if spec.trim().is_empty()||spec=="all"{return if allow_all{if count>20000{return Err("Too many pages".into())}Ok((0..count).collect())}else{Err("Select at least one page".into())};}
- let mut out=Vec::new();for part in spec.split(','){let part=part.trim();let nums:Vec<_>=part.split('-').collect();if nums.len()>2{return Err("Invalid page range".into())}let a:usize=nums[0].trim().parse().map_err(|_|"Invalid page range")?;let b=if nums.len()==2{nums[1].trim().parse().map_err(|_|"Invalid page range")?}else{a};if a==0||b==0||a>count||b>count{return Err("Page out of range".into())}if a.abs_diff(b)>=20000-out.len(){return Err("Too many pages".into())}if a<=b{out.extend((a-1)..b)}else{out.extend(((b-1)..a).rev())}}
+ let spec=spec.trim();
+ if spec.is_empty()||spec=="all"{return if allow_all{if count>20000{return Err("Too many pages".into())}Ok((0..count).collect())}else{Err("Select at least one page".into())};}
+ let mut out=Vec::new();for part in spec.split(','){let part=part.trim();let nums:Vec<_>=part.split('-').collect();if nums.len()>2||nums.iter().any(|n|!n.trim().bytes().all(|b|b.is_ascii_digit())){return Err("Invalid page range".into())}let a:usize=nums[0].trim().parse().map_err(|_|"Invalid page range")?;let b=if nums.len()==2{nums[1].trim().parse().map_err(|_|"Invalid page range")?}else{a};if a==0||b==0||a>count||b>count{return Err("Page out of range".into())}if a.abs_diff(b)>=20000-out.len(){return Err("Too many pages".into())}if a<=b{out.extend((a-1)..b)}else{out.extend(((b-1)..a).rev())}}
  Ok(out)
 }
 

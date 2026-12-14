@@ -10,7 +10,7 @@ export const compressionPresets=[
  {id:'compact',dpi:110,zh:'紧凑 · 分享',en:'Compact · sharing'},
  {id:'screen',dpi:72,zh:'最小体积',en:'Smallest'}
 ];
-const enums:Record<string,string[]>={quality:compressionPresets.map(p=>p.id),language:['eng','chi_sim','chi_tra','chi_sim+chi_tra+eng'],colorMode:['gray','mono']};
+const enums:Record<string,string[]>={quality:compressionPresets.map(p=>p.id),language:['eng','chi_sim+eng','chi_tra+eng','chi_sim+chi_tra+eng'],colorMode:['gray','mono']};
 export function safePreset(value:unknown):Record<string,number|string|boolean>{
  if(!value||typeof value!=='object'||Array.isArray(value))return {};const input=value as Record<string,unknown>,out:Record<string,number|string|boolean>={};
  for(const key of numbers){const n=input[key];if(typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=100000)out[key]=n;}

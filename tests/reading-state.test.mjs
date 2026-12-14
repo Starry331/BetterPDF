@@ -11,3 +11,19 @@ test('compression presets keep all eight choices across sessions',()=>{
  for(const {id} of compressionPresets)assert.deepEqual(safePreset({quality:id}),{quality:id});
  assert.deepEqual(safePreset({quality:'unknown'}),{});
 });
+const {pageRange,selectInputs}=await load('tool-input');
+test('file pickers and tool drops reject unsupported mixes and preserve selection order',()=>{
+ const a='C:\\文档\\示例.PDF',b='/Users/local/报告.v2.pdf';
+ assert.deepEqual(selectInputs([a],[b,a],['pdf'],true),[a,b]);
+ assert.deepEqual(selectInputs([a],[b],['pdf'],false),[b]);
+ assert.equal(selectInputs([],[a,b],['pdf'],false),'single');
+ assert.equal(selectInputs([a],[b,'/tmp/no.ext'],['pdf'],true),'unsupported');
+ assert.equal(selectInputs([],['/tmp/pdf'],['pdf'],true),'unsupported');
+});
+test('Chinese and English page ranges use identical syntax without silently combining numbers',()=>{
+ assert.equal(pageRange(' ３－１，１、５–６ '),'3-1,1,5-6');
+ assert.equal(pageRange('1 2'),'1 2');
+});
+test('OCR presets round-trip every language combination in the tool dialog',()=>{
+ for(const language of ['eng','chi_sim+eng','chi_tra+eng','chi_sim+chi_tra+eng'])assert.deepEqual(safePreset({language}),{language});
+});

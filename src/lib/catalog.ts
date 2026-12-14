@@ -30,7 +30,7 @@ const entries: [string,string,string,string,string,string,string,string[]?,boole
  ['images_pdf','to','图片转 PDF','Images to PDF','将图片按顺序组合成文档','Arrange images into a PDF','pdf',[],true,['png','jpg','jpeg','tif','tiff','bmp','webp']],
  ['epub_pdf','to','EPUB 转 PDF','EPUB to PDF','将电子书排版为固定页面','Lay out ebooks as fixed pages','pdf',[],true,['epub']],
  ['caj_pdf','to','CAJ 转 PDF','CAJ to PDF','转换支持的 CAJ 文献结构','Convert supported CAJ document structures','pdf',[],true,['caj','nh']],
- ['file_pdf','to','文件转 PDF','Files to PDF','Office、图片、文本与电子书','Office, images, text and ebooks','pdf',[],true,['pdf','doc','docx','ppt','pptx','xls','xlsx','png','jpg','jpeg','tif','tiff','bmp','webp','txt','md','html','htm','epub','caj']],
+ ['file_pdf','to','文件转 PDF','Files to PDF','Office、图片、文本与电子书','Office, images, text and ebooks','pdf',[],true,['pdf','doc','docx','ppt','pptx','xls','xlsx','png','jpg','jpeg','tif','tiff','bmp','webp','txt','md','html','htm','epub','caj','nh']],
  ['compress','optimize','压缩 PDF','Compress PDF','减少文件体积，预览压缩结果','Reduce size with a quality preset','pdf',['quality']],
  ['repair','optimize','修复 PDF','Repair PDF','恢复可修复的文档结构','Recover repairable document structure','pdf'],
  ['ocr','optimize','识别文字 · OCR','Searchable PDF','为扫描件添加可搜索文字','Add searchable text to scanned pages','pdf',['language','dpi','autoRotate']],
@@ -41,7 +41,7 @@ const entries: [string,string,string,string,string,string,string,string[]?,boole
  ['unlock','protect','解锁 PDF','Unlock PDF','输入密码，保存无密码副本','Save an unlocked copy using your password','pdf'],
  ['rasterize','protect','栅格化 PDF','Rasterize PDF','将页面转换为固定图像','Render every page as a fixed image','pdf',['dpi']],
  ['flatten','protect','压平 PDF','Flatten PDF','将表单与批注外观写入页面','Bake forms and annotations into pages','pdf'],
- ['file_images','other','文件转图片','Files to images','将支持的文件逐页导出为图片','Export supported documents as page images','folder',['dpi'],true,['pdf','doc','docx','ppt','pptx','xls','xlsx','png','jpg','jpeg','tif','tiff','bmp','webp','txt','md','html','htm','epub','caj']]
+ ['file_images','other','文件转图片','Files to images','将支持的文件逐页导出为图片','Export supported documents as page images','folder',['dpi'],true,['pdf','doc','docx','ppt','pptx','xls','xlsx','png','jpg','jpeg','tif','tiff','bmp','webp','txt','md','html','htm','epub','caj','nh']]
 ];
 export const tools:Tool[] = entries.map(([id,group,zh,en,desc,descEn,ext,fields,multiple,input])=>({id,group,zh,en,desc,descEn,ext,fields:fields||[],multiple,input:input||['pdf']}));
 export const toolById=(id:string)=>tools.find(t=>t.id===id)!;

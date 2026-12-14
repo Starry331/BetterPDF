@@ -20,6 +20,13 @@ pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
  if !TOOLS.contains(&tool){return Err("Unknown tool".into())}if inputs.is_empty(){return Err("Choose at least one file".into())}if inputs.len()>20000{return Err("Too many input files".into())}
  let formats:&[&str]=match tool{"word_pdf"=>&["doc","docx"],"ppt_pdf"=>&["ppt","pptx"],"excel_pdf"=>&["xls","xlsx"],"images_pdf"=>&["png","jpg","jpeg","tif","tiff","bmp","webp"],"epub_pdf"=>&["epub"],"caj_pdf"=>&["caj","nh"],"file_pdf"|"file_images"=>&["pdf","doc","docx","ppt","pptx","xls","xlsx","png","jpg","jpeg","tif","tiff","bmp","webp","txt","md","html","htm","epub","caj","nh"],_=>&["pdf"]};
  for p in inputs{if !p.is_file(){return Err("An input file is missing".into())}if !formats.contains(&ext(p).as_str()){return Err(format!("Unsupported input format for {tool}: {}",ext(p)))}}
+ if tool=="merge"&&inputs.len()<2{return Err("Choose at least two PDF files".into())}
+ if tool=="delete"&&matches!(str_opt(options,"pages","").trim(),""|"all"){return Err("Select at least one page".into())}
+ if tool=="protect"{
+  let password=str_opt(options,"newPassword","");
+  if password.is_empty(){return Err("Password required".into())}
+  if password.contains([',','\r','\n']){return Err("Password must not contain commas or line breaks".into())}
+ }
  let numeric=|key:&str,min:f64,max:f64|->Result<(),String>{if let Some(value)=options.get(key){let n=value.as_f64().ok_or_else(||format!("Invalid {key}"))?;if !n.is_finite()||n<min||n>max{return Err(format!("{key} must be between {min} and {max}"))}}Ok(())};
  if ["ocr","to_images","file_images","rasterize","grayscale"].contains(&tool){numeric("dpi",if tool=="ocr"{72.}else{36.},if tool=="ocr"{288.}else{600.})?;}
  if tool=="split"{numeric("chunk",1.,20000.)?;if options.get("chunk").is_some()&&options["chunk"].as_u64().is_none(){return Err("Pages per file must be an integer".into())}}
@@ -34,7 +41,20 @@ pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
 fn export_images(engine:&Engine,input:&Path,output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(),String>{
  let password=str_opt(options,"password","");let count=engine.request(json!({"action":"info","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")?as usize;
  let selected=selected_pages(str_opt(options,"pages",""),count,true)?;fs::create_dir_all(output).map_err(|e|e.to_string())?;
- for (index,page)in selected.iter().enumerate(){cancelled(cancel)?;let mut page_options=options.clone();page_options["pages"]=json!((page+1).to_string());engine.request(json!({"action":"to_images","input":input,"password":password,"output":output,"options":page_options}),cancel)?;progress((index+1)as f64/selected.len()as f64,"Exporting page images");}Ok(())
+ // Preserve traditional filenames for ascending selections. For sequences
+ // such as 3,1,1, include the output index so repeated pages never collide.
+ let ordered=selected.windows(2).any(|pair|pair[0]>=pair[1]);
+ for (index,page) in selected.iter().enumerate(){
+  cancelled(cancel)?;
+  let mut per=options.clone();per["pages"]=json!((page+1).to_string());
+  engine.request(json!({"action":"to_images","input":input,"password":password,"output":output,"options":per}),cancel)?;
+  let name=format!("page-{:05}.png",page+1);
+  let source=output.join(&name);
+  if !fs::metadata(&source).is_ok_and(|m|m.is_file()&&m.len()>0){return Err("Missing page image".into())}
+  if ordered{fs::rename(&source,output.join(format!("{:05}-{name}",index+1))).map_err(|e|e.to_string())?;}
+  progress((index+1)as f64/selected.len()as f64,"Exporting page images");
+ }
+ Ok(())
 }
 fn office(engine:&Engine,input:&Path,output:&Path,temp:&Path,cancel:&Cancel)->Result<(),String>{office_convert(engine,input,output,temp,"pdf",cancel)}
 pub fn office_convert(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:&str,cancel:&Cancel)->Result<(),String>{
@@ -46,7 +66,7 @@ pub fn office_convert(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:
  fs::write(profile.join("user/registrymodifications.xcu"),r#"<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item><item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseSystemFileDialog" oor:op="fuse"><value>false</value></prop></item></oor:items>"#).map_err(|e|e.to_string())?;
  let dir=temp.join(format!("office-output-{}",uuid::Uuid::new_v4()));fs::create_dir(&dir).map_err(|e|e.to_string())?;
  let mut cmd=engine.command("soffice",&[input,temp],&[temp])?;let url=tauri::Url::from_directory_path(&profile).map_err(|_|"Invalid Office profile path")?.to_string();cmd.arg(format!("-env:UserInstallation={url}")).args(["--headless","--nologo","--nodefault","--nolockcheck","--norestore","--convert-to",format,"--outdir"]).arg(&dir).arg(input);
- engine.execute(cmd,cancel,300)?;let result=dir.join(input.file_stem().unwrap_or_default()).with_extension(format);if !result.exists(){return Err("Office conversion produced no output".into())}fs::copy(result,output).map_err(|e|e.to_string())?;Ok(())
+ engine.execute(cmd,cancel,300)?;let result=dir.join(input.file_name().ok_or("Missing Office filename")?).with_extension(format);if !result.exists(){return Err("Office conversion produced no output".into())}fs::copy(result,output).map_err(|e|e.to_string())?;Ok(())
 }
 fn convert_pdf(engine:&Engine,input:&Path,output:&Path,temp:&Path,options:&Value,cancel:&Cancel)->Result<Vec<String>,String>{
  let suffix=ext(input);match suffix.as_str(){
@@ -188,7 +208,18 @@ pub fn run(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Valu
 pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&Path)->Result<Value,String>{
  validate(tool,inputs,options)?;let password=str_opt(options,"password","");
  if ext(&inputs[0])!="pdf"{return Ok(json!({"pages":0,"selected":inputs.len(),"message":"Input files will be converted locally. Review the output before sharing."}));}
- let cancel=crate::engine::fresh_cancel();let info=engine.info(&inputs[0],password)?;let count=info["pages"].as_u64().ok_or("Invalid page count")?as usize;let selected=selected_pages(str_opt(options,"pages",""),count,tool!="delete")?;let mut first=*selected.first().ok_or("No pages to preview")?;let mut affected=0;let mut instances=0;
+ let cancel=crate::engine::fresh_cancel();let info=engine.info(&inputs[0],password)?;let count=info["pages"].as_u64().ok_or("Invalid page count")?as usize;let mut selected=selected_pages(str_opt(options,"pages",""),count,tool!="delete")?;
+ let mut remaining=None;
+ if matches!(tool,"delete"|"rotate"|"resize"|"crop"|"watermark"|"remove_watermark"){
+  let mut seen=std::collections::HashSet::new();
+  selected.retain(|p|seen.insert(*p));
+  if tool=="delete"{
+   let first=(0..count).find(|p|!seen.contains(p)).ok_or("Cannot delete every page")?;
+   remaining=Some((count-seen.len(),first+1));
+  }
+ }
+ let mut first=*selected.first().ok_or("No pages to preview")?;let mut affected=0;let mut instances=0;
+ if let Some((_,kept))=remaining{first=kept-1;}
  if tool=="remove_watermark"{let result=engine.request(json!({"action":"watermark_matches","input":inputs[0],"password":password,"options":options}),&cancel)?;let matched=result["matches"].as_array().ok_or("Invalid watermark results")?;if matched.is_empty(){return Err("No matching independent watermark found".into())}first=matched[0]["page"].as_u64().ok_or("Invalid matched page")?as usize;affected=matched.len();instances=result["count"].as_u64().unwrap_or(0);}
 
  let dir=tempfile::Builder::new().prefix("preview-").tempdir_in(cache).map_err(|e|e.to_string())?;let image=dir.path().join("preview.png");
@@ -200,16 +231,16 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
   // Windows native tools may recreate intermediate files. Use the same
   // private workspace and AppContainer as the complete conversion.
   #[cfg(windows)]
-  run_isolated(engine,tool,&[single],&pdf,&opts,&cancel,&|_,_|{})?;
+  run_isolated(engine,tool,std::slice::from_ref(&single),&pdf,&opts,&cancel,&|_,_|{})?;
   #[cfg(not(windows))]
-  one(engine,tool,&[single.clone()],&pdf,dir.path(),&opts,&cancel,&|_,_|{})?;
+  one(engine,tool,std::slice::from_ref(&single),&pdf,dir.path(),&opts,&cancel,&|_,_|{})?;
   if tool=="compress"{sample_sizes=Some([fs::metadata(&single).map_err(|e|e.to_string())?.len(),fs::metadata(&pdf).map_err(|e|e.to_string())?.len()]);}
   engine.request(json!({"action":"render","input":pdf,"page":0,"scale":0.65,"output":image}),&cancel)?;
  }else{engine.request(json!({"action":"render","input":inputs[0],"password":password,"page":first,"scale":0.65,"output":image}),&cancel)?;}
  // Keep only the small preview image. Intermediate PDFs disappear with the TempDir.
  let kept=cache.join(format!("preview-image-{}.png",uuid::Uuid::new_v4()));fs::rename(&image,&kept).map_err(|e|e.to_string())?;
  trim_previews(cache,&kept);
- Ok(json!({"sampleSizes":sample_sizes,"pages":count,"selected":selected.len(),"affected":affected,"instances":instances,"message":if visual.contains(&tool){"First selected page after processing"}else{"Source page preview; conversion fidelity must be checked in the output"},"image":kept}))
+ Ok(json!({"remaining":remaining,"sampleSizes":sample_sizes,"pages":count,"selected":selected.len(),"affected":affected,"instances":instances,"message":if visual.contains(&tool){"First selected page after processing"}else{"Source page preview; conversion fidelity must be checked in the output"},"image":kept}))
 }
 
 pub fn watermark_candidates(engine:&Engine,input:&Path,password:&str,page:usize,cache:&Path)->Result<Value,String>{

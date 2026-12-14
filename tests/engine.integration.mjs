@@ -1,5 +1,5 @@
 import {spawnSync} from 'node:child_process';
-import {mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,statSync,openSync,closeSync,writeSync} from 'node:fs';
+import {copyFileSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,statSync,openSync,closeSync,writeSync} from 'node:fs';
 import {resolve,join} from 'node:path';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';
 const root=resolve(import.meta.dirname,'..'),run=join(root,'work','integration-'+Date.now());mkdirSync(run,{recursive:true});
 const cli=process.env.BPDF_TEST_CLI||join(root,'src-tauri/target/debug/bpdf-cli'+(process.platform==='win32'?'.exe':'')),mutool=join(process.env.BPDF_RESOURCES||join(root,'src-tauri/resources'),'runtime/bin/mutool'+(process.platform==='win32'?'.exe':''));let seq=0;const results=[];
@@ -31,6 +31,33 @@ test('PDF to DOCX',()=>{docx=job('to_docx',[sample],{},'docx').output;assert(sta
 test('PDF to PPTX',()=>{pptx=job('to_pptx',[sample],{},'pptx').output;assert(statSync(pptx).size>1000);});
 test('PDF to XLSX',()=>{xlsx=job('to_xlsx',[sample],{},'xlsx').output;assert(statSync(xlsx).size>1000);});
 test('PDF to images',()=>{const r=job('to_images',[sample],{pages:'2-3',dpi:72},'');assert.equal(readdirSync(r.output).length,2);});
+test('image export preserves requested order and duplicates without changing ordinary names',()=>{
+ const images=pages=>{const {output}=job('to_images',[sample],{pages,dpi:72},'');return readdirSync(output).sort().map(name=>[name,readFileSync(join(output,name))]);};
+ const original=images('1,3');assert.deepEqual(original.map(x=>x[0]),['page-00001.png','page-00003.png']);
+ const result=images('3,1,1');assert.equal(result.length,3);
+ for(const [index,source] of [1,0,0].entries())assert(result[index][1].equals(original[source][1]));
+});
+test('overlapping ranges modify each page only once',()=>{
+ const rotated=job('rotate',[sample],{pages:'1-2, 2',angle:90});
+ assert.deepEqual(info(rotated.output).bounds.map(b=>b[2]),[842,842,595]);
+ const cropped=job('crop',[sample],{pages:'1,1',left:10,right:10});
+ assert.equal(info(cropped.output).bounds[0][2],575);
+});
+test('delete preview shows first retained page and rejects empty results',()=>{
+ const cache=join(run,'delete-preview');mkdirSync(cache);
+ const preview=pages=>request({mode:'preview',tool:'delete',inputs:[sample],options:{pages},cache}).data;
+ for(const pages of ['','1-3','3-1,1']){assert.throws(()=>preview(pages));assert.throws(()=>job('delete',[sample],{pages}));}
+ const result=preview('1,1,3');assert.equal(result.selected,2);assert.deepEqual(result.remaining,[1,2]);
+ const expected=join(run,'retained.png');request({action:'render',input:sample,page:1,scale:0.65,output:expected});
+ assert(readFileSync(expected).equals(readFileSync(result.image)));
+ assert.equal(info(job('delete',[sample],{pages:'1,1,3'}).output).pages,1);
+});
+test('invalid inputs are rejected before preview and processing',()=>{
+ for(const [tool,options] of [['merge',{}],['protect',{}],['protect',{newPassword:'a,b'}],['rotate',{pages:'+1'}],['extract',{pages:'1 2'}]]){
+  assert.throws(()=>request({mode:'preview',tool,inputs:[sample],options,cache:run}));
+  assert.throws(()=>job(tool,[sample],options));
+ }
+});
 test('PDF/A-2b generation',()=>assert.equal(info(job('to_pdfa',[sample]).output).pages,3));
 test('PDF to TXT',()=>assert(readFileSync(job('to_txt',[sample],{},'txt').output,'utf8').includes('Notebook')));
 test('PDF to Markdown',()=>assert(readFileSync(job('to_md',[sample],{},'md').output,'utf8').includes('Notebook')));
@@ -38,6 +65,14 @@ test('PDF to EPUB',()=>{epub=job('to_epub',[sample],{},'epub').output;assert(sta
 test('Word to PDF roundtrip',()=>{assert(docx);const r=job('word_pdf',[docx]);assert(info(r.output).pages>=3);assert(page(r.output).lines.some(l=>l.text.includes('Original editable sentence')));});
 test('PowerPoint to PDF roundtrip',()=>{assert(pptx);const r=job('ppt_pdf',[pptx]);assert.equal(info(r.output).pages,3);assert(page(r.output).lines.some(l=>l.text.includes('Notebook')));});
 test('Excel to PDF roundtrip',()=>{assert(xlsx);const r=job('excel_pdf',[xlsx]);assert(info(r.output).pages>=1);});
+for(const [tool,ext,source] of [['word_pdf','docx',docx],['ppt_pdf','pptx',pptx],['excel_pdf','xlsx',xlsx],['file_pdf','docx',docx],['file_images','pptx',pptx]]){
+ test(tool+' handles Chinese filenames with multiple dots',()=>{
+  assert(source);const named=join(run,tool+' 文档.第2版.2026.'+ext);copyFileSync(source,named);
+  if(tool==='file_images')assert.equal(readdirSync(job(tool,[named],{dpi:72},'').output).length,3);
+  else assert(info(job(tool,[named]).output).pages>=1);
+  assert(readFileSync(source).equals(readFileSync(named)));
+ });
+}
 test('images to PDF',()=>assert.equal(info(job('images_pdf',[png,png]).output).pages,2));
 test('EPUB to PDF',()=>{assert(epub);assert(info(job('epub_pdf',[epub]).output).pages>=1);});
 test('CAJ recovery',()=>{const pdf=readFileSync(simple);const header=Buffer.alloc(512);header.write('CAJ');header.writeUInt32LE(3,0x10);header.writeUInt32LE(0x20,0x14);header.writeUInt32LE(512,0x20);const caj=join(run,'test.caj');writeFileSync(caj,Buffer.concat([header,pdf]));assert.equal(info(job('caj_pdf',[caj]).output).pages,3);});
