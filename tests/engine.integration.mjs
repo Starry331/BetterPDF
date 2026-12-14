@@ -203,6 +203,10 @@ if(!process.env.BPDF_TEST_FILTER){
   if(r.inputs[0].endsWith('.pdf'))assert(statSync(preview.image).size>0);
   else assert(preview.selected>0);
   const before=readdirSync(cache);
+  if(r.inputs[0].endsWith('.pdf')){
+   assert.throws(()=>request({...r,mode:'preview',cache,cancelAfterMs:1}),/CANCELLED/);
+   assert.deepEqual(readdirSync(cache),before);
+  }
   const output=join(cache,'取消 '+r.output.split(/[\\/]/).pop());
   assert.throws(()=>request({...r,mode:'job',output,cancelAfterMs:1}),/CANCELLED/);
   assert.deepEqual(readdirSync(cache),before);

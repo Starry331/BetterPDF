@@ -7,8 +7,18 @@ use parking_lot::Mutex;
 use serde_json::{Value,json};
 use std::{collections::HashMap,path::PathBuf,sync::{Arc,mpsc,atomic::Ordering}};
 use tauri::{Manager,Emitter,State};
-struct Job{id:String,tool:String,inputs:Vec<PathBuf>,output:PathBuf,options:Value,cancel:Cancel}
-struct AppState{scheduler:scheduler::Scheduler,images:Arc<images::Images>,client_connections:Mutex<HashMap<String,lan_control::Connections>>,operations:operations::Operations,hosts:Mutex<HashMap<String,collaboration::Host>>,clients:Mutex<HashMap<String,Arc<Mutex<collaboration::Client>>>>,engine:Engine,cache:PathBuf,docs:Mutex<HashMap<String,Arc<Mutex<Session>>>>,tasks:Arc<Mutex<Vec<Task>>>,cancels:Mutex<HashMap<String,Cancel>>,queue:mpsc::Sender<Job>}
+// Keep the reader revision alive until both the dialog and any consumers
+// have released it. Only entries created here can be released by the UI.
+#[derive(Default)]
+struct ToolInputs(Mutex<HashMap<PathBuf,Arc<documents::Snapshot>>>);
+impl ToolInputs {
+ fn retain(&self,paths:&[PathBuf])->Vec<Arc<documents::Snapshot>>{
+  let inputs=self.0.lock();
+  paths.iter().filter_map(|path|inputs.get(path).cloned()).collect()
+ }
+}
+struct Job{_snapshots:Vec<Arc<documents::Snapshot>>,id:String,tool:String,inputs:Vec<PathBuf>,output:PathBuf,options:Value,cancel:Cancel}
+struct AppState{tool_inputs:ToolInputs,scheduler:scheduler::Scheduler,images:Arc<images::Images>,client_connections:Mutex<HashMap<String,lan_control::Connections>>,operations:operations::Operations,hosts:Mutex<HashMap<String,collaboration::Host>>,clients:Mutex<HashMap<String,Arc<Mutex<collaboration::Client>>>>,engine:Engine,cache:PathBuf,docs:Mutex<HashMap<String,Arc<Mutex<Session>>>>,tasks:Arc<Mutex<Vec<Task>>>,cancels:Mutex<HashMap<String,Cancel>>,queue:mpsc::Sender<Job>}
 fn doc(state:&AppState,id:&str)->Result<Arc<Mutex<Session>>,String>{state.docs.lock().get(id).cloned().ok_or_else(||"Document is closed".into())}
 fn expose_document_image(state:&AppState,id:&str,path:&std::path::Path)->Result<String,String>{
  let documents=state.docs.lock();if !documents.contains_key(id){return Err("Document is closed".into())}state.images.register(&state.cache,path,id)
@@ -67,15 +77,19 @@ async fn open_document(state:State<'_,AppState>,path:String,password:String)->Re
  if !jobs::TOOLS.contains(&tool.as_str()){return Err("Unknown tool".into())}if inputs.is_empty(){return Err("Choose input files".into())}let inputs=inputs.into_iter().map(|p|PathBuf::from(p).canonicalize().map_err(|e|e.to_string())).collect::<Result<Vec<_>,_>>()?;
  jobs::validate(&tool,&inputs,&options)?;if std::path::Path::new(&output).exists(){return Err("Output already exists. Choose a new name.".into())}let mut tasks=state.tasks.lock();if tasks.iter().filter(|t|t.state=="queued"||t.state=="running").count()>=32{return Err("Task queue is full (32). Wait for tasks to finish.".into())}while tasks.len()>=200{if let Some(i)=tasks.iter().position(|t|t.state!="queued"&&t.state!="running"){tasks.remove(i);}else{break;}}
  let id=uuid::Uuid::new_v4().to_string();let cancel=fresh_cancel();let task=Task{revision:0,input_bytes:None,output_bytes:None,id:id.clone(),tool:tool.clone(),state:"queued".into(),progress:0.,message:"Queued".into(),outputs:vec![],warnings:vec![]};
- tasks.push(task);state.cancels.lock().insert(id.clone(),cancel.clone());if state.queue.send(Job{id:id.clone(),tool,inputs,output:PathBuf::from(output),options,cancel}).is_err(){tasks.pop();state.cancels.lock().remove(&id);return Err("Task queue unavailable".into())}Ok(id)
+ tasks.push(task);state.cancels.lock().insert(id.clone(),cancel.clone());if state.queue.send(Job{_snapshots:state.tool_inputs.retain(&inputs),id:id.clone(),tool,inputs,output:PathBuf::from(output),options,cancel}).is_err(){tasks.pop();state.cancels.lock().remove(&id);return Err("Task queue unavailable".into())}Ok(id)
 }
 #[tauri::command]async fn watermark_suggestions(state:State<'_,AppState>,input:String,password:String)->Result<Value,String>{let engine=state.engine.clone();blocking(move||{jobs::validate("remove_watermark",&[PathBuf::from(&input)],&serde_json::json!({}))?;engine.request(serde_json::json!({"action":"watermark_suggestions","input":input,"password":password}),&engine::fresh_cancel())}).await}
 #[tauri::command]async fn watermark_candidates(state:State<'_,AppState>,input:String,password:String,page:usize)->Result<Value,String>{
  let engine=state.engine.clone();let cache=state.cache.clone();let mut value=blocking(move||jobs::watermark_candidates(&engine,&PathBuf::from(input),&password,page,&cache)).await?;
  expose_tool_image(&state,&mut value)?;Ok(value)
 }
-#[tauri::command]async fn preview_task(state:State<'_,AppState>,tool:String,inputs:Vec<String>,options:Value)->Result<Value,String>{
- let engine=state.engine.clone();let cache=state.cache.clone();let mut value=blocking(move||jobs::preview(&engine,&tool,&inputs.into_iter().map(PathBuf::from).collect::<Vec<_>>(),&options,&cache)).await?;
+#[tauri::command]async fn preview_task(state:State<'_,AppState>,tool:String,inputs:Vec<String>,options:Value,request_id:Option<String>)->Result<Value,String>{
+ let operation=state.operations.begin("tools",request_id)?;
+ let engine=state.engine.clone();let cache=state.cache.clone();
+ let inputs=inputs.into_iter().map(PathBuf::from).collect::<Vec<_>>();
+ let _leases=state.tool_inputs.retain(&inputs);
+ let mut value=blocking(move||jobs::preview(&engine,&tool,&inputs,&options,&cache,operation.cancel.clone())).await?;
  expose_tool_image(&state,&mut value)?;Ok(value)
 }
 #[tauri::command]async fn print_document(state:State<'_,AppState>,id:String)->Result<(),String>{
@@ -94,7 +108,29 @@ async fn open_document(state:State<'_,AppState>,path:String,password:String)->Re
  #[cfg(windows)]printing::print(&engine,&snapshot,&operation.cancel)?;
  Ok(())}).await
 }
-#[tauri::command]async fn prepare_tool_input(state:State<'_,AppState>,id:String)->Result<String,String>{let d=doc(&state,&id)?;let engine=state.engine.clone();let output=state.cache.join(format!("document-{}.pdf",uuid::Uuid::new_v4()));blocking(move||{let d=d.lock();engine.request(json!({"action":"unlock","input":d.current(),"password":d.password,"output":output}),&fresh_cancel())?;Ok(output.to_string_lossy().into())}).await}
+#[tauri::command]async fn prepare_tool_input(state:State<'_,AppState>,id:String,revision:Option<u64>)->Result<String,String>{
+ let d=doc(&state,&id)?;
+ let engine=state.engine.clone();
+ let operation=state.operations.begin(&id,None)?;
+ let (path,snapshot)=blocking(move||{
+  let snapshot=d.lock().snapshot(revision)?;
+  let mut path=snapshot.path.clone();
+  // No rewriting or full duplicate of a large unencrypted document.
+  if !snapshot.password.is_empty(){
+   path.set_file_name("unlocked.pdf");
+   engine.request(json!({"action":"unlock","input":snapshot.path,"password":snapshot.password,"output":path}),&operation.cancel)?;
+  }
+  operation.check()?;
+  Ok((path.canonicalize().map_err(|_|"Missing tool input")?,snapshot))
+ }).await?;
+ let name=path.to_string_lossy().into_owned();
+ state.tool_inputs.0.lock().insert(path,Arc::new(snapshot));
+ Ok(name)
+}
+#[tauri::command]fn release_tool_input(state:State<AppState>,path:PathBuf){
+ let lease=state.tool_inputs.0.lock().remove(&path);
+ drop(lease);
+}
 #[tauri::command]fn lan_address()->String{std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s|{s.connect("192.168.0.1:9")?;s.local_addr()}).map(|a|a.ip().to_string()).unwrap_or_else(|_|"127.0.0.1".into())}
 #[tauri::command]async fn collaboration_host(state:State<'_,AppState>,id:String,address:String)->Result<Value,String>{
  let original=doc(&state,&id)?;let engine=state.engine.clone();let cache=state.cache.clone();let bind:std::net::SocketAddr=format!("{address}:0").parse().map_err(|_|"Enter a local IPv4 address")?;
@@ -141,13 +177,44 @@ fn main(){
    })};if let Some(task)=task{let _=handle.emit("task-updated",task);}
    handle.state::<AppState>().cancels.lock().remove(&job.id);
   }});
-  app.manage(AppState{scheduler:scheduler::Scheduler::default(),images:Default::default(),client_connections:Default::default(),operations:Default::default(),hosts:Mutex::new(HashMap::new()),clients:Mutex::new(HashMap::new()),engine,cache,docs:Mutex::new(HashMap::new()),tasks,cancels:Mutex::new(HashMap::new()),queue:tx});Ok(())
+  let operations=operations::Operations::default();operations.open("tools");
+  app.manage(AppState{tool_inputs:Default::default(),scheduler:scheduler::Scheduler::default(),images:Default::default(),client_connections:Default::default(),operations,hosts:Mutex::new(HashMap::new()),clients:Mutex::new(HashMap::new()),engine,cache,docs:Mutex::new(HashMap::new()),tasks,cancels:Mutex::new(HashMap::new()),queue:tx});Ok(())
  }).on_menu_event(|app,event|{
   if event.id().as_ref()=="quit"{if let Some(window)=app.get_webview_window("main"){let _=window.close();}}
   else{let _=app.emit("menu-action",event.id().as_ref());}
- }).invoke_handler(tauri::generate_handler![native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
+ }).invoke_handler(tauri::generate_handler![native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,release_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
  app.run(|handle,event|{match event{
   tauri::RunEvent::Exit=>{let state=handle.state::<AppState>();state.operations.shutdown();for c in state.cancels.lock().values(){c.store(true,Ordering::Relaxed);}state.hosts.lock().clear();for c in state.client_connections.lock().values(){c.close();}state.client_connections.lock().clear();state.clients.lock().clear();state.docs.lock().clear();let _=std::fs::remove_dir_all(&state.cache);},
   #[cfg(target_os="macos")] tauri::RunEvent::Opened{urls}=>{let files:Vec<_>=urls.into_iter().filter_map(|u|u.to_file_path().ok()).map(|p|p.to_string_lossy().to_string()).collect();let _=handle.emit("open-files",files);},_=>{}
  }});
+}
+
+#[cfg(test)]
+mod tool_input_tests {
+ use super::*;
+ #[test]
+ #[ignore = "requires a bundled engine and the isolated worker"]
+ fn queued_tool_keeps_reader_revision_until_export_finishes() {
+  let cache=tempfile::tempdir().unwrap();
+  let engine=Engine::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"));
+  let source=cache.path().join("中文.输入.pdf");
+  let cancel=fresh_cancel();
+  engine.request(json!({"action":"fixture","output":source,"pages":3}),&cancel).unwrap();
+  let original=std::fs::read(&source).unwrap();
+  let session=Session::open(&engine,cache.path(),&source,String::new()).unwrap();
+  let snapshot=session.snapshot(Some(session.view.revision)).unwrap();
+  let path=snapshot.path.canonicalize().unwrap();
+  let inputs=ToolInputs::default();
+  inputs.0.lock().insert(path.clone(),Arc::new(snapshot));
+  let pins=inputs.retain(std::slice::from_ref(&path));
+  drop(session);
+  inputs.0.lock().remove(&path);
+  assert_eq!(std::fs::read(&path).unwrap(),original);
+  let output=cache.path().join("中文.提取.pdf");
+  jobs::run_isolated(&engine,"extract",std::slice::from_ref(&path),&output,&json!({"pages":"3,1"}),&cancel,&|_,_|{}).unwrap();
+  assert_eq!(engine.info(&output,"").unwrap()["pages"],2);
+  drop(pins);
+  assert!(!path.exists());
+  assert_eq!(std::fs::read(&source).unwrap(),original);
+ }
 }

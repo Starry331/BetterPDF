@@ -205,10 +205,10 @@ pub fn run(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Valu
  warnings.sort();warnings.dedup();Ok((vec![output.to_string_lossy().into()],warnings))
 }
 
-pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&Path)->Result<Value,String>{
- validate(tool,inputs,options)?;let password=str_opt(options,"password","");
+pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&Path,cancel:Cancel)->Result<Value,String>{
+ cancelled(&cancel)?;validate(tool,inputs,options)?;let password=str_opt(options,"password","");
  if ext(&inputs[0])!="pdf"{return Ok(json!({"pages":0,"selected":inputs.len(),"message":"Input files will be converted locally. Review the output before sharing."}));}
- let cancel=crate::engine::fresh_cancel();let info=engine.info(&inputs[0],password)?;let count=info["pages"].as_u64().ok_or("Invalid page count")?as usize;let mut selected=selected_pages(str_opt(options,"pages",""),count,tool!="delete")?;
+ let info=engine.request(json!({"action":"info","input":inputs[0],"password":password}),&cancel)?;let count=info["pages"].as_u64().ok_or("Invalid page count")?as usize;let mut selected=selected_pages(str_opt(options,"pages",""),count,tool!="delete")?;
  let mut remaining=None;
  if matches!(tool,"delete"|"rotate"|"resize"|"crop"|"watermark"|"remove_watermark"){
   let mut seen=std::collections::HashSet::new();
@@ -237,6 +237,7 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
   if tool=="compress"{sample_sizes=Some([fs::metadata(&single).map_err(|e|e.to_string())?.len(),fs::metadata(&pdf).map_err(|e|e.to_string())?.len()]);}
   engine.request(json!({"action":"render","input":pdf,"page":0,"scale":0.65,"output":image}),&cancel)?;
  }else{engine.request(json!({"action":"render","input":inputs[0],"password":password,"page":first,"scale":0.65,"output":image}),&cancel)?;}
+ cancelled(&cancel)?;
  // Keep only the small preview image. Intermediate PDFs disappear with the TempDir.
  let kept=cache.join(format!("preview-image-{}.png",uuid::Uuid::new_v4()));fs::rename(&image,&kept).map_err(|e|e.to_string())?;
  trim_previews(cache,&kept);

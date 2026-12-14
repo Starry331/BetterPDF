@@ -40,6 +40,6 @@ export const api = {
  cancel:(id:string)=>invoke<Task|null>('cancel_task',{id}),
  tasks:()=>invoke<Task[]>('list_tasks'),
  capabilities:()=>invoke<Record<string,boolean>>('capabilities'),
- preview:(tool:string,inputs:string[],options:Record<string,unknown>)=>invoke<{pages:number;selected:number;message:string;image?:string;affected?:number;instances?:number;sampleSizes?:[number,number]|null}>('preview_task',{tool,inputs,options}).then(v=>({...v,image:v.image?imageUrl(v.image):undefined})),
+ preview:(tool:string,inputs:string[],options:Record<string,unknown>,signal?:AbortSignal)=>request<{remaining?:[number,number]|null;pages:number;selected:number;message:string;image?:string;affected?:number;instances?:number;sampleSizes?:[number,number]|null}>('preview_task',{tool,inputs,options},signal).then(v=>({...v,image:v.image?imageUrl(v.image):undefined})),
  print:(id:string)=>invoke('print_document',{id})
 };

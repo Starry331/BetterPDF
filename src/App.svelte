@@ -45,7 +45,29 @@
  async function choosePDF(){if(!native){notify(t('这是界面预览。请启动 BPDF 桌面应用以处理文件。','This is a UI preview. Start the BPDF desktop app to work with files.'));return;}try{const files=await open({multiple:true,filters:[{name:'PDF / Office',extensions:['pdf','doc','docx','xls','xlsx','ppt','pptx']}]});if(files)await openPaths(Array.isArray(files)?files:[files]);}catch(e){notify(String(e));}}
  async function closeDoc(id:string){if(editing){notify(t('请等待当前修改完成。','Wait for the current edit to finish.'));return;}if(rooms[id]&&!await confirm(t('关闭此标签将结束或退出协作。请先另存需要保留的修改，仍要关闭吗？','Closing this tab ends or leaves the collaboration. Save changes you want to keep first. Close?'),{title:'BPDF',kind:'warning'}))return;const d=docs.find(x=>x.id===id);if((d?.dirty||officePending(officeDrafts[id]))&&!await confirm(t('这个文档有未另存的修改，仍要关闭吗？','This document has unsaved changes. Close it?'),{title:'BPDF',kind:'warning'}))return;await api.close(id);docs=docs.filter(d=>d.id!==id);delete rooms[id];delete officeDrafts[id];delete navigation[id];if(activeId===id){activeId=docs.at(-1)?.id||'';if(!activeId)section='home';}}
  function switchDoc(id:string){searchGeneration++;searching=false;flushPosition();activeId=id;section='reader';editor=null;hits=[];const d=docs.find(d=>d.id===id);page=d?Math.min(d.pages-1,Math.max(0,Number(readSetting('bpdf-page:'+d.path,'0'))||0)):0;tick().then(()=>pageView?.jump(page));}
- async function launchTool(tool:Tool,currentPage=false){toolInputs=[];toolPages=currentPage?String(page+1):'';if(active&&section==='reader'&&tool.input?.includes('pdf')){try{toolInputs=[await invoke<string>('prepare_tool_input',{id:active.id})];}catch(e){notify(String(e));return;}}selectedTool=tool;}
+ let toolSourceName=$state('');let preparingTool=false;
+ async function launchTool(tool:Tool,currentPage=false){
+  if(preparingTool||selectedTool)return;
+  toolInputs=[];toolSourceName='';toolPages=currentPage?String(page+1):'';
+  if(active&&section==='reader'&&tool.input?.includes('pdf')){
+   const {id,revision,name}=active;
+   preparingTool=true;
+   try{
+    const path=await invoke<string>('prepare_tool_input',{id,revision});
+    if(section!=='reader'||active?.id!==id||active.revision!==revision){
+     await invoke('release_tool_input',{path});return;
+    }
+    toolInputs=[path];toolSourceName=name.replace(/\.[^.]+$/, '')+'.pdf';
+   }catch(e){notify(String(e));return;}
+   finally{preparingTool=false;}
+  }
+  selectedTool=tool;
+ }
+ function closeTool(){
+  selectedTool=null;
+  for(const path of toolInputs)void invoke('release_tool_input',{path}).catch(()=>{});
+  toolInputs=[];toolSourceName='';
+ }
  function go(p:number,record=true){if(!active||!Number.isFinite(p))return;const target=Math.max(0,Math.min(active.pages-1,Math.trunc(p)));if(record)navigation[active.id]=visit(navigation[active.id]||{back:[],forward:[]},page,target);page=target;const id=active.id;tick().then(()=>{if(active?.id===id)pageView?.jump(target);});}
  function navigate(direction:'back'|'forward'){if(!active)return;const result=retrace(navigation[active.id]||{back:[],forward:[]},page,direction);if(result){navigation[active.id]=result.state;go(result.page,false);}}
  let positionTimer:ReturnType<typeof setTimeout>|undefined;let pendingPosition:{path:string;page:number}|undefined;
@@ -95,7 +117,7 @@
  function key(e:KeyboardEvent){
   if(showQuit){if(e.key==='Escape'&&!quitBusy){showQuit=false;e.preventDefault();}return;}if(e.defaultPrevented)return;if(e.key===' '&&e.target instanceof HTMLElement&&e.target.closest('button'))return;
   const el=e.target instanceof HTMLElement?e.target:null;const input=!!el&&(el.matches('input,textarea,select')||el.isContentEditable);
-  if(e.key==='Escape'){if(showShortcuts){showShortcuts=false;return;}if(showSettings){showSettings=false;return;}if(selectedTool){selectedTool=null;return;}if(showCollaboration){showCollaboration=false;return;}if(editor){editor=null;return;}if(fullscreen){void toggleFullscreen();return;}mode='read';return;}
+  if(e.key==='Escape'){if(showShortcuts){showShortcuts=false;return;}if(showSettings){showSettings=false;return;}if(selectedTool){closeTool();return;}if(showCollaboration){showCollaboration=false;return;}if(editor){editor=null;return;}if(fullscreen){void toggleFullscreen();return;}mode='read';return;}
   if(showShortcuts||showSettings||selectedTool||showCollaboration||passwordPath)return;
   if(native&&isMac&&e.metaKey&&!['+','tab'].includes(e.key.toLowerCase())&&!(e.ctrlKey&&e.key.toLowerCase()==='f'))return;
   const action=shortcut(e,input);if(action){e.preventDefault();menuAction(action);}
@@ -202,7 +224,7 @@
   </main>
  </div>
 </div>
-{#if selectedTool}<ToolDialog bind:this={toolDialog} tool={selectedTool} {lang} initial={toolInputs} initialPages={toolPages} onclose={()=>selectedTool=null} onsubmit={()=>{section='tasks';void refreshTasks();}} onerror={notify}/>{/if}
+{#if selectedTool}<ToolDialog bind:this={toolDialog} tool={selectedTool} {lang} initial={toolInputs} sourceName={toolSourceName} initialPages={toolPages} onclose={closeTool} onsubmit={()=>{section='tasks';void refreshTasks();}} onerror={notify}/>{/if}
 {#if toast}<div class="toast" role="status" in:surfaceTransition={{kind:'feedback'}} out:surfaceTransition={{kind:'feedback',exit:true}}><span>{toast}</span><button class="icon-button" onclick={()=>toast=''}><X size={15}/></button></div>{/if}
 {#if opening}<div class="opening-indicator" in:surfaceTransition={{kind:'feedback'}} out:surfaceTransition={{kind:'feedback',exit:true}}><LoaderCircle size={17} class="spin"/>{t('正在打开文档…','Opening document…')}</div>{/if}
 {#if dropActive}<div class="drop-overlay" in:surfaceTransition={{kind:'backdrop'}} out:surfaceTransition={{kind:'backdrop',exit:true}}><FileText size={48}/><h2>{selectedTool?t('放开，将文件添加到工具','Drop to add files to this tool'):t('放开，开始阅读','Drop to start reading')}</h2></div>{/if}
