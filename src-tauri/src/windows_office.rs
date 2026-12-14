@@ -2,7 +2,7 @@
 //! single-instance IPC. ABI prefixes from include/LibreOfficeKit/LibreOfficeKit.h.
 //! https://github.com/LibreOffice/core/blob/master/include/LibreOfficeKit/LibreOfficeKitInit.h
 use std::{
-    ffi::{c_char, c_void, CString},
+    ffi::{c_char, c_void, CStr, CString},
     mem::{size_of, transmute},
     os::windows::ffi::OsStrExt,
     path::Path,
@@ -21,6 +21,9 @@ struct OfficeClass {
     size: usize,
     destroy: unsafe extern "C" fn(Office),
     load: unsafe extern "C" fn(Office, *const c_char) -> Document,
+    error: unsafe extern "C" fn(Office) -> *mut c_char,
+    load_options: unsafe extern "C" fn(Office, *const c_char, *const c_char) -> Document,
+    free_error: unsafe extern "C" fn(*mut c_char),
 }
 #[repr(C)]
 struct DocumentClass {
@@ -52,6 +55,33 @@ unsafe fn checked_class<T>(obj: *mut Object<T>) -> Result<*const T, String> {
     }
     Ok(class)
 }
+// Never propagate an engine message: it can include an original path or content.
+unsafe fn reason(office: Office, api: *const OfficeClass) -> &'static str {
+    let p = ((*api).error)(office);
+    if p.is_null() {
+        return "no diagnostic";
+    }
+    let detail = CStr::from_ptr(p).to_string_lossy().to_lowercase();
+    ((*api).free_error)(p);
+    for (term, label) in [
+        ("access", "access denied"),
+        ("permission", "permission denied"),
+        ("password", "password required"),
+        ("not found", "missing resource"),
+        ("does not exist", "missing file"),
+        ("temporary", "temporary storage"),
+        ("empty reference", "empty reference"),
+        ("filter", "filter unavailable"),
+        ("exception", "conversion exception"),
+        ("url", "invalid URL"),
+        ("service", "service unavailable"),
+    ] {
+        if detail.contains(term) {
+            return label;
+        }
+    }
+    "unclassified"
+}
 pub fn convert(
     resources: &Path,
     profile: &Path,
@@ -70,9 +100,29 @@ pub fn convert(
             .trim_start_matches(r"\\?\"),
     )
     .map_err(|_| "Invalid Office directory")?;
+    // Office also opens sibling files for locking. Keep those writes wholly
+    // within a fresh private directory. Never grant access to the source folder.
+    let extension = input
+        .extension()
+        .and_then(|v| v.to_str())
+        .ok_or("Missing Office extension")?
+        .to_ascii_lowercase();
+    if !matches!(
+        extension.as_str(),
+        "doc" | "docx" | "ppt" | "pptx" | "xls" | "xlsx"
+    ) {
+        return Err("Unsupported Office source".into());
+    }
+    let stage = tempfile::tempdir().map_err(|_| "Office scratch directory unavailable")?;
+    let source = stage.path().join("input").with_extension(extension);
+    let target = stage.path().join("result").with_extension(format);
+    let mut reader = std::fs::File::open(input).map_err(|_| "Cannot read selected Office file")?;
+    let mut writer = std::fs::File::create(&source).map_err(|_| "Cannot stage Office file")?;
+    std::io::copy(&mut reader, &mut writer).map_err(|_| "Cannot stage Office data")?;
+    drop(writer);
     let profile = url(profile)?;
-    let input = url(input)?;
-    let output = url(output)?;
+    let input = url(&source)?;
+    let destination = url(&target)?;
     let format = CString::new(format).map_err(|_| "Invalid format")?;
     // Limit library resolution to the bundled program directory and System32.
     // Both the directory registration and module live only until this worker exits.
@@ -103,20 +153,29 @@ pub fn convert(
         let init: Init = transmute(hook);
         let office = init(install.as_ptr(), profile.as_ptr());
         let api = checked_class(office).map_err(|_| "Bundled Office initialization failed")?;
-        let document = ((*api).load)(office, input.as_ptr());
+        let document = ((*api).load_options)(
+            office,
+            input.as_ptr(),
+            c"Silent=true,ReadOnly=true".as_ptr(),
+        );
         let result = match checked_class(document) {
             Ok(doc) => {
-                let saved = ((*doc).save)(document, output.as_ptr(), format.as_ptr(), null());
+                let saved = ((*doc).save)(document, destination.as_ptr(), format.as_ptr(), null());
                 ((*doc).destroy)(document);
                 if saved == 0 {
-                    Err("Office export failed".into())
+                    Err(format!("Office export failed ({})", reason(office, api)))
                 } else {
                     Ok(())
                 }
             }
-            Err(_) => Err("Office could not open the document".into()),
+            Err(_) => Err(format!(
+                "Office could not open the document ({})",
+                reason(office, api)
+            )),
         };
         ((*api).destroy)(office);
-        result
+        result?;
+        std::fs::copy(&target, output).map_err(|_| "Could not collect Office output")?;
+        Ok(())
     }
 }
