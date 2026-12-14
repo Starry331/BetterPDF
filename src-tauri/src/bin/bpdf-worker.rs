@@ -1,4 +1,5 @@
 //! Bundled, sandboxed Rust parser. No GUI, networking or user-output authority.
+#[cfg(windows)]#[path="../windows_office.rs"]mod windows_office;
 #[path="../office.rs"]mod office;
 #[path="../engine.rs"]mod engine;
 #[path="../jobs.rs"]mod jobs;
@@ -23,6 +24,13 @@ fn run()->Result<Value,String>{
  let output=||r["output"].as_str().map(Path::new).ok_or("Missing output");
  let cancel=engine::fresh_cancel();
  match r["mode"].as_str().unwrap_or(""){
+  #[cfg(windows)]
+  "office_convert"=>{
+   let profile=Path::new(r["profile"].as_str().ok_or("Missing Office profile")?);
+   windows_office::convert(&engine.resources,profile,input()?,output()?,r["format"].as_str().ok_or("Missing Office format")?)?;
+   Ok(json!({}))
+  },
+  "webp"=>{jobs::webp_to_png(input()?,output()?)?;Ok(json!({}))},
   "office_page"=>serde_json::to_value(office::page(input()?,r["offset"].as_u64().unwrap_or(0)as usize,r["query"].as_str().unwrap_or(""),r["part"].as_str().unwrap_or(""))?).map_err(|_|"Invalid Office response".into()),
   "office_edit"=>{office::edit(input()?,output()?,r["item"].as_u64().ok_or("Missing item")?as usize,r["text"].as_str().unwrap_or(""),r["kind"].as_str().unwrap_or("text"),&r["style"])?;Ok(json!({}))},
   "job"=>{

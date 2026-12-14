@@ -62,6 +62,9 @@ jobs:
         run: python scripts/build-worker.py
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --bin bpdf-cli
+      - name: Check isolated Office conversion before packaging
+        timeout-minutes: 4
+        run: python scripts/office-smoke.py
       - name: Build offline installer
         run: npx tauri build --config src-tauri/tauri.windows.conf.json --bundles nsis
       - run: python -m pip install psutil==7.0.0

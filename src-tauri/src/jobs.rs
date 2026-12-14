@@ -65,14 +65,55 @@ pub fn office_convert(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:
  // Never activate macros, external links or document JavaScript.
  fs::write(profile.join("user/registrymodifications.xcu"),r#"<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item><item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseSystemFileDialog" oor:op="fuse"><value>false</value></prop></item></oor:items>"#).map_err(|e|e.to_string())?;
  let dir=temp.join(format!("office-output-{}",uuid::Uuid::new_v4()));fs::create_dir(&dir).map_err(|e|e.to_string())?;
+ let result=dir.join(input.file_name().ok_or("Missing Office filename")?).with_extension(format);
+ #[cfg(windows)]
+ {
+  engine.worker(json!({"mode":"office_convert","profile":profile,"input":input,"output":result,"format":format}),&[input],&[&profile,&dir],cancel)?;
+  validate_output_tree(&result,0)?;
+ }
+ #[cfg(not(windows))]
+ {
  let mut cmd=engine.command("soffice",&[input,temp],&[temp])?;let url=tauri::Url::from_directory_path(&profile).map_err(|_|"Invalid Office profile path")?.to_string();cmd.arg(format!("-env:UserInstallation={url}")).args(["--headless","--nologo","--nodefault","--nolockcheck","--norestore","--convert-to",format,"--outdir"]).arg(&dir).arg(input);
- engine.execute(cmd,cancel,300)?;let result=dir.join(input.file_name().ok_or("Missing Office filename")?).with_extension(format);if !result.exists(){return Err("Office conversion produced no output".into())}fs::copy(result,output).map_err(|e|e.to_string())?;Ok(())
+ engine.execute(cmd,cancel,300)?;
+ }
+ if !result.exists(){return Err("Office conversion produced no output".into())}fs::copy(result,output).map_err(|e|e.to_string())?;Ok(())
+}
+// Called only by the isolated parser. Decode once to a private lossless
+// intermediate so all MuPDF paths see the same colour and alpha channels.
+pub fn webp_to_png(input:&Path,output:&Path)->Result<(),String>{
+ use std::io::{BufReader,BufWriter};
+ let file=fs::File::open(input).map_err(|_|"Cannot read WebP image")?;
+ if file.metadata().map_err(|_|"Missing WebP image")?.len()>128*1024*1024{return Err("WebP input exceeds 128 MiB".into())}
+ let mut decoder=image_webp::WebPDecoder::new(BufReader::new(file)).map_err(|_|"Invalid WebP image")?;
+ decoder.set_memory_limit(256*1024*1024);
+ let (width,height)=decoder.dimensions();
+ if width==0||height==0||u64::from(width)*u64::from(height)>40_000_000{return Err("WebP image exceeds render memory limit".into())}
+ if decoder.is_animated(){return Err("Animated WebP requires a still image".into())}
+ let mut pixels=Vec::new();
+ let size=decoder.output_buffer_size().ok_or("Invalid WebP dimensions")?;
+ pixels.try_reserve_exact(size).map_err(|_|"Insufficient memory for WebP image")?;
+ pixels.resize(size,0);
+ decoder.read_image(&mut pixels).map_err(|_|"Cannot decode WebP image")?;
+ let color=if decoder.has_alpha(){png::ColorType::Rgba}else{png::ColorType::Rgb};
+ drop(decoder);
+ let file=fs::OpenOptions::new().write(true).create_new(true).open(output).map_err(|_|"Cannot stage WebP image")?;
+ let mut encoder=png::Encoder::new(BufWriter::new(file),width,height);
+ encoder.set_color(color);
+ encoder.set_depth(png::BitDepth::Eight);
+ encoder.set_compression(png::Compression::Fastest);
+ let mut writer=encoder.write_header().map_err(|_|"Cannot write image header")?;
+ writer.write_image_data(&pixels).and_then(|_|writer.finish()).map_err(|_|"Cannot save decoded image".into())
 }
 fn convert_pdf(engine:&Engine,input:&Path,output:&Path,temp:&Path,options:&Value,cancel:&Cancel)->Result<Vec<String>,String>{
  let suffix=ext(input);match suffix.as_str(){
  "pdf"=>{engine.request(json!({"action":"unlock","input":input,"password":str_opt(options,"password",""),"output":output}),cancel)?;},
  "doc"|"docx"|"ppt"|"pptx"|"xls"|"xlsx"=>{office(engine,input,output,temp,cancel)?;return Ok(vec!["Office pagination depends on available fonts. Review font substitutions and spreadsheet print areas.".into()]);},
- "png"|"jpg"|"jpeg"|"bmp"|"webp"|"tif"|"tiff"=>{engine.request(json!({"action":"convert","input":input,"output":output}),cancel)?;},
+ "webp"=>{
+  let image=temp.join("decoded-webp.png");
+  webp_to_png(input,&image)?;
+  engine.request(json!({"action":"convert","input":image,"output":output}),cancel)?;
+ },
+ "png"|"jpg"|"jpeg"|"bmp"|"tif"|"tiff"=>{engine.request(json!({"action":"convert","input":input,"output":output}),cancel)?;},
  "epub"=>{engine.request(json!({"action":"convert","input":input,"output":output}),cancel)?;},
  "html"|"htm"=>{engine.request(json!({"action":"convert","input":input,"output":output,"resourceRoot":input.parent().ok_or("Missing HTML resource directory")?}),cancel)?;},
  "txt"|"md"=>{
@@ -97,6 +138,24 @@ fn merge_page_files(engine:&Engine,pages:&[PathBuf],output:&Path,temp:&Path,canc
 fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<Vec<String>,String>{
  cancelled(cancel)?;let input=&inputs[0];let password=str_opt(options,"password","");let mut warnings=Vec::new();
  match tool{
+ "images_pdf"=>{
+  let mut images=Vec::with_capacity(inputs.len());
+  for (index,path) in inputs.iter().enumerate(){
+   cancelled(cancel)?;
+   match ext(path).as_str(){
+    "webp"=>{let png=temp.join(format!("image-{index}.png"));webp_to_png(path,&png)?;images.push(png);}
+    "tif"|"tiff"=>{
+     // The single-image constructor silently drops all but the first TIFF
+     // frame. The document reader walks all IFDs, preserving their order.
+     let pdf=temp.join(format!("image-{index}.pdf"));
+     engine.request(json!({"action":"convert","input":path,"output":pdf}),cancel)?;
+     images.push(pdf);
+    }
+    _=>images.push(path.clone())
+   }
+  }
+  engine.request(json!({"action":"images_pdf","inputs":images,"output":output}),cancel)?;
+ },
  "word_pdf"|"ppt_pdf"|"excel_pdf"|"epub_pdf"|"caj_pdf"|"file_pdf"=>{warnings.extend(convert_pdf(engine,input,output,temp,options,cancel)?);},
  "to_docx"|"to_pptx"|"to_xlsx"|"to_md"|"to_txt"|"to_epub"=>{let assets=temp.join("assets");fs::create_dir_all(&assets).map_err(|e|e.to_string())?;let layout=engine.request(json!({"action":"layout","input":input,"password":password,"assetDir":assets}),cancel)?;progress(0.65,"Rebuilding editable content");cancelled(cancel)?;warnings.extend(export::export(&layout,tool,output)?);},
  "split"=>{fs::create_dir_all(output).map_err(|e|e.to_string())?;let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;let chunk=options["chunk"].as_u64().unwrap_or(1)as usize;if chunk==0{return Err("Pages per file must be positive".into())}for start in (0..count).step_by(chunk){cancelled(cancel)?;let end=(start+chunk).min(count);let dest=output.join(format!("pages-{:05}-{:05}.pdf",start+1,end));engine.request(json!({"action":"extract","input":input,"password":password,"output":dest,"options":{"pages":format!("{}-{}",start+1,end)}}),cancel)?;progress(end as f64/count as f64,"Splitting pages");}},

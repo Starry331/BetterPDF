@@ -28,6 +28,8 @@ subtle = "2.6"
 quick-xml = "0.42"
 rustls = { version = "0.23.46", default-features = false, features = ["std", "ring", "tls12"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }
+image-webp = "=0.2.5"
+png = "=0.18.1"
 # Keep line numbers for BPDF itself, omit dependency symbols and incremental
 # object histories. Tests inherit this profile unless explicitly overridden.
 [profile.dev]

@@ -81,6 +81,26 @@ for(const [tool,ext,source] of [['word_pdf','docx',docx],['ppt_pdf','pptx',pptx]
   assert(readFileSync(source).equals(readFileSync(named)));
  });
 }
+// Tiny generated RGBA WebP and two-frame TIFF, with different page orientations.
+test('WebP and every TIFF page survive all image tools and mixed ordering',()=>{
+ const webp=join(run,'透明.v2.WEBP'),tiff=join(run,'扫描.tiff');
+ writeFileSync(webp,Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvL8AFEAdQsrJUpoCBiOh/AAA=','base64'));
+ writeFileSync(tiff,Buffer.from('SUkqACYAAACAP8AACBQSBwWEQeFQaGQmGwuHRGIROHxWJQyAgAAKAAABAwABAAAACAAAAAEBAwABAAAABAAAAAIBAwADAAAApAAAAAMBAwABAAAABQAAAAYBAwABAAAAAgAAABEBBAABAAAACAAAABUBAwABAAAAAwAAABYBAwABAAAABAAAABcBBAABAAAAHQAAABwBAwABAAAAAQAAANYAAAAIAAgACAAAAAAAAABJSSoAJgAAAIAAAA/4FBIHBYRB4VBoZCYbC4dEYhE4fFYlDICAAAoAAAEDAAEAAAAEAAAAAQEDAAEAAAAIAAAAAgEDAAMAAABUAQAAAwEDAAEAAAAFAAAABgEDAAEAAAACAAAAEQEEAAEAAAC4AAAAFQEDAAEAAAADAAAAFgEDAAEAAAAIAAAAFwEEAAEAAAAdAAAAHAEDAAEAAAABAAAAAAAAAAgACAAIAAAAAAAAAA==','base64'));
+ for(const [file,count] of [[webp,1],[tiff,2]]){
+  for(const tool of ['images_pdf','file_pdf'])assert.equal(info(job(tool,[file]).output).pages,count);
+  assert.equal(readdirSync(job('file_images',[file],{dpi:72},'').output).length,count);
+ }
+ const {output}=job('images_pdf',[webp,tiff,png]);
+ const bounds=info(output).bounds;
+ assert.equal(bounds.length,4);assert.equal(bounds[0][2],48);
+ assert(bounds[1][2]>bounds[1][3]&&bounds[2][2]<bounds[2][3]);
+ const rect=page(output,3).images[0].rect;
+ const edited=join(run,'webp-replacement.pdf');
+ request({action:'edit',input:output,output:edited,edit:{kind:'image',page:3,rect,path:webp,targetRect:[10,10,106,58]}});
+ assert.deepEqual(page(edited,3).images[0].rect,[10,10,106,58]);
+ const broken=join(run,'bad.webp');writeFileSync(broken,'invalid');
+ assert.throws(()=>job('images_pdf',[webp,broken]),/WebP/);
+});
 test('images to PDF',()=>assert.equal(info(job('images_pdf',[png,png]).output).pages,2));
 test('EPUB to PDF',()=>{assert(epub);assert(info(job('epub_pdf',[epub]).output).pages>=1);});
 test('CAJ recovery',()=>{const pdf=readFileSync(simple);const header=Buffer.alloc(512);header.write('CAJ');header.writeUInt32LE(3,0x10);header.writeUInt32LE(0x20,0x14);header.writeUInt32LE(512,0x20);const caj=join(run,'test.caj');writeFileSync(caj,Buffer.concat([header,pdf]));assert.equal(info(job('caj_pdf',[caj]).output).pages,3);});

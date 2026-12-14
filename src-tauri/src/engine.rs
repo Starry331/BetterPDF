@@ -29,7 +29,8 @@ impl Engine {
   let mut inputs=reads.to_vec();inputs.push(file.path());
   let mut command=self.command("bpdf-worker",&inputs,writes)?;
   command.arg(file.path()).env("BPDF_RESOURCES",&self.resources);
-  let output=self.execute_progress(command,cancel,1800,poll)?;
+  let timeout=if request["mode"]=="office_convert"{150}else{1800};
+  let output=self.execute_progress(command,cancel,timeout,poll)?;
   let result=output.lines().rev().find_map(|line|line.strip_prefix("BPDF_RESULT:")).ok_or("Document worker returned no result")?;
   let value:Value=serde_json::from_str(result).map_err(|_|"Invalid document worker response")?;
   if value["ok"]==true{Ok(value["result"].clone())}else{Err(value["error"].as_str().unwrap_or("Document worker failed").into())}
@@ -81,6 +82,12 @@ impl Engine {
    Some((read_scope("BPDF_SCOPE_READ")?,read_scope("BPDF_SCOPE_WRITE")?))
   }else{None};
   cmd.env_remove("BPDF_SCOPE_READ").env_remove("BPDF_SCOPE_WRITE").env("TEMP",private_temp.path()).env("TMP",private_temp.path()).env("TMPDIR",private_temp.path()).env("XDG_CACHE_HOME",private_temp.path()).env("HOME",private_temp.path()).env("USERPROFILE",private_temp.path()).env("APPDATA",private_temp.path()).env("LOCALAPPDATA",private_temp.path());
+  #[cfg(windows)]
+  if self.contained{
+   // The package's redirected AC/Temp directory belongs to the outer
+   // AppContainer. Keep it reachable to native libraries in child processes.
+   if let Some(root)=std::env::var_os("LOCALAPPDATA"){cmd.env("LOCALAPPDATA",root);}
+  }
   cmd.stdin(Stdio::null()).stdout(out.reopen().map_err(|e|e.to_string())?).stderr(err.reopen().map_err(|e|e.to_string())?);
   #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000004);}
   #[cfg(unix)] {use std::os::unix::process::CommandExt;if !self.contained{cmd.process_group(0);}}
@@ -102,6 +109,16 @@ impl Engine {
   Ok(stdout)
  }
  pub fn request(&self,request:Value,cancel:&Cancel)->Result<Value,String>{
+  if request["action"]=="edit"&&request["edit"]["kind"]=="image"{
+   if let Some(path)=request["edit"]["path"].as_str().map(Path::new).filter(|p|p.extension().is_some_and(|ext|ext.eq_ignore_ascii_case("webp"))){
+    let scratch=tempfile::tempdir().map_err(|_|"Cannot stage replacement image")?;
+    let png=scratch.path().join("replacement.png");
+    self.worker(json!({"mode":"webp","input":path,"output":png}),&[path],&[scratch.path()],cancel)?;
+    let mut converted=request;
+    converted["edit"]["path"]=json!(png);
+    return self.request(converted,cancel)
+   }
+  }
   // MuPDF may delete and recreate a destination. An individual precreated
   // file grant cannot authorize this on Windows. Give the child only a fresh
   // sibling directory, then transfer the validated result in the parent.

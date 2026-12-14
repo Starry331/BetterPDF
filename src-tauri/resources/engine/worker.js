@@ -158,7 +158,15 @@ function watermarkMatches(d,options){var selected=uniquePages(pages(options.page
 function run(r){
  var o=r.options||{},d,i,p,selected;
  if(r.action==='fixture'){d=new PDFDocument();for(i=0;i<(r.pages||3);i++){var f=d.addSimpleFont(new Font('Helvetica'));d.insertPage(-1,d.addPage([0,0,595,842],0,{Font:{F:f}},'BT /F 24 Tf 50 770 Td (BPDF Test '+(i+1)+') Tj /F 12 Tf 0 -35 Td (Local documents. Real editable text.) Tj ET'));}save(d,r.output);return info(d);}
- if(r.action==='images_pdf'){d=new PDFDocument();for(i=0;i<r.inputs.length;i++){var im=new Image(r.inputs[i]),w=im.getWidth(),h=im.getHeight(),scale=Math.min(1,1440/Math.max(w,h));w*=scale;h*=scale;d.insertPage(-1,d.addPage([0,0,w,h],0,{XObject:{Im:d.addImage(im)}},'q '+w+' 0 0 '+(r.flipVertical&&r.flipVertical[i]?-h:h)+' 0 '+(r.flipVertical&&r.flipVertical[i]?h:0)+' cm /Im Do Q'));}save(d,r.output);return {};}
+ if(r.action==='images_pdf'){d=new PDFDocument();for(i=0;i<r.inputs.length;i++){
+  if(/\.pdf$/i.test(r.inputs[i])){
+   var frames=open(r.inputs[i],'');
+   if(d.countPages()+frames.countPages()>20000)fail('Too many image pages');
+   for(var fi=0;fi<frames.countPages();fi++)d.graftPage(-1,frames,fi);
+   continue;
+  }
+  if(d.countPages()>=20000)fail('Too many image pages');
+  var im=new Image(r.inputs[i]),w=im.getWidth(),h=im.getHeight(),scale=Math.min(1,1440/Math.max(w,h));w*=scale;h*=scale;d.insertPage(-1,d.addPage([0,0,w,h],0,{XObject:{Im:d.addImage(im)}},'q '+w+' 0 0 '+(r.flipVertical&&r.flipVertical[i]?-h:h)+' 0 '+(r.flipVertical&&r.flipVertical[i]?h:0)+' cm /Im Do Q'));}save(d,r.output);return {};}
  // A preview needs the page count, not every page's bounds and outline.
  if(r.action==='page_count'){
   var paths=r.inputs||[r.input],total=0;
