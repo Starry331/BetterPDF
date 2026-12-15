@@ -25,6 +25,10 @@ pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
  if tool=="protect"{
   let password=str_opt(options,"newPassword","");
   if password.is_empty(){return Err("Password required".into())}
+  // The encryption engine truncates at 127 UTF-8 bytes. Do not silently
+  // accept a password whose suffix cannot be authenticated.
+  if password.len()>127{return Err("New password exceeds 127 UTF-8 bytes".into())}
+  if password.contains('\0'){return Err("Password must not contain NUL".into())}
   if password.contains([',','\r','\n']){return Err("Password must not contain commas or line breaks".into())}
  }
  let numeric=|key:&str,min:f64,max:f64|->Result<(),String>{if let Some(value)=options.get(key){let n=value.as_f64().ok_or_else(||format!("Invalid {key}"))?;if !n.is_finite()||n<min||n>max{return Err(format!("{key} must be between {min} and {max}"))}}Ok(())};
@@ -33,7 +37,11 @@ pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
  if tool=="resize"{numeric("width",36.,14400.)?;numeric("height",36.,14400.)?;}
  if tool=="crop"{for key in ["left","top","right","bottom"]{numeric(key,0.,10000.)?;}}
  if tool=="rotate"{numeric("angle",-360.,360.)?;if options.get("angle").is_some()&&options["angle"].as_f64().unwrap()%90.!=0.{return Err("Rotation must be a multiple of 90".into())}}
- if tool=="watermark"{numeric("size",4.,200.)?;numeric("opacity",0.,1.)?;}
+ if tool=="watermark"{
+  if str_opt(options,"text","").trim().is_empty(){return Err("Enter watermark text".into())}
+  numeric("size",4.,200.)?;numeric("opacity",0.,1.)?;
+  if options["opacity"].as_f64()==Some(0.){return Err("Watermark opacity must be positive".into())}
+ }
  if tool=="compress"&&compression_dpi(str_opt(options,"quality","light")).is_none(){return Err("Invalid compression preset".into())}
  if tool=="grayscale"&&! ["gray","mono"].contains(&str_opt(options,"colorMode","gray")){return Err("Invalid color mode".into())}
  Ok(())

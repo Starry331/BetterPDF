@@ -175,6 +175,27 @@ const imageWatermarked=join(run,'image-watermark.pdf');const imageFixture=join(r
 test('remove selected independent image watermark while keeping other pages and text',()=>{const candidates=request({action:'watermark_candidates',input:imageWatermarked,page:0}).data.candidates;assert(candidates.length);const originalPage=page(imageWatermarked,0),other=page(imageWatermarked,1);const output=job('remove_watermark',[imageWatermarked],{pages:'1',watermarkImageHash:candidates[0].hash}).output;assert.equal(page(output,0).images.length,originalPage.images.length-1);assert.equal(page(output,1).images.length,other.images.length);assert.deepEqual(page(output,0).lines.map(l=>l.text),originalPage.lines.map(l=>l.text));});
 test('watermark preview reports matching pages and rejects unknown image',()=>{const hash=request({action:'watermark_candidates',input:imageWatermarked,page:0}).data.candidates[0].hash;const cache=join(run,'watermark-previews');mkdirSync(cache);const p=request({mode:'preview',tool:'remove_watermark',inputs:[imageWatermarked],options:{pages:'1',watermarkImageHash:hash},cache}).data;assert.equal(p.affected,1);assert.equal(p.instances,1);assert.throws(()=>job('remove_watermark',[imageWatermarked],{watermarkImageHash:'unknown'}),/No matching/);});
 test('monochrome respects selected pages',()=>{const r=job('grayscale',[simple],{pages:'2',dpi:72,colorMode:'mono'});assert.equal(info(r.output).pages,1);});
+test('empty or invisible watermarks never alter the document',()=>{
+ for(const options of [{},{text:''},{text:' 　\t'},{text:'Review',opacity:0}]){
+  assert.throws(()=>request({mode:'preview',tool:'watermark',inputs:[sample],options,cache:run}),/watermark/i);
+  assert.throws(()=>job('watermark',[sample],options),/watermark/i);
+ }
+ const marked=job('watermark',[simple],{pages:'2,2',text:'中文验收'}).output;
+ assert.equal(page(marked,1).lines.filter(l=>l.text.includes('中文验收')).length,1);
+ const clean=job('remove_watermark',[marked],{pages:'2,2',watermarkText:'中文验收'}).output;
+ assert.deepEqual(page(clean,1).lines.map(l=>l.text),page(simple,1).lines.map(l=>l.text));
+});
+test('protection rejects passwords that would be truncated and accepts 127 UTF-8 bytes',()=>{
+ for(const newPassword of ['x'.repeat(128),'中'.repeat(43),'abc\0x']){
+  const options={newPassword};
+  assert.throws(()=>request({mode:'preview',tool:'protect',inputs:[sample],options,cache:run}),/password/i);
+  assert.throws(()=>job('protect',[sample],options),/password/i);
+ }
+ const prefix='中'.repeat(42),newPassword=prefix+'A';
+ const result=job('protect',[sample],{newPassword});
+ assert.equal(info(result.output,newPassword).pages,3);
+ assert.throws(()=>info(result.output,prefix+'B'),/PASSWORD_REQUIRED/);
+});
 test('AES-256 protection',()=>{protectedFile=job('protect',[sample],{newPassword:'local-pass-123'}).output;assert.throws(()=>info(protectedFile),/PASSWORD_REQUIRED/);assert.equal(info(protectedFile,'local-pass-123').pages,3);});
 test('unlock',()=>{assert(protectedFile);assert.equal(info(job('unlock',[protectedFile],{password:'local-pass-123'}).output).pages,3);});
 test('paged raster and grayscale preserve selected order and duplicate pages',()=>{for(const tool of ['rasterize','grayscale']){const r=job(tool,[sample],{pages:'3,1,3',dpi:72});assert.equal(info(r.output).pages,3);for(let i=0;i<3;i++){assert.equal(page(r.output,i).lines.length,0);assert.equal(page(r.output,i).images.length,1);}const a=join(run,tool+'-first.png'),b=join(run,tool+'-last.png');request({action:'render',input:r.output,page:0,scale:1,output:a});request({action:'render',input:r.output,page:2,scale:1,output:b});assert.deepEqual(readFileSync(a),readFileSync(b));}});

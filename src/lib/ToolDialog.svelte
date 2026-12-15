@@ -35,8 +35,14 @@
  const inputHint=$derived.by(()=>{
   if(tool.id==='merge'&&files.length<2)return t('请选择至少两个 PDF 文件。','Choose at least two PDF files.');
   if(tool.id==='delete'&&['','all'].includes(pageRange(options.pages)))return t('请填写要删除的页码，至少保留一页。','Specify pages to remove. Keep at least one page.');
+  if(tool.id==='watermark'){
+   if(!options.text.trim())return t('请输入水印文字。','Enter watermark text.');
+   if(!(options.opacity>0&&options.opacity<=1))return t('水印不透明度应大于 0，且不超过 1。','Watermark opacity must be greater than 0 and at most 1.');
+  }
   if(tool.id==='protect'){
    if(!options.newPassword)return t('请输入新打开密码。','Enter a new opening password.');
+   if(new TextEncoder().encode(options.newPassword).byteLength>127)return t('新密码过长，请缩短至 127 个 UTF-8 字节以内。','Shorten the new password to at most 127 UTF-8 bytes.');
+   if(options.newPassword.includes('\0'))return t('密码不能包含空字符。','Passwords cannot contain a null character.');
    if(/[,\r\n]/.test(options.newPassword))return t('密码不能包含英文逗号或换行。','Passwords cannot contain commas or line breaks.');
   }
   return '';
@@ -84,7 +90,7 @@
    <div class="option-grid">
     {#each fields as field}
      {#if field==='pages'}<label class="wide">{t(...labels.pages)}<input bind:value={options.pages} placeholder={tool.id==='delete'?t('要删除的页码，如 2,4-6','Pages to delete, e.g. 2,4-6'):t('全部页面，或 1-5,8,12-10','All pages, or 1-5,8,12-10')} oninput={()=>preview=null}/></label>
-     {:else if ['width','height','left','top','right','bottom','chunk','dpi','size','opacity'].includes(field)}<label>{t(...labels[field])}<input type="number" min={field==='opacity'?0:field==='chunk'?1:0} max={field==='opacity'?1:field==='dpi'?(tool.id==='ocr'?288:600):14400} step={field==='opacity'?0.05:1} bind:value={options[field]} oninput={()=>{preview=null;if(field==='watermarkText')options.watermarkRegion=null;}}/></label>
+     {:else if ['width','height','left','top','right','bottom','chunk','dpi','size','opacity'].includes(field)}<label>{t(...labels[field])}<input type="number" min={field==='opacity'?0.05:field==='chunk'?1:0} max={field==='opacity'?1:field==='dpi'?(tool.id==='ocr'?288:600):14400} step={field==='opacity'?0.05:1} bind:value={options[field]} oninput={()=>{preview=null;if(field==='watermarkText')options.watermarkRegion=null;}}/></label>
      {:else if field==='autoRotate'}<label class="wide"><span><input type="checkbox" bind:checked={options.autoRotate}/> {t('自动纠正扫描页方向','Auto-correct scanned page orientation')}</span><small>{t('无法可靠判断时保留原方向并提示。','Keeps the original direction and reports uncertain pages.')}</small></label>
      {:else if field==='angle'}<label class="wide">{t('旋转角度','Rotation')}<select bind:value={options.angle}><option value={90}>90° ↻</option><option value={180}>180°</option><option value={270}>90° ↺</option></select></label>
      {:else if field==='text'||(field==='watermarkText'&&watermarkKind==='text')}<label class="wide">{t(field==='text'?'水印文字':'精确匹配的独立水印文字',field==='text'?'Watermark text':'Exact independent watermark text')}<input bind:value={options[field]} oninput={()=>{preview=null;if(field==='watermarkText')options.watermarkRegion=null;}}/></label>
