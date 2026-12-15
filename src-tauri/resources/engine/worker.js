@@ -191,8 +191,7 @@ function run(r){
  if(r.action==='convert'){if(d.layout)d.layout(595,842,12);var writer=new DocumentWriter(r.output,'pdf','compress');for(i=0;i<d.countPages();i++){p=d.loadPage(i);var dev=writer.beginPage(p.getBounds());p.run(dev,[1,0,0,1,0,0]);writer.endPage();}writer.close();return {};}
  selected=pages(o.pages,d.countPages(),r.action!=='delete');
  if(['rotate','crop','resize','watermark'].indexOf(r.action)>=0)selected=uniquePages(selected);
- if(r.action==='merge'){var merged=new PDFDocument();for(i=0;i<r.inputs.length;i++){var src=open(r.inputs[i],o.password);for(var j=0;j<src.countPages();j++)merged.graftPage(-1,src,j);}d=merged;
- }else if(r.action==='extract'||r.action==='reorder'||r.action==='delete'){
+ if(r.action==='extract'||r.action==='reorder'||r.action==='delete'){
   var seq=selected;if(r.action==='delete'){seq=[];var removed={};for(i=0;i<selected.length;i++)removed[selected[i]]=true;for(i=0;i<d.countPages();i++)if(!removed[i])seq.push(i);if(!seq.length)fail('Cannot delete every page');}d.rearrangePages(seq);
  }else if(r.action==='rotate'){var a=number(o.angle,90,-360,360);if(a%90)fail('Rotation must be a multiple of 90');for(i=0;i<selected.length;i++){var po=d.findPage(selected[i]);po.put('Rotate',(po.getInheritable('Rotate')?po.getInheritable('Rotate').asNumber():0)+a);}
  }else if(r.action==='crop'){for(i=0;i<selected.length;i++){p=d.loadPage(selected[i]);var b=p.getBounds(),l=number(o.left,20,0,10000),t=number(o.top,20,0,10000),rr=number(o.right,20,0,10000),bb=number(o.bottom,20,0,10000);p.setPageBox('CropBox',rect([b[0]+l,b[1]+t,b[2]-rr,b[3]-bb]));}

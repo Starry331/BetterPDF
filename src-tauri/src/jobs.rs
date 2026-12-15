@@ -136,7 +136,8 @@ fn convert_pdf(engine:&Engine,input:&Path,output:&Path,temp:&Path,options:&Value
  let _=options;Ok(vec![])
 }
 fn gs(engine:&Engine,input:&Path,output:&Path,args:&[String],cancel:&Cancel)->Result<(),String>{let mut cmd=engine.command("gs",&[input],&[output])?;cmd.args(["-dSAFER","-dBATCH","-dNOPAUSE","-dQUIET","-sDEVICE=pdfwrite"]).args(args).arg(format!("-sOutputFile={}",output.display())).arg(input);engine.execute(cmd,cancel,900)?;Ok(())}
-// Merge encoded page streams from disk; do not retain every raster bitmap in MuPDF.
+// Keep page annotations and reconcile AcroForm fields (including name
+// collisions). Grafting individual pages loses both. Also used for OCR.
 fn merge_page_files(engine:&Engine,pages:&[PathBuf],output:&Path,temp:&Path,cancel:&Cancel)->Result<(),String>{
  cancelled(cancel)?;let config=temp.join("page-merge.json");
  let job=json!({"empty":"","outputFile":output,"keepFilesOpen":"n","pages":pages.iter().map(|p|json!({"file":p,"range":"1-z"})).collect::<Vec<_>>()});
@@ -146,6 +147,28 @@ fn merge_page_files(engine:&Engine,pages:&[PathBuf],output:&Path,temp:&Path,canc
 fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<Vec<String>,String>{
  cancelled(cancel)?;let input=&inputs[0];let password=str_opt(options,"password","");let mut warnings=Vec::new();
  match tool{
+ "merge"=>{
+  let expected=engine.request(json!({"action":"page_count","inputs":inputs,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")?;
+  let scratch=tempfile::tempdir_in(temp).map_err(|_|"Cannot stage PDF merge")?;
+  let mut sources=inputs.to_vec();
+  // Keep credentials out of command lines and the qpdf job description.
+  if !password.is_empty(){
+   for (index,path) in sources.iter_mut().enumerate(){
+    cancelled(cancel)?;
+    let plain=scratch.path().join(format!("{index}.pdf"));
+    engine.request(json!({"action":"unlock","input":&*path,"password":password,"output":plain}),cancel)?;
+    *path=plain;
+   }
+  }
+  progress(0.2,"Preparing PDF");
+  let joined=scratch.path().join("joined.pdf");
+  merge_page_files(engine,&sources,&joined,scratch.path(),cancel)?;
+  progress(0.8,"Checking output");
+  // Use the normal save path to strip PDF actions before publication.
+  engine.request(json!({"action":"repair","input":joined,"output":output}),cancel)?;
+  if engine.request(json!({"action":"info","input":output}),cancel)?["pages"].as_u64()!=Some(expected){return Err("Merged document page count changed".into())}
+  return Ok(warnings)
+ },
  "images_pdf"=>{
   let mut images=Vec::with_capacity(inputs.len());
   for (index,path) in inputs.iter().enumerate(){

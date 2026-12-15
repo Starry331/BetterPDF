@@ -20,6 +20,39 @@ test('ordinary reading omits glyph coordinates but preserves editable lines and 
  const detailed=Buffer.byteLength(JSON.stringify(full)),ordinary=Buffer.byteLength(JSON.stringify(light));assert(ordinary<detailed*.6);writeFileSync(join(run,'reading-payload.json'),JSON.stringify({detailed,ordinary,reduction:1-ordinary/detailed},null,2));
 });
 test('merge',()=>assert.equal(info(job('merge',[sample,simple]).output).pages,6));
+test('merge preserves annotations and independent fields with the same original name',()=>{
+ const fill=(input,name,value)=>{
+  const output=join(run,name+'.pdf');
+  request({action:'edit',input,output,edit:{kind:'widget',page:0,widget:0,value}});
+  return output;
+ };
+ const filled=fill(sample,'second-form','Bob'),marked=join(run,'annotated-form.pdf');
+ const quads=page(filled).lines.find(l=>l.text.includes('Original editable')).chars.slice(0,8).map(c=>c.quad);
+ request({action:'edit',input:filled,output:marked,edit:{kind:'highlight',page:0,quads}});
+ const merged=job('merge',[sample,marked]).output;
+ const [a,b]=[0,3].map(index=>page(merged,index).widgets[0]);
+ assert.equal(a.value,'Alice');assert.equal(b.value,'Bob');assert.notEqual(a.name,b.name);
+ const render=(input,index,name)=>{
+  const output=join(run,name+'.png');
+  request({action:'render',input,page:index,scale:1,output});
+  return readFileSync(output);
+ };
+ const expected=render(marked,0,'before-merge');
+ assert.notDeepEqual(expected,render(filled,0,'no-highlight'));
+ assert.deepEqual(render(merged,3,'after-merge'),expected);
+ const edited=fill(merged,'edited-merge','Charlie');
+ assert.equal(page(edited).widgets[0].value,'Charlie');
+ assert.equal(page(edited,3).widgets[0].value,'Bob');
+ assert.deepEqual(render(edited,3,'after-edit'),expected);
+});
+test('merge checks passwords on later inputs before publishing',()=>{
+ const password='merge-pass',encrypted=job('protect',[sample],{newPassword:password}).output;
+ const output=join(run,'failed-merge.pdf');
+ assert.throws(()=>request({mode:'job',tool:'merge',inputs:[simple,encrypted],options:{password:'wrong'},output}),/password/i);
+ assert(!existsSync(output));
+ const merged=job('merge',[simple,encrypted],{password}).output;
+ assert.equal(info(merged).pages,6);assert.equal(page(merged,3).widgets[0].value,'Alice');
+});
 test('merge preview counts all files and rejects unreadable later inputs',()=>{
  const cache=join(run,'merge-preview');mkdirSync(cache);
  const preview=inputs=>request({mode:'preview',tool:'merge',inputs,options:{},cache}).data;
