@@ -216,7 +216,7 @@ impl Drop for WorkerProcess{fn drop(&mut self){
 // launched from a shell with interpreter or dynamic-loader overrides.
 #[cfg(windows)]
 fn office_phase(log:&str)->Option<&str>{
- log.lines().rev().filter_map(|s|s.strip_prefix("BPDF_OFFICE:")).find(|s|matches!(*s,"initialize"|"load"|"export"|"close document"|"shutdown"))
+ log.lines().rev().filter_map(|s|s.strip_prefix("BPDF_OFFICE:")).find(|s|matches!(*s,"initialize"|"event loop"|"load"|"export"|"close document"|"shutdown"))
 }
 fn harden_worker_environment(cmd:&mut Command) {
  // A document parser has no reason to inherit API keys, proxy credentials or

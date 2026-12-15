@@ -24,6 +24,14 @@ struct OfficeClass {
     error: unsafe extern "C" fn(Office) -> *mut c_char,
     load_options: unsafe extern "C" fn(Office, *const c_char, *const c_char) -> Document,
     free_error: unsafe extern "C" fn(*mut c_char),
+    // registerCallback through signDocument in LibreOfficeKitClass.
+    _unused: [unsafe extern "C" fn(); 7],
+    run_loop: unsafe extern "C" fn(
+        Office,
+        extern "C" fn(*mut c_void, i32) -> i32,
+        extern "C" fn(*mut c_void),
+        *mut c_void,
+    ),
 }
 #[repr(C)]
 struct DocumentClass {
@@ -82,6 +90,52 @@ unsafe fn reason(office: Office, api: *const OfficeClass) -> &'static str {
     }
     "unclassified"
 }
+// In unipoll mode initialization alone does not start soffice_main. Queue
+// the one-shot import on the Windows event loop so VCL has initialized and
+// creates all document windows on its own thread, including the formula bar.
+type Conversion = Box<dyn FnOnce() -> Result<(), String>>;
+thread_local! {
+    static PENDING: std::cell::RefCell<Option<Conversion>> = const {std::cell::RefCell::new(None)};
+}
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn SetTimer(
+        window: *mut c_void,
+        id: usize,
+        interval: u32,
+        callback: extern "system" fn(*mut c_void, u32, usize, u32),
+    ) -> usize;
+    fn KillTimer(window: *mut c_void, id: usize) -> i32;
+}
+extern "system" fn on_ready(_: *mut c_void, _: u32, id: usize, _: u32) {
+    unsafe {
+        KillTimer(std::ptr::null_mut(), id);
+    }
+    dispatch();
+}
+extern "C" fn poll(_: *mut c_void, _: i32) -> i32 {
+    dispatch();
+    0
+}
+extern "C" fn wake(_: *mut c_void) {}
+fn dispatch() {
+    // Remove the task before entering the engine. Nested message pumps must
+    // never re-enter a conversion, including when closing the document.
+    let Some(task) = PENDING.with(|slot| slot.borrow_mut().take()) else {
+        return;
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task))
+        .unwrap_or_else(|_| Err("Office conversion failed".into()));
+    let (code, reply) = match result {
+        Ok(()) => (0, serde_json::json!({"ok":true,"result":{}})),
+        Err(error) => (1, serde_json::json!({"ok":false,"error":error})),
+    };
+    println!("BPDF_RESULT:{reply}");
+    // Only this disposable Office worker exits. The parent owns all scratch
+    // storage, validation and publication, including on failure or cancellation.
+    std::process::exit(code);
+}
+
 pub fn convert(
     resources: &Path,
     profile: &Path,
@@ -154,35 +208,47 @@ pub fn convert(
         println!("BPDF_OFFICE:initialize");
         let office = init(install.as_ptr(), profile.as_ptr());
         let api = checked_class(office).map_err(|_| "Bundled Office initialization failed")?;
-        println!("BPDF_OFFICE:load");
-        let document = ((*api).load_options)(
-            office,
-            input.as_ptr(),
-            c"Batch=true,EnableMacrosExecution=false,MacroSecurityLevel=3".as_ptr(),
-        );
-        let result = match checked_class(document) {
-            Ok(doc) => {
-                println!("BPDF_OFFICE:export");
-                let saved = ((*doc).save)(document, destination.as_ptr(), format.as_ptr(), null());
-                println!("BPDF_OFFICE:close document");
-                ((*doc).destroy)(document);
-                if saved == 0 {
-                    Err(format!("Office export failed ({})", reason(office, api)))
-                } else {
-                    Ok(())
-                }
-            }
-            Err(_) => Err(format!(
-                "Office could not open the document ({})",
-                reason(office, api)
-            )),
-        };
-        println!("BPDF_OFFICE:shutdown");
-        // This one-shot worker exits immediately after collecting the output.
-        // In unipoll mode there is no Office UI thread for lo_destroy to join.
-        // Keep the process-wide library alive until exit, like its DLL handle.
-        result?;
-        std::fs::copy(&target, output).map_err(|_| "Could not collect Office output")?;
-        Ok(())
+        let output = output.to_owned();
+        PENDING.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move || {
+                let _stage = stage;
+                println!("BPDF_OFFICE:load");
+                let document = ((*api).load_options)(
+                    office,
+                    input.as_ptr(),
+                    c"Batch=true,EnableMacrosExecution=false,MacroSecurityLevel=3".as_ptr(),
+                );
+                let result = match checked_class(document) {
+                    Ok(doc) => {
+                        println!("BPDF_OFFICE:export");
+                        let saved =
+                            ((*doc).save)(document, destination.as_ptr(), format.as_ptr(), null());
+                        println!("BPDF_OFFICE:close document");
+                        ((*doc).destroy)(document);
+                        if saved == 0 {
+                            Err(format!("Office export failed ({})", reason(office, api)))
+                        } else {
+                            Ok(())
+                        }
+                    }
+                    Err(_) => Err(format!(
+                        "Office could not open the document ({})",
+                        reason(office, api)
+                    )),
+                };
+                println!("BPDF_OFFICE:shutdown");
+                result?;
+                std::fs::copy(&target, output).map_err(|_| "Could not collect Office output")?;
+                Ok(())
+            }))
+        });
+        println!("BPDF_OFFICE:event loop");
+        let timer = SetTimer(std::ptr::null_mut(), 0, 50, on_ready);
+        if timer == 0 {
+            return Err("Cannot dispatch Office task".into());
+        }
+        ((*api).run_loop)(office, poll, wake, std::ptr::null_mut());
+        KillTimer(std::ptr::null_mut(), timer);
+        Err("Office closed before conversion".into())
     }
 }
