@@ -45,3 +45,5 @@
 .page-viewport{align-items:flex-start}.page-viewport>.virtual-pages,.page-viewport>.reader-page-wrap{margin-left:auto;margin-right:auto}
 /* Keep all reader actions reachable in narrow windows and enlarged system text. */
 .reader-toolbar{overflow-x:auto;flex-shrink:0}.reader-toolbar>.toolbar-group{flex-shrink:0}.side-tabs{gap:4px;justify-content:space-evenly}
+
+.tasks-page .clear-history{flex:none;padding:8px 4px;font-size:12px}

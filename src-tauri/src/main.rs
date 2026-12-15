@@ -60,6 +60,17 @@ async fn open_document(state:State<'_,AppState>,path:String,password:String)->Re
 #[tauri::command]async fn document_history(state:State<'_,AppState>,id:String,direction:String)->Result<SessionView,String>{if state.hosts.lock().contains_key(&id)||state.clients.lock().contains_key(&id){return Err("Undo is unavailable during collaboration. End the session to edit a local copy.".into())}let d=doc(&state,&id)?;let engine=state.engine.clone();blocking(move||{let mut d=d.lock();let old=d.cursor;match direction.as_str(){"undo" if old>0=>{},"redo" if old+1<d.versions.len()=>{},_=>return Err("No history in that direction".into())};let target=if direction=="undo"{old-1}else{old+1};let info=engine.info(&d.versions[target],&d.password)?;let _=d.history(&direction)?;d.view.pages=info["pages"].as_u64().ok_or("Invalid preview")?as usize;d.view.bounds=info["bounds"].clone();d.view.outline=info["outline"].clone();Ok(d.view.clone())}).await}
 #[tauri::command]async fn save_original_document(state:State<'_,AppState>,id:String)->Result<(),String>{let doc=doc(&state,&id)?;blocking(move||doc.lock().save_original()).await}
 #[tauri::command]async fn save_document(state:State<'_,AppState>,id:String,output:String)->Result<(),String>{let doc=doc(&state,&id)?;blocking(move||doc.lock().save(&PathBuf::from(output))).await}
+// Only remove terminal rows the user actually saw. A job finishing during
+// the round trip must stay visible. Never touch paths, files or cancel tokens.
+fn remove_history(tasks:&mut Vec<Task>,ids:&[String]){
+ tasks.retain(|task|!matches!(task.state.as_str(),"completed"|"failed"|"cancelled")||!ids.contains(&task.id));
+}
+#[tauri::command]
+fn clear_task_history(state:State<AppState>,ids:Vec<String>)->Result<(),String>{
+ if ids.len()>200{return Err("Too many task IDs".into())}
+ remove_history(&mut state.tasks.lock(),&ids);
+ Ok(())
+}
 #[tauri::command]fn list_tasks(state:State<AppState>)->Vec<Task>{state.tasks.lock().clone()}
 #[tauri::command]fn cancel_task(app:tauri::AppHandle,state:State<AppState>,id:String)->Result<Option<Task>,String>{
  let cancel=state.cancels.lock().get(&id).cloned();
@@ -182,7 +193,7 @@ fn main(){
  }).on_menu_event(|app,event|{
   if event.id().as_ref()=="quit"{if let Some(window)=app.get_webview_window("main"){let _=window.close();}}
   else{let _=app.emit("menu-action",event.id().as_ref());}
- }).invoke_handler(tauri::generate_handler![native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,release_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
+ }).invoke_handler(tauri::generate_handler![native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,clear_task_history,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,release_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
  app.run(|handle,event|{match event{
   tauri::RunEvent::Exit=>{let state=handle.state::<AppState>();state.operations.shutdown();for c in state.cancels.lock().values(){c.store(true,Ordering::Relaxed);}state.hosts.lock().clear();for c in state.client_connections.lock().values(){c.close();}state.client_connections.lock().clear();state.clients.lock().clear();state.docs.lock().clear();let _=std::fs::remove_dir_all(&state.cache);},
   #[cfg(target_os="macos")] tauri::RunEvent::Opened{urls}=>{let files:Vec<_>=urls.into_iter().filter_map(|u|u.to_file_path().ok()).map(|p|p.to_string_lossy().to_string()).collect();let _=handle.emit("open-files",files);},_=>{}
@@ -192,6 +203,21 @@ fn main(){
 #[cfg(test)]
 mod tool_input_tests {
  use super::*;
+ #[test]
+ fn clearing_history_keeps_live_and_unseen_jobs_and_never_removes_files(){
+  let dir=tempfile::tempdir().unwrap();
+  let output=dir.path().join("结果.pdf");
+  std::fs::write(&output,b"saved").unwrap();
+  let mut tasks:Vec<Task>=["queued","running","completed","failed","cancelled","completed"].iter().enumerate().map(|(i,state)|Task{
+   id:i.to_string(),tool:"merge".into(),revision:1,state:state.to_string(),input_bytes:None,output_bytes:None,
+   progress:0.,message:String::new(),warnings:vec![],outputs:vec![output.to_string_lossy().into_owned()]
+  }).collect();
+  let ids:Vec<_>=(0..5).map(|n|n.to_string()).collect();
+  remove_history(&mut tasks,&ids);
+  remove_history(&mut tasks,&ids);
+  assert_eq!(tasks.iter().map(|t|t.id.as_str()).collect::<Vec<_>>(),["0","1","5"]);
+  assert_eq!(std::fs::read(output).unwrap(),b"saved");
+ }
  #[test]
  #[ignore = "requires a bundled engine and the isolated worker"]
  fn queued_tool_keeps_reader_revision_until_export_finishes() {

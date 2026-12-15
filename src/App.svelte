@@ -2,14 +2,14 @@
  import {onMount,onDestroy,tick,untrack} from 'svelte';
  import {open,save,confirm} from '@tauri-apps/plugin-dialog';
  import {listen} from '@tauri-apps/api/event';import {invoke} from '@tauri-apps/api/core';import {getCurrentWebviewWindow} from '@tauri-apps/api/webviewWindow';import {openUrl,revealItemInDir} from '@tauri-apps/plugin-opener';
- import {Bookmark,Maximize,Users,Github,FileText,Plus,Search,Grid2X2,Clock3,Settings2,PanelLeft,ChevronLeft,ChevronRight,ZoomIn,ZoomOut,Download,Printer,Undo2,Redo2,Highlighter,Type,Image,PenLine,MessageSquare,MousePointer2,List,Layers,Check,CheckCircle2,X,XCircle,ArrowUpRight,ArrowRight,FolderOpen,Sun,Moon,Monitor,Command,ShieldCheck,ScanText,Merge,Scissors,RotateCw,Minimize2,BookOpen,SlidersHorizontal,ChevronDown,AlignLeft,SquareCheck,LoaderCircle} from 'lucide-svelte';
+ import {Bookmark,Maximize,Users,Github,FileText,Plus,Search,Grid2X2,Clock3,Settings2,PanelLeft,ChevronLeft,ChevronRight,ZoomIn,ZoomOut,Download,Printer,Undo2,Redo2,Highlighter,Type,Image,PenLine,MessageSquare,MousePointer2,List,Layers,Check,CheckCircle2,X,XCircle,ArrowUpRight,ArrowRight,FolderOpen,Sun,Moon,Monitor,Command,ShieldCheck,ScanText,Merge,Scissors,RotateCw,Minimize2,BookOpen,SlidersHorizontal,ChevronDown,AlignLeft,SquareCheck,LoaderCircle,Trash2} from 'lucide-svelte';
  import {motion,surfaceTransition} from './lib/motion';
  import {pinchZoom,sidebarWidth} from './lib/reader-interactions';
  import {shortcut} from './lib/shortcuts';
  import Bookmarks from './lib/Bookmarks.svelte';
  import {visit,retrace,type Navigation} from './lib/reading-state';
  import OfficeEditor from './lib/OfficeEditor.svelte';
- import {mergeTasks} from './lib/task-state';
+ import {TaskHistory,terminal} from './lib/task-state';
  import {WorkQueue} from './lib/work-queue';
  import {api,native} from './lib/api';import {tools,groups,toolById} from './lib/catalog';import type {DocumentSession,Task,Tool,Language,Outline} from './lib/types';import ThumbnailPages from './lib/ThumbnailPages.svelte';import ReaderPages from './lib/ReaderPages.svelte';import ToolDialog from './lib/ToolDialog.svelte';import CollaborationDialog from './lib/CollaborationDialog.svelte';
  const isMac=/Mac/.test(navigator.platform);
@@ -164,7 +164,19 @@
  $effect(()=>{if(native&&isMac)invoke('update_native_menu',{language:lang,hasDocument:!!active}).catch(e=>notify(String(e)));});
  onMount(()=>{if(!native||!isMac)return;let ended=false;let stop:(()=>void)|undefined;listen<string>('menu-action',e=>{menuAction(e.payload).catch(e=>notify(String(e)));}).then(fn=>{if(ended)fn();else stop=fn;});return()=>{ended=true;stop?.();};});
  onMount(()=>{const timer=setInterval(()=>syncRooms(),2000);return()=>clearInterval(timer);});
- async function refreshTasks(){try{const latest=await api.tasks();taskList=mergeTasks(taskList,latest);}catch(e){notify(String(e));}}
+ const historyRows=new TaskHistory();
+ let clearingHistory=$state(false);
+ async function clearHistory(){
+  const ids=taskList.filter(terminal).map(task=>task.id);
+  if(!ids.length||clearingHistory)return;
+  clearingHistory=true;
+  try{
+   await api.clearTaskHistory(ids);
+   taskList=historyRows.clear(taskList,ids);
+   notify(t('已清除任务历史，文件已保留。','Task history cleared. Files kept.'));
+  }catch(e){notify(String(e));}finally{clearingHistory=false;}
+ }
+ async function refreshTasks(){try{const latest=await api.tasks();taskList=historyRows.merge(taskList,latest);}catch(e){notify(String(e));}}
  const taskLabels:Record<string,string>={
   'Queued':'等待运行','Processing locally':'正在本机处理','Preparing PDF':'正在准备 PDF','Compressing PDF':'正在压缩 PDF','Checking output':'正在检查输出文件',
   'Completed':'处理完成','CANCELLED':'任务已取消','Cancelled before starting':'已取消排队','Cancelling…':'正在取消…',
@@ -179,10 +191,10 @@
   return t('减少 ','Reduced by ')+(pct<0.1?'<0.1':pct.toFixed(1))+'%';
  }
  let cancelling=$state<string[]>([]);
- async function cancelJob(id:string){if(cancelling.includes(id))return;cancelling=[...cancelling,id];try{const task=await api.cancel(id);if(task)taskList=mergeTasks(taskList,[task]);}catch(e){notify(String(e));}finally{await refreshTasks();cancelling=cancelling.filter(v=>v!==id);}}
+ async function cancelJob(id:string){if(cancelling.includes(id))return;cancelling=[...cancelling,id];try{const task=await api.cancel(id);if(task)taskList=historyRows.merge(taskList,[task]);}catch(e){notify(String(e));}finally{await refreshTasks();cancelling=cancelling.filter(v=>v!==id);}}
  // Events give immediate progress; reconciliation also recovers a dropped terminal event.
  $effect(()=>{if(!native||!running)return;let busy=false;const timer=setInterval(async()=>{if(busy)return;busy=true;try{await refreshTasks();}finally{busy=false;}},1000);return()=>clearInterval(timer);});
- onMount(()=>{try{recent=JSON.parse(readSetting('bpdf-recent','[]'));}catch{}if(!native)return;const cleanups:(()=>void)[]=[];let ended=false;(async()=>{try{const a=await listen<Task>('task-updated',e=>{taskList=mergeTasks(taskList,[e.payload]);});cleanups.push(a);await refreshTasks();caps=await api.capabilities();const b=await listen<string[]>('open-files',e=>openPaths(e.payload));const c=await getCurrentWebviewWindow().onDragDropEvent(e=>{dropActive=e.payload.type==='enter'||e.payload.type==='over';if(e.payload.type==='drop'){dropActive=false;if(selectedTool){toolDialog?.acceptFiles(e.payload.paths);return;}openPaths(e.payload.paths.filter(p=>/\.(pdf|docx?|xlsx?|pptx?)$/i.test(p)));}});const close=await getCurrentWebviewWindow().onCloseRequested(async event=>{flushPosition();if(editor||docs.some(d=>d.dirty)||Object.values(officeDrafts).some(officePending)||editing||running||Object.keys(rooms).length){event.preventDefault();showQuit=true;quitError='';}});cleanups.push(b,c,close);if(ended)cleanups.forEach(c=>c());const launch=await invoke<string[]>('launch_files');if(launch.length)openPaths(launch);}catch(e){notify(String(e));}})();return()=>{ended=true;cleanups.forEach(c=>c());};});
+ onMount(()=>{try{recent=JSON.parse(readSetting('bpdf-recent','[]'));}catch{}if(!native)return;const cleanups:(()=>void)[]=[];let ended=false;(async()=>{try{const a=await listen<Task>('task-updated',e=>{taskList=historyRows.merge(taskList,[e.payload]);});cleanups.push(a);await refreshTasks();caps=await api.capabilities();const b=await listen<string[]>('open-files',e=>openPaths(e.payload));const c=await getCurrentWebviewWindow().onDragDropEvent(e=>{dropActive=e.payload.type==='enter'||e.payload.type==='over';if(e.payload.type==='drop'){dropActive=false;if(selectedTool){toolDialog?.acceptFiles(e.payload.paths);return;}openPaths(e.payload.paths.filter(p=>/\.(pdf|docx?|xlsx?|pptx?)$/i.test(p)));}});const close=await getCurrentWebviewWindow().onCloseRequested(async event=>{flushPosition();if(editor||docs.some(d=>d.dirty)||Object.values(officeDrafts).some(officePending)||editing||running||Object.keys(rooms).length){event.preventDefault();showQuit=true;quitError='';}});cleanups.push(b,c,close);if(ended)cleanups.forEach(c=>c());const launch=await invoke<string[]>('launch_files');if(launch.length)openPaths(launch);}catch(e){notify(String(e));}})();return()=>{ended=true;cleanups.forEach(c=>c());};});
 </script>
 <svelte:window onkeydown={key} onresize={()=>resizedWidth(paneWidth)}/>
 <div class="app-shell" class:mac={isMac} class:reading={section==='reader'} class:fullscreen>
@@ -206,7 +218,11 @@
      {#each groups as group}{@const items=filteredTools.filter(t=>t.group===group.id)}{#if items.length}<section class="tool-group"><h2><span class="group-dot {group.color}"></span>{group[lang==='zh'?'zh':'en']}<small>{items.length}</small></h2><div class="tools-grid">{#each items as tool (tool.id)}{@const Icon=toolIcon(tool.id)}<button class="tool-card" use:motion={{kind:'item'}} onclick={()=>launchTool(tool)}><span class="tool-icon {group.color}"><Icon size={20}/></span><div><strong>{tool[lang==='zh'?'zh':'en']}</strong><p>{tool[lang==='zh'?'desc':'descEn']}</p></div><ChevronRight size={15}/></button>{/each}</div></section>{/if}{/each}{#if !filteredTools.length}<div class="empty-state" use:motion={{kind:'feedback'}}><Search size={35}/><h2>{t('没有找到匹配的工具','No matching tools')}</h2><button class="text-button" onclick={()=>{query='';category='all';}}>{t('清除筛选','Clear filters')}</button></div>{/if}
     </div>
    {:else if section==='tasks'}
-    <div class="tasks-page"><div class="page-heading"><div><span class="eyebrow">WORKING QUIETLY, LOCALLY</span><h1>{t('处理任务','Your tasks')}</h1><p>{t('转换在后台进行，你可以继续阅读。','Conversions run in the background while you keep reading.')}</p></div></div>{#if !taskList.length}<div class="empty-state" use:motion={{kind:'feedback'}}><Clock3 size={40} strokeWidth={1.2}/><h2>{t('这里还很安静','Nothing in the queue')}</h2><p>{t('从工具中开始一个任务，进度和结果会出现在这里。','Start with a tool. Progress and results will appear here.')}</p><button class="primary" onclick={()=>section='tools'}>{t('浏览工具','Explore tools')}<ArrowRight size={16}/></button></div>{/if}
+    <div class="tasks-page"><div class="page-heading"><div><span class="eyebrow">WORKING QUIETLY, LOCALLY</span><h1>{t('处理任务','Your tasks')}</h1><p>{t('转换在后台进行，你可以继续阅读。','Conversions run in the background while you keep reading.')}</p></div>
+     {#if taskList.some(terminal)}
+      <button class="text-button clear-history" disabled={clearingHistory} title={t('只移除已结束的任务记录，保留所有文件','Remove finished tasks only. All files are kept.')} onclick={clearHistory}><Trash2 size={14}/>{t('清除历史','Clear history')}</button>
+     {/if}
+    </div>{#if !taskList.length}<div class="empty-state" use:motion={{kind:'feedback'}}><Clock3 size={40} strokeWidth={1.2}/><h2>{t('这里还很安静','Nothing in the queue')}</h2><p>{t('从工具中开始一个任务，进度和结果会出现在这里。','Start with a tool. Progress and results will appear here.')}</p><button class="primary" onclick={()=>section='tools'}>{t('浏览工具','Explore tools')}<ArrowRight size={16}/></button></div>{/if}
     <div class="task-list">{#each [...taskList].reverse() as task (task.id)}<article class="task-card" use:motion={{key:task.state,kind:'feedback'}}><div class="task-state" class:success={task.state==='completed'} class:failure={task.state==='failed'}>{#if task.state==='completed'}<CheckCircle2 size={24}/>{:else if task.state==='failed'}<XCircle size={24}/>{:else if task.state==='cancelled'}<X size={24}/>{:else}<LoaderCircle size={24} class="spin"/>{/if}</div><div class="task-body"><div class="task-heading"><strong>{toolById(task.tool)?.[lang==='zh'?'zh':'en']||task.tool}</strong><span>{t(({completed:'已完成',failed:'失败',cancelled:'已取消',running:'处理中',queued:'等待中'}as Record<string,string>)[task.state],task.state)}</span></div>{#if task.state==='running'||task.state==='queued'}<div class="progress-track"><div style:width="{Math.max(2,task.progress*100)}%"></div></div>{/if}<p class:task-error={task.state==='failed'}>{taskLabel(task.message)}</p>{#if task.inputBytes&&task.outputBytes!==undefined}<p>{sizeLabel(task.inputBytes)} → {sizeLabel(task.outputBytes)} · {reduction(task.inputBytes,task.outputBytes)}</p>{/if}{#each task.warnings as warning}<p class="task-warning">{taskLabel(warning)}</p>{/each}{#each task.outputs as path}<button class="text-button output-link" onclick={()=>revealItemInDir(path)}><FolderOpen size={15}/>{path.split(/[\\/]/).pop()}<ArrowUpRight size={14}/></button>{/each}</div>{#if task.state==='running'||task.state==='queued'}<button class="secondary" disabled={cancelling.includes(task.id)||task.message==='Cancelling…'} onclick={()=>cancelJob(task.id)}>{t(cancelling.includes(task.id)||task.message==='Cancelling…'?'正在取消…':'取消',cancelling.includes(task.id)||task.message==='Cancelling…'?'Cancelling…':'Cancel')}</button>{/if}</article>{/each}</div></div>
    {:else if section==='reader'&&active}
     <div class="reader-shell"><div class="document-tabs" data-tauri-drag-region>{#each docs as doc}<div class:current={doc.id===activeId} class="document-tab"><button onclick={()=>switchDoc(doc.id)}><FileText size={15}/><span>{doc.name}</span>{#if doc.dirty}<b class="dirty-dot"></b>{/if}</button><button title={t('关闭文档','Close document')} onclick={()=>closeDoc(doc.id)}><X size={13}/></button></div>{/each}<button class="icon-button" title={t('打开文档','Open document')} onclick={choosePDF}><Plus size={17}/></button></div>

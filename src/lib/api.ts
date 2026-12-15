@@ -39,6 +39,7 @@ export const api = {
  submit:(tool:string,inputs:string[],output:string,options:Record<string,unknown>)=>invoke<string>('submit_task',{tool,inputs,output,options}),
  cancel:(id:string)=>invoke<Task|null>('cancel_task',{id}),
  tasks:()=>invoke<Task[]>('list_tasks'),
+ clearTaskHistory:(ids:string[])=>invoke<void>('clear_task_history',{ids}),
  capabilities:()=>invoke<Record<string,boolean>>('capabilities'),
  preview:(tool:string,inputs:string[],options:Record<string,unknown>,signal?:AbortSignal)=>request<{remaining?:[number,number]|null;pages:number;selected:number;message:string;image?:string;affected?:number;instances?:number;sampleSizes?:[number,number]|null}>('preview_task',{tool,inputs,options},signal).then(v=>({...v,image:v.image?imageUrl(v.image):undefined})),
  print:(id:string)=>invoke('print_document',{id})
