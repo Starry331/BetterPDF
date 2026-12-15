@@ -56,13 +56,24 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run test:ui
-      - name: Check Office on Windows with a fresh task directory
+      - name: Build isolated workers for Windows tool checks
         timeout-minutes: 12
         run: |
           cargo build --locked --manifest-path src-tauri/Cargo.toml --bin bpdf-cli --bin bpdf-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item src-tauri/target/debug/bpdf-worker.exe src-tauri/resources/runtime/bin/bpdf-worker.exe -Force
-          python scripts/office-smoke.py
+      - name: Check task history and page editing on Windows
+        run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --bin bpdf clearing_history_keeps_live_and_unseen_jobs_and_never_removes_files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($group in @('merge', 'independent copies')) {
+            $env:BPDF_TEST_FILTER = $group
+            node tests/engine.integration.mjs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Check Office on Windows with a fresh task directory
+        timeout-minutes: 10
+        run: python scripts/office-smoke.py
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p bpdf-core
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build bundled Rust parser

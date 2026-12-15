@@ -79,8 +79,16 @@ pub fn office_convert(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:
   // avoid the Calc name box on Windows (tdf#174142). Never change the
   // user's LibreOffice profile or document view settings.
   settings.push_str(r#"<item oor:path="/org.openoffice.Office.Views/Windows">"#);
-  for key in ["26100","scalc/26100","scalc/10336","simpress/10336","sdraw/10336"]{
+  for key in ["26100","scalc/26100","scalc/10336","simpress/10336","sdraw/10336",
+              "27414","simpress/27414","27415","sdraw/27415"]{
    settings.push_str(&format!(r#"<node oor:name="{key}" oor:op="replace"><prop oor:name="Visible" oor:type="xs:boolean" xmlns:xs="http://www.w3.org/2001/XMLSchema"><value>false</value></prop></node>"#));
+  }
+  settings.push_str("</item>");
+  // Do not construct the slide pane (SID_LEFT_PANE_IMPRESS) or
+  // interactive toolbar controls in a headless import profile.
+  settings.push_str(r#"<item oor:path="/org.openoffice.Office.UI.ImpressWindowState/UIElements/States">"#);
+  for bar in ["toolbar","standardbar","textobjectbar","drawingobjectbar","commontaskbar"]{
+   settings.push_str(&format!(r#"<node oor:name="private:resource/toolbar/{bar}" oor:op="fuse"><prop oor:name="Visible" oor:type="xs:boolean" xmlns:xs="http://www.w3.org/2001/XMLSchema" oor:op="fuse"><value>false</value></prop></node>"#));
   }
   settings.push_str("</item>");
  }
