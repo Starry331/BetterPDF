@@ -151,16 +151,20 @@ pub fn convert(
             return Err("Bundled LibreOfficeKit entry point not found".into());
         }
         let init: Init = transmute(hook);
+        println!("BPDF_OFFICE:initialize");
         let office = init(install.as_ptr(), profile.as_ptr());
         let api = checked_class(office).map_err(|_| "Bundled Office initialization failed")?;
+        println!("BPDF_OFFICE:load");
         let document = ((*api).load_options)(
             office,
             input.as_ptr(),
-            c"Silent=true,ReadOnly=true".as_ptr(),
+            c"Batch=true,EnableMacrosExecution=false,MacroSecurityLevel=3".as_ptr(),
         );
         let result = match checked_class(document) {
             Ok(doc) => {
+                println!("BPDF_OFFICE:export");
                 let saved = ((*doc).save)(document, destination.as_ptr(), format.as_ptr(), null());
+                println!("BPDF_OFFICE:close document");
                 ((*doc).destroy)(document);
                 if saved == 0 {
                     Err(format!("Office export failed ({})", reason(office, api)))
@@ -173,6 +177,7 @@ pub fn convert(
                 reason(office, api)
             )),
         };
+        println!("BPDF_OFFICE:shutdown");
         ((*api).destroy)(office);
         result?;
         std::fs::copy(&target, output).map_err(|_| "Could not collect Office output")?;

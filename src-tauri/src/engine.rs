@@ -29,7 +29,10 @@ impl Engine {
   let mut inputs=reads.to_vec();inputs.push(file.path());
   let mut command=self.command("bpdf-worker",&inputs,writes)?;
   command.arg(file.path()).env("BPDF_RESOURCES",&self.resources);
-  let timeout=if request["mode"]=="office_convert"{150}else{1800};
+  let timeout=if request["mode"]=="office_convert"{
+   command.env("SAL_DISABLE_OPENCL","1").env("SAL_DISABLESKIA","1");
+   if cfg!(debug_assertions)&&std::env::var_os("BPDF_OFFICE_SMOKE").is_some(){35}else{150}
+  }else{1800};
   let output=self.execute_progress(command,cancel,timeout,poll)?;
   let result=output.lines().rev().find_map(|line|line.strip_prefix("BPDF_RESULT:")).ok_or("Document worker returned no result")?;
   let value:Value=serde_json::from_str(result).map_err(|_|"Invalid document worker response")?;
@@ -102,7 +105,23 @@ impl Engine {
   let status=loop{poll();let output_exceeded=out.as_file().metadata().map(|m|m.len()>32*1024*1024).unwrap_or(false)||err.as_file().metadata().map(|m|m.len()>8*1024*1024).unwrap_or(false);if cancel.load(Ordering::Relaxed)||started.elapsed().as_secs()>timeout||output_exceeded{
    #[cfg(unix)] unsafe {if !self.contained{libc::kill(-(child.id() as i32),libc::SIGKILL);}}
    #[cfg(windows)] _job.terminate();
-   let _=child.kill();let _=child.wait();return Err(if cancel.load(Ordering::Relaxed){"CANCELLED"}else if output_exceeded{"Component output exceeded safety limit"}else{"Operation timed out"}.into());
+   let _=child.kill();let _=child.wait();
+   if cancel.load(Ordering::Relaxed){return Err("CANCELLED".into())}
+   if output_exceeded{return Err("Component output exceeded safety limit".into())}
+   // Only known phase names may leave the process. Never expose diagnostic
+   // text, paths, or document data from a failed conversion.
+   #[cfg(windows)]
+   {
+    let mut bytes=Vec::new();
+    if out.seek(SeekFrom::Start(0)).is_ok()&&out.take(4096).read_to_end(&mut bytes).is_ok(){
+     let log=String::from_utf8_lossy(&bytes);
+     if let Some(phase)=log.lines().rev().filter_map(|s|s.strip_prefix("BPDF_OFFICE:")).find(|s|matches!(*s,"initialize"|"load"|"export"|"close document"|"shutdown")){
+      return Err(format!("Office timeout during {phase}"))
+     }
+    }
+   }
+   return Err("Operation timed out".into());
+
   }if let Some(s)=child.try_wait().map_err(|e|e.to_string())?{break s;}thread::sleep(worker_poll_interval(started.elapsed()));};
   let mut stdout=String::new();out.seek(SeekFrom::Start(0)).map_err(|e|e.to_string())?;out.take(32*1024*1024).read_to_string(&mut stdout).map_err(|e|e.to_string())?;
   if !status.success(){let mut stderr=String::new();let _=err.seek(SeekFrom::Start(0));let _=err.take(4096).read_to_string(&mut stderr);if let Some(line)=stdout.lines().rev().find(|l|l.starts_with("BPDF_RESULT:")){if let Ok(v)=serde_json::from_str::<Value>(&line[12..]){return Err(v["error"].as_str().unwrap_or("PDF operation failed").into());}}return Err(format!("Component failed ({}): {}",status.code().unwrap_or(-1),stderr.chars().take(1000).collect::<String>()));}

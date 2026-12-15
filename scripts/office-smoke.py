@@ -12,7 +12,7 @@ cli = Path(os.getenv("BPDF_TEST_CLI", root / "src-tauri/target/debug" / ("bpdf-c
 def invoke(directory, **data):
     request = directory / 'request.json'
     request.write_text(json.dumps(data), encoding='utf-8')
-    result = subprocess.run([cli, request], capture_output=True, timeout=165, encoding='utf-8')
+    result = subprocess.run([cli, request], capture_output=True, timeout=165, encoding='utf-8', env=dict(os.environ, BPDF_OFFICE_SMOKE='1'))
     if not result.stdout:
         raise RuntimeError(f'CLI failed with code {result.returncode}')
     report = json.loads(result.stdout)
@@ -24,13 +24,26 @@ def invoke(directory, **data):
 with tempfile.TemporaryDirectory(prefix="BPDF 兼容 ") as temp:
     folder = Path(temp)
     source = str(folder / 'test.pdf')
-    editable = str(folder / '中文.v2.docx')
-    target = str(folder / 'result.pdf')
-    invoke(folder, action='fixture', pages=1, output=source)
-    invoke(folder, mode='job', tool='to_docx', inputs=[source], output=editable, options={})
-    print('Editable DOCX created', flush=True)
-    invoke(folder, mode='job', tool='word_pdf', inputs=[editable], output=target, options={})
-    page = invoke(folder, action='page', page=0, input=target)
-    if not any('BPDF Test' in line['text'] for line in page['lines']):
-        raise RuntimeError('Office conversion lost editable text')
-    print('Office round trip preserved text')
+    resources = Path(os.getenv("BPDF_RESOURCES", root / "src-tauri/resources"))
+    mutool = resources / "runtime/bin" / ("mutool.exe" if os.name == "nt" else "mutool")
+    subprocess.run([mutool, "run", root / "tests/fixtures.js", source], check=True, timeout=20)
+    failures = []
+    for suffix, tool in [('docx', 'word_pdf'), ('pptx', 'ppt_pdf'), ('xlsx', 'excel_pdf')]:
+        editable = str(folder / f'中文.v2.{suffix}')
+        target = str(folder / f'{suffix}.pdf')
+        try:
+            invoke(folder, mode='job', tool='to_' + suffix, inputs=[source], output=editable, options={})
+            print(f'Editable {suffix} created', flush=True)
+            invoke(folder, mode='job', tool=tool, inputs=[editable], output=target, options={})
+            result = invoke(folder, action='info', input=target)
+            if result['pages'] < 1 or (suffix == 'pptx' and result['pages'] != 3):
+                raise RuntimeError('Unexpected number of pages')
+            page = invoke(folder, action='page', page=0, input=target)
+            if not any('Notebook' in line['text'] for line in page['lines']):
+                raise RuntimeError('Office conversion lost table text')
+            print(f'PASS {suffix} round trip preserved text', flush=True)
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            failures.append(suffix)
+            print(f'FAIL {suffix}: {error}', flush=True)
+    if failures:
+        raise RuntimeError('Failed conversions: ' + ', '.join(failures))
