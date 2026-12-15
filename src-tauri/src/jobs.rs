@@ -138,17 +138,30 @@ fn convert_pdf(engine:&Engine,input:&Path,output:&Path,temp:&Path,options:&Value
 fn gs(engine:&Engine,input:&Path,output:&Path,args:&[String],cancel:&Cancel)->Result<(),String>{let mut cmd=engine.command("gs",&[input],&[output])?;cmd.args(["-dSAFER","-dBATCH","-dNOPAUSE","-dQUIET","-sDEVICE=pdfwrite"]).args(args).arg(format!("-sOutputFile={}",output.display())).arg(input);engine.execute(cmd,cancel,900)?;Ok(())}
 // Keep page annotations and reconcile AcroForm fields (including name
 // collisions). Grafting individual pages loses both. Also used for OCR.
-fn merge_page_files(engine:&Engine,pages:&[PathBuf],output:&Path,temp:&Path,cancel:&Cancel)->Result<(),String>{
+fn merge_page_files(engine:&Engine,pages:&[PathBuf],range:&str,output:&Path,temp:&Path,cancel:&Cancel)->Result<(),String>{
  cancelled(cancel)?;let config=temp.join("page-merge.json");
- let job=json!({"empty":"","outputFile":output,"keepFilesOpen":"n","pages":pages.iter().map(|p|json!({"file":p,"range":"1-z"})).collect::<Vec<_>>()});
+ let job=json!({"empty":"","outputFile":output,"keepFilesOpen":"n","pages":pages.iter().map(|p|json!({"file":p,"range":range})).collect::<Vec<_>>()});
  fs::write(&config,serde_json::to_vec(&job).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
  let mut cmd=engine.command("qpdf",&[temp],&[output])?;cmd.arg(format!("--job-json-file={}",config.display()));engine.execute(cmd,cancel,900)?;Ok(())
 }
 fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<Vec<String>,String>{
  cancelled(cancel)?;let input=&inputs[0];let password=str_opt(options,"password","");let mut warnings=Vec::new();
  match tool{
- "merge"=>{
-  let expected=engine.request(json!({"action":"page_count","inputs":inputs,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")?;
+ "merge"|"extract"|"reorder" if tool=="merge"||str_opt(options,"pages","").contains(',')=>{
+  let count=engine.request(json!({"action":"page_count","inputs":inputs,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")?;
+  // MuPDF rearranges references. When the same page occurs twice,
+  // editing one copy would also change the other. Build separate pages
+  // and fields for repeated selections. Keep ordinary moves in-place.
+  let (range,expected)=if tool=="merge"{("1-z".to_owned(),count)}else{
+   let selected=selected_pages(str_opt(options,"pages",""),count as usize,true)?;
+   let mut seen=std::collections::HashSet::new();
+   if selected.iter().all(|n|seen.insert(*n)){
+    engine.request(json!({"action":tool,"inputs":inputs,"password":password,"output":output,"options":options}),cancel)?;
+    engine.request(json!({"action":"info","input":output}),cancel)?;
+    return Ok(warnings)
+   }
+   (selected.iter().map(|n|(n+1).to_string()).collect::<Vec<_>>().join(","),selected.len()as u64)
+  };
   let scratch=tempfile::tempdir_in(temp).map_err(|_|"Cannot stage PDF merge")?;
   let mut sources=inputs.to_vec();
   // Keep credentials out of command lines and the qpdf job description.
@@ -162,7 +175,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
   }
   progress(0.2,"Preparing PDF");
   let joined=scratch.path().join("joined.pdf");
-  merge_page_files(engine,&sources,&joined,scratch.path(),cancel)?;
+  merge_page_files(engine,&sources,&range,&joined,scratch.path(),cancel)?;
   progress(0.8,"Checking output");
   // Use the normal save path to strip PDF actions before publication.
   engine.request(json!({"action":"repair","input":joined,"output":output}),cancel)?;
@@ -203,7 +216,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
    }
    let mut cmd=engine.command("tesseract",&[&image],&[temp])?;cmd.arg(&image).arg(&base).args(["-l",lang,"--dpi",&dpi.round().to_string(),"--psm","3","pdf"]);engine.execute(cmd,cancel,300)?;pages.push(base.with_extension("pdf"));let _=fs::remove_file(image);progress((i+1)as f64/count as f64*0.9,"Recognizing text");}
   if orientation_uncertain{warnings.push("Orientation could not be determined confidently on some pages; their original direction was preserved. Review those pages.".into());}
-  merge_page_files(engine,&pages,output,temp,cancel)?;warnings.push("OCR rebuilds pages as images with searchable text. Review recognition accuracy; existing interactive forms are not retained.".into());
+  merge_page_files(engine,&pages,"1-z",output,temp,cancel)?;warnings.push("OCR rebuilds pages as images with searchable text. Review recognition accuracy; existing interactive forms are not retained.".into());
  },
  "to_pdfa"=>{let decrypted=temp.join("input.pdf");engine.request(json!({"action":"unlock","input":input,"password":password,"output":decrypted}),cancel)?;
   let icc=engine.resources.join("runtime/ghostscript/iccprofiles/srgb.icc");if !icc.exists(){return Err("Missing bundled PDF/A color profile".into())}let profile=temp.join("PDFA.ps");let iccstr=icc.to_string_lossy().replace('\\',"\\\\").replace('(',"\\(").replace(')',"\\)");
@@ -241,7 +254,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
    }else{let mut per=options.clone();per["pages"]=json!((page+1).to_string());engine.request(json!({"action":tool,"input":input,"password":password,"output":dest,"options":per}),cancel)?;}
    pages.push(dest);progress((index+1)as f64/selected.len()as f64*0.9,"Rendering pages");
   }
-  merge_page_files(engine,&pages,output,temp,cancel)?;
+  merge_page_files(engine,&pages,"1-z",output,temp,cancel)?;
  },
  _=>{engine.request(json!({"action":tool,"inputs":inputs,"password":password,"output":output,"options":options}),cancel)?;}
  }

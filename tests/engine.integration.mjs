@@ -66,6 +66,15 @@ test('rotate',()=>{const r=job('rotate',[sample],{pages:'2',angle:90});assert.eq
 test('delete',()=>assert.equal(info(job('delete',[sample],{pages:'2'}).output).pages,2));
 test('extract and descending ranges',()=>assert.equal(info(job('extract',[sample],{pages:'3-1'}).output).pages,3));
 test('reorder with duplicates',()=>assert.equal(info(job('reorder',[sample],{pages:'3,1,1,2'}).output).pages,4));
+for(const tool of ['reorder','extract'])test(tool+' creates independent copies of repeated form pages',()=>{
+ const {output}=job(tool,[sample],{pages:'3-1,1'});
+ const edited=join(run,tool+'-edited.pdf');
+ request({action:'edit',input:output,output:edited,edit:{kind:'widget',page:2,widget:0,value:'Charlie'}});
+ const pages=[0,1,2,3].map(i=>page(edited,i));
+ assert.deepEqual(pages.map(p=>p.lines.find(l=>l.text.startsWith('Page ')).text),['Page 3','Page 2','Page 1','Page 1']);
+ assert.equal(pages[2].widgets[0].value,'Charlie');
+ assert.equal(pages[3].widgets[0].value,'Alice');
+});
 test('resize',()=>assert.equal(info(job('resize',[simple],{width:420,height:595}).output).bounds[0][2],420));
 test('crop',()=>assert.equal(info(job('crop',[sample],{left:10,right:10,top:20,bottom:20}).output).bounds[0][2],575));
 test('PDF to DOCX',()=>{docx=job('to_docx',[sample],{},'docx').output;assert(statSync(docx).size>1000);});
