@@ -29,8 +29,13 @@ impl Engine {
   let mut inputs=reads.to_vec();inputs.push(file.path());
   let mut command=self.command("bpdf-worker",&inputs,writes)?;
   command.arg(file.path()).env("BPDF_RESOURCES",&self.resources);
+  #[cfg(all(windows,debug_assertions))]
+  if std::env::var_os("BPDF_OFFICE_SMOKE").is_some(){command.env("BPDF_OFFICE_SMOKE","1");}
   let timeout=if request["mode"]=="office_convert"{
    command.env("SAL_DISABLE_OPENCL","1").env("SAL_DISABLESKIA","1");
+   // Run the synchronous import and export on the same thread as VCL.
+   #[cfg(windows)]
+   command.env("SAL_LOK_OPTIONS","unipoll");
    if cfg!(debug_assertions)&&std::env::var_os("BPDF_OFFICE_SMOKE").is_some(){35}else{150}
   }else{1800};
   let output=self.execute_progress(command,cancel,timeout,poll)?;
