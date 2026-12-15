@@ -120,7 +120,7 @@ impl Engine {
     let mut bytes=Vec::new();
     if out.seek(SeekFrom::Start(0)).is_ok()&&out.take(4096).read_to_end(&mut bytes).is_ok(){
      let log=String::from_utf8_lossy(&bytes);
-     if let Some(phase)=log.lines().rev().filter_map(|s|s.strip_prefix("BPDF_OFFICE:")).find(|s|matches!(*s,"initialize"|"load"|"export"|"close document"|"shutdown")){
+     if let Some(phase)=office_phase(&log){
       return Err(format!("Office timeout during {phase}"))
      }
     }
@@ -129,6 +129,10 @@ impl Engine {
 
   }if let Some(s)=child.try_wait().map_err(|e|e.to_string())?{break s;}thread::sleep(worker_poll_interval(started.elapsed()));};
   let mut stdout=String::new();out.seek(SeekFrom::Start(0)).map_err(|e|e.to_string())?;out.take(32*1024*1024).read_to_string(&mut stdout).map_err(|e|e.to_string())?;
+  #[cfg(windows)]
+  if !status.success()&&!stdout.lines().any(|s|s.starts_with("BPDF_RESULT:")){
+   if let Some(phase)=office_phase(&stdout){return Err(format!("Office worker stopped during {phase} ({})",status.code().unwrap_or(-1)))}
+  }
   if !status.success(){let mut stderr=String::new();let _=err.seek(SeekFrom::Start(0));let _=err.take(4096).read_to_string(&mut stderr);if let Some(line)=stdout.lines().rev().find(|l|l.starts_with("BPDF_RESULT:")){if let Ok(v)=serde_json::from_str::<Value>(&line[12..]){return Err(v["error"].as_str().unwrap_or("PDF operation failed").into());}}return Err(format!("Component failed ({}): {}",status.code().unwrap_or(-1),stderr.chars().take(1000).collect::<String>()));}
   Ok(stdout)
  }
@@ -210,6 +214,10 @@ impl Drop for WorkerProcess{fn drop(&mut self){
 
 // Keep worker configuration under application control, including when BPDF is
 // launched from a shell with interpreter or dynamic-loader overrides.
+#[cfg(windows)]
+fn office_phase(log:&str)->Option<&str>{
+ log.lines().rev().filter_map(|s|s.strip_prefix("BPDF_OFFICE:")).find(|s|matches!(*s,"initialize"|"load"|"export"|"close document"|"shutdown"))
+}
 fn harden_worker_environment(cmd:&mut Command) {
  // A document parser has no reason to inherit API keys, proxy credentials or
  // shell startup configuration. Explicit application-owned overrides survive.

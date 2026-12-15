@@ -178,7 +178,9 @@ pub fn convert(
             )),
         };
         println!("BPDF_OFFICE:shutdown");
-        ((*api).destroy)(office);
+        // This one-shot worker exits immediately after collecting the output.
+        // In unipoll mode there is no Office UI thread for lo_destroy to join.
+        // Keep the process-wide library alive until exit, like its DLL handle.
         result?;
         std::fs::copy(&target, output).map_err(|_| "Could not collect Office output")?;
         Ok(())
