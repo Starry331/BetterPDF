@@ -33,9 +33,6 @@ impl Engine {
   if std::env::var_os("BPDF_OFFICE_SMOKE").is_some(){command.env("BPDF_OFFICE_SMOKE","1");}
   let timeout=if request["mode"]=="office_convert"{
    command.env("SAL_DISABLE_OPENCL","1").env("SAL_DISABLESKIA","1");
-   // Run the synchronous import and export on the same thread as VCL.
-   #[cfg(windows)]
-   command.env("SAL_LOK_OPTIONS","unipoll");
    if cfg!(debug_assertions)&&std::env::var_os("BPDF_OFFICE_SMOKE").is_some(){35}else{150}
   }else{1800};
   let output=self.execute_progress(command,cancel,timeout,poll)?;
@@ -216,7 +213,7 @@ impl Drop for WorkerProcess{fn drop(&mut self){
 // launched from a shell with interpreter or dynamic-loader overrides.
 #[cfg(windows)]
 fn office_phase(log:&str)->Option<&str>{
- log.lines().rev().filter_map(|s|s.strip_prefix("BPDF_OFFICE:")).find(|s|matches!(*s,"initialize"|"event loop"|"load"|"export"|"close document"|"shutdown"))
+ log.lines().rev().filter_map(|s|s.strip_prefix("BPDF_OFFICE:")).find(|s|matches!(*s,"initialize"|"load"|"export"|"close document"|"shutdown"))
 }
 fn harden_worker_environment(cmd:&mut Command) {
  // A document parser has no reason to inherit API keys, proxy credentials or

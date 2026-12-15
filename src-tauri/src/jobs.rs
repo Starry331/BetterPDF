@@ -71,7 +71,21 @@ pub fn office_convert(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:
  if !["pdf","docx","xlsx","pptx"].contains(&format){return Err("Unsupported Office output".into())}
  let profile=temp.join(format!("office-profile-{}",uuid::Uuid::new_v4()));fs::create_dir_all(profile.join("user")).map_err(|e|e.to_string())?;
  // Never activate macros, external links or document JavaScript.
- fs::write(profile.join("user/registrymodifications.xcu"),r#"<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item><item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseSystemFileDialog" oor:op="fuse"><value>false</value></prop></item></oor:items>"#).map_err(|e|e.to_string())?;
+ let policy=r#"<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item><item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseSystemFileDialog" oor:op="fuse"><value>false</value></prop></item>"#;
+ let mut settings=policy.to_owned();
+ #[cfg(windows)]
+ {
+  // Conversion profiles do not need interactive windows. In particular,
+  // avoid the Calc name box on Windows (tdf#174142). Never change the
+  // user's LibreOffice profile or document view settings.
+  settings.push_str(r#"<item oor:path="/org.openoffice.Office.Views/Windows">"#);
+  for key in ["26100","scalc/26100","scalc/10336","simpress/10336","sdraw/10336"]{
+   settings.push_str(&format!(r#"<node oor:name="{key}" oor:op="replace"><prop oor:name="Visible" oor:type="xs:boolean" xmlns:xs="http://www.w3.org/2001/XMLSchema"><value>false</value></prop></node>"#));
+  }
+  settings.push_str("</item>");
+ }
+ settings.push_str("</oor:items>");
+ fs::write(profile.join("user/registrymodifications.xcu"),settings).map_err(|e|e.to_string())?;
  let dir=temp.join(format!("office-output-{}",uuid::Uuid::new_v4()));fs::create_dir(&dir).map_err(|e|e.to_string())?;
  let result=dir.join(input.file_name().ok_or("Missing Office filename")?).with_extension(format);
  #[cfg(windows)]
