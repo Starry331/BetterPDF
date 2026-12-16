@@ -2,15 +2,17 @@
 
 [English](README.md) · **简体中文**
 
-**[下载安装包（GitHub Releases）](https://github.com/Starry331/BetterPDF/releases)** · [当前开发预览版](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)
+**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.1/BPDF-dev.7-mac.1-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [所有版本](https://github.com/Starry331/BetterPDF/releases)
 
-同一版本提供 **[macOS Apple Silicon DMG](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_aarch64.dmg)** 和 **[Windows x64 安装程序](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)**，分别面向 macOS 14+ 与 Windows 11。安装包均为未签名开发预览版，macOS 尚未公证。Windows 已通过 Server 2022 构建机上的安装后测试；干净 Windows 11／macOS 14 实机验证仍待完成。详见 [Windows 构建与验证](docs/WINDOWS.md)。
+Mac 开发预览 [dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) 提供八档压缩、表单合并修复与任务历史清除。下载后打开 DMG，将 BPDF 拖入“应用程序”。采用本地签名，未经 Apple 公证。Windows 仍提供 [dev.6](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)，新版 PPT 转 PDF 仍在排查。两端完整验收尚未结束。
+
+[iPhone 和 iPad 开发进度](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · 暂无可下载的 IPA。
 
 本地 PDF 阅读、编辑与转换桌面应用。Tauri 2 / Svelte 5 / TypeScript / Rust，原生 MuPDF 渲染，AGPL-3.0-only。
 
 **当前是开发版本，尚未达到完整首版发布标准。** 34 个工具已接入实际处理流程，并在本机生成和检查输出；这不等于所有格式、排版、损坏文件和平台均已验收。详见 [当前验证状态](docs/STATUS.md)。
 
-两端安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。应用安装占用约 **macOS 583 MB / Windows 914 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
+两端安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。应用安装占用约 **macOS 601 MB / Windows 914 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
 
 ## 安全与可靠性
 

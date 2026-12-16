@@ -4,9 +4,11 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[Download from Releases](https://github.com/Starry331/BetterPDF/releases)** · [Current development preview](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)
+**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.1/BPDF-dev.7-mac.1-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [All releases](https://github.com/Starry331/BetterPDF/releases)
 
-Download **[macOS Apple Silicon DMG](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_aarch64.dmg)** or the **Windows x64 installer** from the same [release](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6). Targets: macOS 14+ and Windows 11 x64. These are unsigned development previews; macOS is not notarized. Windows installed-package tests passed on a Windows Server 2022 runner; clean Windows 11 and macOS 14 hardware checks remain pending. See [Windows validation](docs/WINDOWS.md).
+The Mac preview [dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) adds eight compression levels, form merge fixes and a clear history button. Open the DMG and drag BPDF to Applications. This build is signed locally and lacks Apple notarization. Windows remains on [dev.6](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6) while we investigate a PowerPoint conversion timeout. Full desktop acceptance is still pending.
+
+[iPhone and iPad development](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · No IPA is available yet.
 
 ## Features and status
 
@@ -14,7 +16,7 @@ Read, edit, annotate, convert, and organize PDFs locally. Built with Tauri 2, Sv
 
 **This is a development preview, not the complete first release.** All 34 tools have processing pipelines and locally verified output samples. This does not establish compatibility with every format, layout, damaged document, or target platform. See [validation status](docs/STATUS.md) for current coverage and limitations.
 
-Both installers include all runtime engines, OCR models and fonts; no additional component download is needed. Installed application size is about **583 MB on macOS / 914 MB on Windows**. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
+Both installers include all runtime engines, OCR models and fonts; no additional component download is needed. Installed application size is about **601 MB on macOS / 914 MB on Windows**. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
 
 ## Security and reliability
 
