@@ -12,6 +12,14 @@ with tempfile.TemporaryDirectory(prefix='mounted-dmg-',dir=work) as folder:
     try:
         subprocess.run(['hdiutil','attach','-readonly','-nobrowse','-mountpoint',str(mount),str(dmg)],check=True,capture_output=True);attached=True
         app=mount/'BPDF.app'
+        visible={item.name for item in mount.iterdir() if not item.name.startswith('.')}
+        if visible!={'BPDF.app','Applications'} or not app.is_dir() or app.is_symlink():
+            raise RuntimeError('Installer should show only BPDF and Applications')
+        if os.readlink(mount/'Applications')!='/Applications':
+            raise RuntimeError('Incorrect Applications destination')
+        for name in ['.DS_Store','.background.tiff','.Documentation/LICENSE']:
+            if not (mount/name).is_file():
+                raise RuntimeError(f'Missing drag-install resource: {name}')
         subprocess.run(['python3',str(root/'scripts/verify-bundle.py'),str(app),'--report',str(work/'dmg-bundle-verification.json')],check=True,capture_output=True)
         subprocess.run(['codesign','--verify','--strict',str(app)],check=True)
         cli=app/'Contents/MacOS/bpdf-cli'

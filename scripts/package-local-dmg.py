@@ -2,28 +2,45 @@
 """Package the latest local app without claiming full-release acceptance or signing."""
 import argparse, hashlib, json, os, shutil, subprocess, tempfile
 from pathlib import Path
+from dmgbuild import build_dmg
 root=Path(__file__).resolve().parents[1]
 app=root/'src-tauri/target/release/bundle/macos/BPDF.app'
-parser=argparse.ArgumentParser();parser.add_argument('--output-dir',type=Path,default=root/'outputs');args=parser.parse_args()
+parser=argparse.ArgumentParser()
+parser.add_argument('--output-dir',type=Path,default=root/'outputs')
+parser.add_argument('--verified-app',type=Path,help='Package the exact signed app from a previous build')
+args=parser.parse_args()
+if args.verified_app:app=args.verified_app.resolve()
 out=args.output_dir.resolve()
 out.mkdir(parents=True,exist_ok=True)
 subprocess.run(['python3',str(root/'scripts/verify-bundle.py'),str(app),'--report',str(root/'work/bundle-verification.json')],check=True)
 with tempfile.TemporaryDirectory(prefix='dmg-',dir=root/'work') as temp:
-    temp=Path(temp);stage=temp/'stage';stage.mkdir();shutil.copytree(app,stage/'BPDF.app',symlinks=True)
-    # Finder metadata is local to the build host. Re-sign the development copy
-    # after removing it. Never touch the installed application.
-    packaged=stage/'BPDF.app'
-    for metadata in packaged.rglob('.DS_Store'):
-        metadata.unlink()
-    subprocess.run(['codesign','--force','--sign','-',str(packaged)],check=True)
-    (stage/'Applications').symlink_to('/Applications')
-    (stage/'README.txt').write_text('Better PDF — local development build\n\nDrag BPDF.app to Applications. macOS 14+, Apple Silicon.\nAll implemented tools, conversion engines, OCR models and fonts are bundled.\nNo account, activation or additional component download is required.\nThis download is not Developer ID signed/notarized.\nThis is a development build, not a completed first release.\nSee bundled STATUS.md for known limitations and verification scope.\n',encoding='utf-8')
-    shutil.copyfile(root/'docs/STATUS.md',stage/'STATUS.md')
-    shutil.copyfile(root/'LICENSE',stage/'LICENSE.txt')
-    subprocess.run(['codesign','--verify','--strict',str(stage/'BPDF.app')],check=True)
-    if (root/'docs/PRESSURE_TESTS.md').exists():shutil.copyfile(root/'docs/PRESSURE_TESTS.md',stage/'PRESSURE_TESTS.md')
+    temp=Path(temp)
+    packaged=app
+    if not args.verified_app:
+        packaged=temp/'BPDF.app'
+        shutil.copytree(app,packaged,symlinks=True)
+        for metadata in packaged.rglob('.DS_Store'):
+            metadata.unlink()
+        subprocess.run(['codesign','--force','--sign','-',str(packaged)],check=True)
+    subprocess.run(['codesign','--verify','--strict',str(packaged)],check=True)
+    support=temp/'.Documentation'
+    support.mkdir()
+    for source in ['docs/STATUS.md','docs/PRESSURE_TESTS.md','LICENSE']:
+        shutil.copyfile(root/source,support/Path(source).name)
+    background=temp/'install.tiff'
+    subprocess.run(['xcrun','swift',str(root/'scripts/dmg-background.swift'),str(background)],check=True)
     target=temp/'BetterPDF-latest-macOS-arm64.dmg'
-    subprocess.run(['hdiutil','create','-volname','Better PDF','-srcfolder',str(stage),'-format','UDZO',str(target)],check=True)
+    build_dmg(str(target),'Better PDF',settings={
+        'format':'UDZO','filesystem':'APFS','size':'850m',
+        'files':[(str(packaged),'BPDF.app'),str(support)],
+        'symlinks':{'Applications':'/Applications'},
+        'window_rect':((250,180),(560,280)),
+        'icon_locations':{'BPDF.app':(137,128),'Applications':(423,128)},
+        'icon_size':112,'text_size':14,
+        'background':str(background),'show_toolbar':False,'show_sidebar':False,
+        'show_status_bar':False,'show_pathbar':False,'default_view':'icon-view',
+        'include_list_view_settings':False,
+    })
     subprocess.run(['hdiutil','verify',str(target)],check=True)
     destination=out/target.name;os.replace(target,destination)
     h=hashlib.sha256()
