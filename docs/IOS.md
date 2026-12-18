@@ -6,26 +6,25 @@
 
 **No iOS app or IPA is released yet.** Desktop dev.7 hardening and acceptance come first. The mobile target is iPhone and iPad on iOS/iPadOS 18+, with all existing PDF tools, reading/editing, Office compatibility editing and LAN collaboration retained locally. The intended distribution is source plus an IPA requiring the recipient's valid signing configuration.
 
-### Implemented foundation
+### Local engine lab
 
-Cancellation registration and bounded foreground-priority scheduling now live in the `bpdf-core` Rust crate. The desktop app uses this same crate. It has no Tauri, subprocess, networking or file-access dependency. Its four behavioral tests pass on the Mac host, and type checks pass for `aarch64-apple-ios` and `aarch64-apple-ios-sim`. These checks do not link or run an iOS application.
+The SwiftUI test client in `mobile/ios` links Rust and the pinned MuPDF C library. It shares the desktop Office, CAJ, export and invitation-pinned TLS code. It is a simulator harness for the native engines. The planned shared Tauri and Svelte production interface is still pending. See the [per-tool results](verification/2026-12-18-tools.md).
 
-Run the read-only environment check from the repository root:
+Use full Xcode, both Apple Rust targets, the local desktop test runtime, and the checksum-matched MuPDF source archive from `scripts/native-sources.json` in `work/runtime-sources/`. The UI test uses a dedicated simulator and generated documents. Boot a single iPhone 17 Pro named `BPDF · iPhone 17 Pro`.
 
 ```sh
 python3 scripts/check-ios-environment.py
+python3 scripts/mobile-engine.py host
+python3 scripts/ios-simulator.py --ui
 ```
 
-It checks full Xcode, device/simulator SDKs, Rust targets, CMake and Ninja. It does not download tools, select Xcode or modify signing settings. On the current development machine, the Rust targets and native build tools are installed; full Xcode and both iOS SDKs are missing. Install and launch Xcode, install its iOS platform components, then select its Developer directory or set `DEVELOPER_DIR` for the build process.
+The final command builds and installs the lab, runs the data and Mac loopback checks, then tests the file picker and individual tool cards. Use `--verify` instead for data and loopback checks alone. No signing credentials or personal files are required. The native bridge is private to this client. It accepts picker paths and must not be registered as a general web command.
 
-### Not implemented or verified yet
+### Outstanding work
 
-- iOS application entry point, native bridges and responsive iPhone/iPad workspace.
-- iOS library builds and integration for MuPDF, qpdf, Tesseract, Ghostscript and LibreOfficeKit. Desktop executables are not mobile runtime components.
-- File import/export authorization, system printing/sharing, lifecycle checkpoints and resource-pressure handling.
-- iOS LAN permission handling, interoperability, signing, offline installation and device acceptance.
-
-No capability is considered delivered merely because its desktop button exists. The full tool matrix requires successful outputs, rejection/cancellation cases and independent result checks before a mobile release. Native-library crashes cannot be contained by a worker thread; in-process iOS processing must not be presented as desktop process isolation.
+- The lab uses a single active document. Export a copy before closing it. There is no durable background recovery or production mobile release.
+- Complete the native qpdf, Ghostscript, LibreOfficeKit and font integrations. PDF/A and Office-to-PDF remain unavailable. The simulator now tests five output sizes, on-device OCR, page sizing and independent watermarks. Verify these on hardware.
+- Verify real device permissions, printing, memory budgets, cancellation during native calls and interoperability across separate devices. A native library can crash the app even when running on a background thread.
 
 ### Release gates
 
@@ -33,10 +32,6 @@ Full native functionality must be bundled, with pinned sources and licenses. Tes
 
 ## 简体中文
 
-**目前没有发布 iOS 应用或 IPA。** 按已确认顺序，先完成桌面 dev.7 加固与验收，再开发支持 iOS/iPadOS 18+ 的 iPhone、iPad 完整功能版。保留所有 PDF 工具、阅读编辑、Office 兼容编辑和局域网协作，全部本地运行。
+**尚未发布 iOS 应用或 IPA。** 当前通过 SwiftUI 验证程序测试原生引擎，正式的 Tauri 与 Svelte 共享界面仍待完成。已在 iOS 27.3 的 iPhone 17 Pro 模拟器上检查工具选择、文档处理和 Mac 双向批注，详见[逐项报告](verification/2026-12-18-tools.md)。当前为单文档工作区，关闭前需导出副本。五档压缩、扫描页自动识别、调整页面尺寸和独立水印已做模拟器测试。PDF/A 和 Word、PPT、Excel 转 PDF 仍未接入。
 
-本轮已把取消和有界调度抽成桌面实际使用的共享 Rust 核心，4 项行为测试通过，真机及 Apple Silicon 模拟器目标类型检查通过。这不等于应用编译、链接或真机运行通过。
-
-运行 `python3 scripts/check-ios-environment.py` 可检查构建前提。当前已安装 Rust iOS 目标及构建工具，仍缺完整 Xcode 和 iOS SDK。原生处理库移植、移动界面、文件授权、生命周期、协作与实机验收均未完成。
-
-只有完整功能和实机验证通过后才提供源码及供自行签名的 IPA；不会将桌面可执行程序、空功能按钮或模拟测试作为移动版交付，也不承诺锁屏后永久在线。
+完整 Xcode、iOS SDK、Rust 目标、桌面测试运行库以及校验过的 MuPDF 源码就绪后，启动名为 `BPDF · iPhone 17 Pro` 的专用模拟器，按上方命令测试。测试仅使用生成的样本。移动端原生组件、后台恢复、打印、跨设备协作及真机性能仍需验证。完成全部验收后再提供需自行有效签名的 IPA。

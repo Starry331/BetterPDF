@@ -1,0 +1,604 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct MobileLab: App {
+  init() {
+    setenv("TESSDATA_PREFIX", Bundle.main.bundleURL.appendingPathComponent("tessdata").path, 1)
+  }
+  var body: some Scene { WindowGroup { Reader() } }
+}
+
+struct Share: UIViewControllerRepresentable {
+  let url: URL
+  func makeUIViewController(context: Context) -> UIActivityViewController {
+    UIActivityViewController(activityItems: [url], applicationActivities: nil)
+  }
+  func updateUIViewController(_ c: UIActivityViewController, context: Context) {}
+}
+
+struct Reader: View {
+  @State private var doc: Payload = [:]
+  @State private var page = 0
+  @State private var picture: UIImage?
+  @State private var picking = false
+  @State private var share: URL?
+  @State private var sizeBefore: Int64?
+  @State private var sizeAfter: Int64?
+  @State private var sharing = false
+  @State private var panel = ""
+  @State private var error = ""
+  @State private var value = ""
+  @State private var password = ""
+  @State private var code = ""
+  @State private var ip = ""
+  @State private var item: Payload = [:]
+  @State private var busy = ""
+  @State private var merging = false
+  @State private var fields: [Payload] = []
+  @State private var fieldValue = ""
+  @State private var pending: URL?
+  @State private var warnings = ""
+  @State private var dirty = false
+  @State private var replacing = false
+  @State private var offset = 0
+  @State private var rows: [Payload] = []
+  @State private var search = ""
+  @State private var extracted = ""
+  @State private var title = ""
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  var pages: Int { doc["pages"] as? Int ?? 0 }
+  var guest: Bool { doc["guest"] as? Bool == true }
+  var hosting: Bool { doc["hosting"] as? Bool == true }
+  @State private var choosing = false
+  @State private var selected: Tool?
+  @State private var queued: Tool?
+  @State private var level = "balanced"
+  @State private var language = "auto"
+  @State private var closing = false
+  @State private var order: [Int] = []
+  @State private var marks: [Int] = []
+  @State private var watermark = ""
+  @State private var opacity = 0.25
+  @State private var angle = 90
+  @State private var inset = 18
+  @State private var sheetSize = "A4"
+  @State private var jump = ""
+  var allowedFiles: [UTType] {
+    if merging { return [.pdf] }
+    let formats =
+      queued?.formats ?? [
+        "pdf", "docx", "xlsx", "pptx", "txt", "png", "jpg", "jpeg", "epub", "caj", "hn", "nh",
+      ]
+    let types = formats.compactMap { UTType(filenameExtension: $0) }
+    return types.isEmpty ? [.data] : types
+  }
+  func choose(_ tool: Tool) {
+    level = "balanced"
+    if doc.isEmpty {
+      queued = tool
+      merging = false
+      #if targetEnvironment(simulator) && DEBUG
+        if ProcessInfo.processInfo.environment["BPDF_UI_FIXTURE"] == "1" {
+          let ext = tool.formats[0]
+          let fixture: String
+          switch tool.id {
+          case "compress": fixture = "scan.pdf"
+          case "remove_watermark": fixture = "watermark.pdf"
+          case "ocr", "to_docx", "to_xlsx", "to_pptx", "to_md", "to_txt", "to_epub":
+            fixture = "scanned.pdf"
+          default: fixture = "sample." + ext
+          }
+          open(FileManager.default.temporaryDirectory.appendingPathComponent("bpdf-ui-" + fixture))
+          return
+        }
+      #endif
+      picking = true
+    } else {
+      withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { selected = tool }
+      choosing = false
+    }
+  }
+  func apply(_ tool: Tool) {
+    switch tool.id {
+    case "merge":
+      merging = true
+      picking = true
+    case "protect": panel = "加密副本"
+    case "rotate": panel = "旋转页面"
+    case "resize": panel = "纸张尺寸"
+    case "crop": panel = "裁剪页面"
+    case "watermark": panel = "添加水印"
+    case "reorder":
+      order = Array(1...pages)
+      panel = "整理页面"
+    case "remove_watermark":
+      run("marks") { data in
+        marks = data["pages"] as? [Int] ?? []
+        panel = "移除水印"
+      }
+    case "fields":
+      run("fields") { r in
+        fields = r["fields"] as? [Payload] ?? []
+        panel = "本页表单"
+      }
+    case "text":
+      run("text") {
+        extracted = $0["text"] as? String ?? ""
+        panel = "本页文字"
+      }
+    case "note": panel = "批注"
+    case "images_pdf", "epub_pdf", "caj_pdf", "file_pdf": run("save", [:], publish)
+    case "png", "file_images": run("png", [:], publish)
+    default:
+      run(
+        "export", ["kind": tool.id == "compress" ? level : tool.id, "language": language], publish)
+    }
+  }
+  func close() {
+    run("close") { _ in
+      doc = [:]
+      rows = []
+      fields = []
+      item = [:]
+      code = ""
+      selected = nil
+      picture = nil
+      extracted = ""
+      value = ""
+      fieldValue = ""
+      watermark = ""
+      pending = nil
+      password = ""
+      share = nil
+      dirty = false
+    }
+  }
+
+  func call(_ args: Payload, access: URL? = nil, then: @escaping (Payload) -> Void) {
+    guard busy.isEmpty else { return }
+    var cmd = args
+    let id = UUID().uuidString
+    cmd["requestId"] = id
+    busy = id
+    let input = cmd
+    DispatchQueue.global(qos: .userInitiated).async {
+      let scoped = access?.startAccessingSecurityScopedResource() ?? false
+      defer { if scoped { access?.stopAccessingSecurityScopedResource() } }
+      let result = Result { try request(input) }
+      DispatchQueue.main.async {
+        guard busy == id else { return }
+        busy = ""
+        switch result {
+        case .success(let data): then(data)
+        case .failure(let problem):
+          if problem.localizedDescription == "PASSWORD_REQUIRED" {
+            panel = "打开密码"
+          } else if problem.localizedDescription != "CANCELLED" {
+            error = problem.localizedDescription
+          }
+        }
+      }
+    }
+  }
+  func run(_ op: String, _ fields: Payload = [:], _ done: @escaping (Payload) -> Void) {
+    var args = fields
+    args["page"] = page
+    call(next(doc, op, args), then: done)
+  }
+  func display(_ current: Payload) {
+    doc = current
+    if pages > 0 {
+      page = min(page, pages - 1)
+      run("render") { result in
+        if let path = result["path"] as? String { picture = UIImage(contentsOfFile: path) }
+      }
+    } else {
+      rows = current["items"] as? [Payload] ?? []
+      offset = 0
+    }
+  }
+  func adopt(_ data: Payload) {
+    page = 0
+    picture = nil
+    code = ""
+    value = ""
+    title = pending?.lastPathComponent ?? "BPDF"
+    pending = nil
+    panel = ""
+    dirty = false
+    selected = queued
+    queued = nil
+    display(data)
+  }
+  func open(_ url: URL) {
+    pending = url
+    let args: Payload = ["op": "open", "path": url.path, "password": password]
+    password = ""
+    call(args, access: url, then: adopt)
+  }
+  func turn(_ delta: Int) {
+    guard busy.isEmpty, (0..<pages).contains(page + delta) else { return }
+    let target = page + delta
+    call(next(doc, "render", ["page": target])) { result in
+      guard let path = result["path"] as? String, let nextImage = UIImage(contentsOfFile: path)
+      else {
+        error = "无法读取此页"
+        return
+      }
+      page = target
+      picture = nextImage
+    }
+  }
+  func list(_ n: Int) {
+    run("list", ["offset": n]) { result in
+      rows = result["items"] as? [Payload] ?? []
+      offset = n
+    }
+  }
+  func publish(_ data: Payload) {
+    guard let path = data["path"] as? String else { return }
+    let staged = URL(fileURLWithPath: path)
+    sizeBefore = (data["before"] as? NSNumber)?.int64Value
+    sizeAfter = (data["bytes"] as? NSNumber)?.int64Value
+    let stem = String((title as NSString).deletingPathExtension.prefix(48))
+    let label = Tool.levels.first(where: { $0.0 == data["compression"] as? String })?.1
+    let suffix =
+      label.map { "-压缩-" + $0 }
+      ?? (staged.pathExtension.lowercased() == (title as NSString).pathExtension.lowercased()
+        ? "-副本" : "")
+    let name = stem + suffix + "." + staged.pathExtension
+    let destination = staged.deletingLastPathComponent().appendingPathComponent(name)
+    if !stem.isEmpty && !stem.contains("/")
+      && (try? FileManager.default.moveItem(at: staged, to: destination)) != nil
+    {
+      share = destination
+    } else {
+      share = staged
+    }
+    warnings = (data["warnings"] as? [String] ?? []).joined(separator: "\n")
+    sharing = true
+  }
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 0) {
+        if doc.isEmpty {
+          Toolbox(
+            open: {
+              queued = nil
+              merging = false
+              picking = true
+            },
+            join: {
+              queued = nil
+              panel = "协作"
+            }, choose: choose)
+        } else if pages > 0 {
+          ZStack {
+            Color(uiColor: .secondarySystemBackground)
+            if let picture {
+              PageCanvas(image: picture, page: page, turn: turn)
+            }
+          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+          HStack(spacing: 6) {
+            Button("上一页", systemImage: "chevron.left") { turn(-1) }.disabled(page == 0).frame(
+              width: 50, height: 44)
+            Button {
+              jump = String(page + 1)
+              panel = "跳转到页面"
+            } label: {
+              Text("\(page+1) / \(pages)").font(.subheadline.weight(.medium)).monospacedDigit()
+                .frame(minWidth: 72, minHeight: 44)
+            }.foregroundStyle(.primary)
+            Button("下一页", systemImage: "chevron.right") { turn(1) }.disabled(page + 1 == pages)
+              .frame(width: 50, height: 44)
+          }.labelStyle(.iconOnly)
+          if let tool = selected {
+            ToolOptions(
+              tool: tool, page: page, bytes: (doc["bytes"] as? NSNumber)?.int64Value, level: $level,
+              language: $language,
+              cancel: { selected = nil },
+              apply: { apply(tool) }
+            )
+            .disabled(picture == nil).transition(.opacity)
+          }
+          Divider()
+          HStack(spacing: 0) {
+            ActionButton(title: "查找", symbol: "magnifyingglass") {
+              run("text") {
+                extracted = $0["text"] as? String ?? ""
+                panel = "本页文字"
+              }
+            }
+            ActionButton(title: "批注", symbol: "note.text.badge.plus") { panel = "批注" }
+            ActionButton(title: "协作", symbol: "person.2") { panel = "协作" }
+            ActionButton(title: "全部工具", symbol: "square.grid.2x2.fill") { choosing = true }
+              .accessibilityIdentifier("reader-tools").foregroundStyle(Color.accentColor)
+          }.padding(.horizontal, 8).padding(.top, 4)
+        } else {
+          List {
+            ForEach(rows.indices, id: \.self) { i in
+              let r = rows[i]
+              Button {
+                item = r
+                value = r["text"] as? String ?? ""
+                panel = "编辑内容"
+              } label: {
+                VStack(alignment: .leading) {
+                  Text(r["label"] as? String ?? "").font(.caption).foregroundStyle(.secondary)
+                  Text(r["text"] as? String ?? "").foregroundStyle(.primary)
+                }
+              }.disabled(r["editable"] as? Bool != true)
+            }
+          }
+          HStack {
+            Button("上一组") { list(offset - 80) }.disabled(offset == 0)
+            Spacer()
+            Text("\(offset+rows.count) / \(doc["total"] as? Int ?? 0)")
+            Spacer()
+            Button("下一组") { list(offset + 80) }.disabled(
+              offset + rows.count >= doc["total"] as? Int ?? 0)
+          }.padding()
+        }
+      }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: page)
+      .transition(.opacity)
+
+      .toolbar(doc.isEmpty ? .hidden : .visible, for: .navigationBar)
+      .navigationTitle(doc.isEmpty ? "" : title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        if !doc.isEmpty {
+          ToolbarItem(placement: .topBarLeading) {
+            Button("主页", systemImage: "house") {
+              if dirty || guest || hosting { closing = true } else { close() }
+            }.accessibilityIdentifier("home")
+            Button("打开", systemImage: "folder") {
+              queued = nil
+              merging = false
+              if dirty || guest || hosting { replacing = true } else { picking = true }
+            }
+          }
+          ToolbarItem(placement: .topBarTrailing) {
+            Button("导出副本", systemImage: "square.and.arrow.up") { run("save", [:], publish) }
+          }
+        }
+      }
+      .sheet(isPresented: $choosing) {
+        NavigationStack {
+          Toolbox(choose: choose).toolbar { Button("完成") { choosing = false } }
+        }.presentationDetents([.large]).presentationDragIndicator(.visible)
+      }
+      .confirmationDialog(
+        "请先导出要保留的副本，返回主页会关闭当前工作区", isPresented: $closing, titleVisibility: .visible
+      ) {
+        Button("导出副本") { run("save", [:], publish) }
+        Button("放弃并关闭", role: .destructive) { close() }
+        Button("取消", role: .cancel) {}
+      }
+      .confirmationDialog(
+        "当前工作区会关闭，请先导出需要保留的副本", isPresented: $replacing, titleVisibility: .visible
+      ) {
+        Button("放弃工作区并打开", role: .destructive) { picking = true }
+      }
+      .fileImporter(
+        isPresented: $picking,
+        allowedContentTypes: allowedFiles
+      ) { result in
+        defer { merging = false }
+        switch result {
+        case .success(let url):
+          if let tool = queued, !merging, !tool.formats.contains(url.pathExtension.lowercased()) {
+            error = tool.detail
+            queued = nil
+          } else if merging {
+            call(next(doc, "merge", ["path": url.path]), access: url, then: publish)
+          } else {
+            open(url)
+          }
+        case .failure(let e):
+          queued = nil
+          error = e.localizedDescription
+        }
+      }
+      .sheet(isPresented: $sharing) {
+        if let share {
+          ExportResult(file: share, message: warnings, before: sizeBefore, after: sizeAfter)
+        }
+      }
+      .sheet(
+        isPresented: Binding(
+          get: { !panel.isEmpty },
+          set: {
+            if !$0 {
+              panel = ""
+              password = ""
+            }
+          })
+      ) {
+        NavigationStack {
+          Form { controls }.environment(
+            \.editMode, .constant(panel == "整理页面" ? .active : .inactive)
+          )
+          .navigationTitle(panel).navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            Button("完成") {
+              panel = ""
+              password = ""
+            }
+          }
+          .disabled(!busy.isEmpty).overlay { progress }
+          .alert("无法完成", isPresented: .constant(!error.isEmpty)) {
+            Button("好") { error = "" }
+          } message: {
+            Text(error)
+          }
+        }.presentationDetents([.medium, .large])
+      }
+    }
+    .disabled(!busy.isEmpty).overlay { progress }
+    .alert("无法完成", isPresented: .constant(!error.isEmpty && panel.isEmpty)) {
+      Button("好") { error = "" }
+    } message: {
+      Text(error)
+    }
+    .onAppear {
+      #if targetEnvironment(simulator) && DEBUG
+        if ProcessInfo.processInfo.environment["BPDF_PROBE"] == "1" {
+          busy = "probe"
+          DispatchQueue.global(qos: .userInitiated).async {
+            runChecks()
+            DispatchQueue.main.async { busy = "" }
+          }
+        }
+      #endif
+    }
+  }
+  @ViewBuilder var progress: some View {
+    if !busy.isEmpty {
+      HStack {
+        ProgressView()
+        Button("取消") { busy.withCString { bpdf_cancel($0) } }
+      }
+      .padding().background(.regularMaterial, in: .capsule)
+    }
+  }
+  func exportButton(_ kind: String, _ options: Payload) -> some View {
+    Button("确认并导出") {
+      panel = ""
+      var args = options
+      args["kind"] = kind
+      run("export", args, publish)
+    }.accessibilityIdentifier("confirm-export")
+  }
+  @ViewBuilder var controls: some View {
+    switch panel {
+    case "跳转到页面":
+      TextField("1 – \(pages)", text: $jump).keyboardType(.numberPad)
+      Button("前往") {
+        if let target = Int(jump) {
+          panel = ""
+          turn(target - 1 - page)
+        }
+      }.disabled(!(1...max(1, pages)).contains(Int(jump) ?? 0))
+    case "整理页面":
+      Button("全部倒序") { order.reverse() }
+      ForEach(order, id: \.self) { number in Text("原第 \(number) 页") }.onMove { from, to in
+        order.move(fromOffsets: from, toOffset: to)
+      }
+      exportButton("reorder", ["order": order])
+    case "旋转页面":
+      Picker("顺时针", selection: $angle) { ForEach([90, 180, 270], id: \.self) { Text("\($0)°") } }
+        .pickerStyle(.segmented)
+      exportButton("rotate", ["angle": angle])
+    case "裁剪页面":
+      Stepper("四边各裁剪 \(inset) pt", value: $inset, in: 1...144)
+      exportButton("crop", ["inset": inset])
+    case "纸张尺寸":
+      Picker("尺寸", selection: $sheetSize) {
+        ForEach(["A4", "A5", "Letter"], id: \.self) { Text($0) }
+      }.pickerStyle(.segmented)
+      exportButton("resize", ["size": sheetSize])
+    case "添加水印":
+      TextField("水印文字", text: $watermark)
+      Text("不透明度 \(Int(opacity*100))%")
+      Slider(value: $opacity, in: 0.1...0.8, step: 0.05)
+      exportButton("watermark", ["text": watermark, "opacity": opacity]).disabled(
+        watermark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || watermark.count > 48)
+    case "移除水印":
+      if marks.isEmpty {
+        Text("没有找到可单独移除的水印。与扫描图合并的内容会保留。")
+      } else {
+        Text("将移除 \(marks.count) 个独立水印，请核对影响范围。")
+        Text("页码 " + Set(marks).sorted().map(String.init).joined(separator: "、"))
+        exportButton("remove_watermark", ["confirmed": marks])
+      }
+    case "协作":
+      if guest || hosting {
+        if hosting {
+          Text("邀请链接仅分享给信任的成员")
+          ShareLink(item: code) { Label("分享邀请", systemImage: "square.and.arrow.up") }
+        }
+        Button("同步修订") {
+          run(guest ? "sync" : "info") { data in
+            panel = ""
+            display(data)
+          }
+        }
+        Button("结束协作", role: .destructive) {
+          run("leave") { data in
+            code = ""
+            panel = ""
+            display(data)
+          }
+        }
+      } else if pages > 0 {
+        TextField("本机局域网 IP", text: $ip).keyboardType(.numbersAndPunctuation)
+        Button("主持协作") {
+          run("host", ["ip": ip]) { data in
+            code = data["code"] as? String ?? ""
+            doc["hosting"] = true
+          }
+        }
+      } else {
+        TextField("粘贴邀请", text: $code, axis: .vertical).textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+        Button("加入") { call(["op": "join", "code": code], then: adopt) }
+      }
+    case "本页表单":
+      if fields.isEmpty { Text("本页没有可填写的文本字段") }
+      ForEach(fields.indices, id: \.self) { index in
+        let f = fields[index]
+        Button((f["label"] as? String ?? "") + " · " + (f["value"] as? String ?? "")) {
+          item = f
+          fieldValue = f["value"] as? String ?? ""
+          panel = "填写字段"
+        }
+      }
+    case "填写字段":
+      TextField("字段值", text: $fieldValue)
+      Button("应用") {
+        run("widget", ["widget": item["id"] ?? -1, "value": fieldValue]) { data in
+          panel = ""
+          dirty = true
+          fieldValue = ""
+          display(data)
+        }
+      }
+    case "打开密码", "加密副本":
+      SecureField("密码", text: $password)
+      Button("确认") {
+        if panel == "打开密码", let pending {
+          panel = ""
+          open(pending)
+        } else {
+          panel = ""
+          run("export", ["kind": "protect", "password": password], publish)
+          password = ""
+        }
+      }.disabled(password.isEmpty)
+    case "本页文字":
+      TextField("查找", text: $search)
+      Text(
+        extracted.components(separatedBy: "\n").filter {
+          search.isEmpty || $0.localizedCaseInsensitiveContains(search)
+        }.joined(separator: "\n")
+      ).textSelection(.enabled)
+    default:
+      TextEditor(text: $value).frame(minHeight: 100)
+      Button("应用") {
+        var args: Payload = ["text": value]
+        if panel == "编辑内容" {
+          args["id"] = item["id"]
+          args["kind"] = item["kind"]
+        }
+        run(panel == "批注" ? "note" : "edit", args) { data in
+          panel = ""
+          value = ""
+          dirty = true
+          display(data)
+        }
+      }
+    }
+  }
+}

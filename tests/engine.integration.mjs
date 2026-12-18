@@ -77,6 +77,62 @@ for(const tool of ['reorder','extract'])test(tool+' creates independent copies o
 });
 test('resize',()=>assert.equal(info(job('resize',[simple],{width:420,height:595}).output).bounds[0][2],420));
 test('crop',()=>assert.equal(info(job('crop',[sample],{left:10,right:10,top:20,bottom:20}).output).bounds[0][2],575));
+let conversions;
+function conversionSamples(){
+ if(!conversions){
+  const chart=join(run,'chart.png');
+  request({action:'render',input:sample,page:0,scale:2.5,output:chart});
+  const generated=spawnSync(mutool,['run',join(root,'tests/conversion-fixtures.js'),run,chart],{encoding:'utf8'});
+  assert.equal(generated.status,0,generated.stderr);
+  conversions=Object.fromEntries(['mixed','scanned','photo'].map(k=>[k,join(run,k+'.pdf')]));
+  assert.equal(page(conversions.scanned).lines.length,0);
+ }
+ return conversions;
+}
+for(const kind of ['docx','pptx','xlsx','md','txt','epub'])for(const example of ['scanned','mixed','photo']){
+ test('conversion matrix '+example+' to '+kind,()=>{
+  const source=conversionSamples()[example];
+  const before=createHash('sha256').update(readFileSync(source)).digest('hex');
+  if(example==='photo'&&['xlsx','txt'].includes(kind)){
+   assert.throws(()=>job('to_'+kind,[source],{},kind),/未找到文字/);
+  }else{
+   const r=job('to_'+kind,[source],{},kind);
+   assert(r.data.warnings.some(w=>w.includes('识别')));
+   const inspected=spawnSync(process.env.BPDF_TEST_PYTHON||(process.platform==='win32'?'python':'python3'),[join(root,'tests/check-conversion.py'),r.output,example],{encoding:'utf8'});
+   assert.equal(inspected.status,0,inspected.stderr);
+   if(example==='mixed' && kind==='docx'){
+    const back=job('word_pdf',[r.output]).output;
+    assert.equal(info(back).pages,3);
+    const first=page(back);
+    assert(first.lines.some(l=>l.text.includes('Chapter One')));
+    assert(first.images.some(i=>i.rect.every((v,k)=>Math.abs(v-[68,140,228,240][k])<3)));
+    assert(page(back,1).lines.some(l=>l.text.includes('Notebook')));
+    assert.equal(page(back,2).images.length,1);
+   }
+  }
+  assert.equal(createHash('sha256').update(readFileSync(source)).digest('hex'),before);
+ });
+}
+test('conversion matrix five output sizes open and never enlarge the source',()=>{
+ const source=conversionSamples().scanned;
+ const sizes={};
+ for(const quality of ['lossless','standard','balanced','compact','screen']){
+  const {output}=job('compress',[source],{quality});
+  assert.equal(info(output).pages,1);
+  sizes[quality]=statSync(output).size;
+  assert(sizes[quality]<=statSync(source).size,quality);
+ }
+ assert(sizes.screen < sizes.standard);
+ writeFileSync(join(run,'five-sizes.json'),JSON.stringify(sizes));
+});
+test('conversion matrix rejects invalid model before recognition',()=>{
+ assert.throws(()=>job('to_txt',[conversionSamples().scanned],{language:'unknown'},'txt'),/Unsupported OCR language/);
+});
+test('conversion matrix cancellation leaves no partial Word file',()=>{
+ const target=join(run,'cancel-scan.docx');
+ assert.throws(()=>request({mode:'job',tool:'to_docx',inputs:[conversionSamples().mixed],output:target,options:{},cancelAfterMs:20}),/cancel/i);
+ assert.equal(existsSync(target),false);
+});
 test('PDF to DOCX',()=>{docx=job('to_docx',[sample],{},'docx').output;assert(statSync(docx).size>1000);});
 test('PDF to PPTX',()=>{pptx=job('to_pptx',[sample],{},'pptx').output;assert(statSync(pptx).size>1000);});
 test('PDF to XLSX',()=>{xlsx=job('to_xlsx',[sample],{},'xlsx').output;assert(statSync(xlsx).size>1000);});
@@ -112,7 +168,15 @@ test('PDF/A-2b generation',()=>assert.equal(info(job('to_pdfa',[sample]).output)
 test('PDF to TXT',()=>assert(readFileSync(job('to_txt',[sample],{},'txt').output,'utf8').includes('Notebook')));
 test('PDF to Markdown',()=>assert(readFileSync(job('to_md',[sample],{},'md').output,'utf8').includes('Notebook')));
 test('PDF to EPUB',()=>{epub=job('to_epub',[sample],{},'epub').output;assert(statSync(epub).size>1000);});
-test('Word to PDF roundtrip',()=>{assert(docx);const r=job('word_pdf',[docx]);assert(info(r.output).pages>=3);assert(page(r.output).lines.some(l=>l.text.includes('Original editable sentence')));});
+test('Word to PDF roundtrip',()=>{assert(docx);const r=job('word_pdf',[docx]);assert.equal(info(r.output).pages,3);
+ const actual=page(r.output).lines;
+ assert(actual.some(l=>l.text.includes('Alice')),'visible form text');
+ for(const text of ['Original editable sentence','Notebook','Quantity','Price','Page 1']){
+  const line=actual.find(l=>l.text.includes(text)), original=page(sample).lines.find(l=>l.text.includes(text));
+  assert(line && original,text);
+  assert(Math.abs(line.rect[0]-original.rect[0])<4 && Math.abs(line.rect[1]-original.rect[1])<5,text);
+ }
+});
 test('PowerPoint to PDF roundtrip',()=>{assert(pptx);const r=job('ppt_pdf',[pptx]);assert.equal(info(r.output).pages,3);assert(page(r.output).lines.some(l=>l.text.includes('Notebook')));});
 test('Excel to PDF roundtrip',()=>{assert(xlsx);const r=job('excel_pdf',[xlsx]);assert(info(r.output).pages>=1);});
 for(const [tool,ext,source] of [['word_pdf','docx',docx],['ppt_pdf','pptx',pptx],['excel_pdf','xlsx',xlsx],['file_pdf','docx',docx],['file_images','pptx',pptx]]){
@@ -208,7 +272,13 @@ for(const quality of ['light','fine','print','standard','balanced','compact','sc
 test('repair',()=>assert.equal(info(job('repair',[sample]).output).pages,3));
 test('OCR with bundled English model',()=>{const r=job('ocr',[simple],{dpi:144,language:'eng'});assert.equal(info(r.output).pages,3);assert(page(r.output).lines.some(l=>l.text.toLowerCase().includes('bpdf')));});
 test('OCR corrects a rotated scanned page',()=>{const rotated=join(run,'orientation.pdf');assert.equal(spawnSync(mutool,['run',join(root,'tests/orientation-fixture.js'),rotated]).status,0);assert(info(rotated).bounds[0][2]>info(rotated).bounds[0][3]);const r=job('ocr',[rotated],{dpi:144,language:'eng',autoRotate:true});const b=info(r.output).bounds[0];assert(b[2]<b[3],'Corrected output should be portrait');assert(page(r.output).lines.some(l=>l.text.includes('document')));});
-for(const [label,language,text,phrase] of [['Simplified Chinese','chi_sim+eng','中文文字识别测试\n本地处理保护文档内容\n阅读编辑转换提高工作效率','中文文字识别'],['Traditional Chinese','chi_tra+eng','繁體中文文字識別測試\n本地處理保護文件內容\n閱讀編輯轉換提高工作效率','繁體中文']])test('OCR '+label+' scanned page',()=>{const edited=join(run,language+'-source.pdf');request({action:'edit',input:simple,output:edited,edit:{kind:'text',insert:true,page:0,rect:[50,150,550,320],size:24,font:language.startsWith('chi_tra')?'zh-Hant':'zh-Hans',text}});const scan=job('rasterize',[edited],{pages:'1',dpi:200}).output;assert.equal(page(scan).lines.length,0);const result=job('ocr',[scan],{dpi:200,language,autoRotate:false}).output;const recognized=page(result).lines.map(l=>l.text).join('').replace(/\s/g,'');assert(recognized.includes(phrase),recognized);});
+for(const [label,language,text,phrase] of [['Simplified Chinese','chi_sim+eng','中文文字识别测试\n本地处理保护文档内容\n阅读编辑转换提高工作效率','中文文字识别'],['Traditional Chinese','chi_tra+eng','繁體中文文字識別測試\n本地處理保護文件內容\n閱讀編輯轉換提高工作效率','繁體中文']])test('OCR '+label+' scanned page',()=>{const edited=join(run,language+'-source.pdf');request({action:'edit',input:simple,output:edited,edit:{kind:'text',insert:true,page:0,rect:[50,150,550,320],size:24,font:language.startsWith('chi_tra')?'zh-Hant':'zh-Hans',text}});const scan=job('rasterize',[edited],{pages:'1',dpi:200}).output;assert.equal(page(scan).lines.length,0);const result=job('ocr',[scan],{dpi:200,language,autoRotate:false}).output;const recognized=page(result).lines.map(l=>l.text).join('').replace(/\s/g,'');assert(recognized.includes(phrase),recognized);
+ const plain=readFileSync(job('to_txt',[scan],{language},'txt').output,'utf8');
+ assert(plain.includes(text.split('\n')[0]),plain);
+ const office=job('to_docx',[scan],{language},'docx').output;
+ const content=request({mode:'office',input:office}).data.before.items;
+ assert(content.some(i=>i.editable && i.text.includes(phrase)));
+});
 test('grayscale',()=>assert.equal(info(job('grayscale',[sample],{dpi:72,colorMode:'gray'}).output).pages,3));
 test('monochrome conversion',()=>{const r=job('grayscale',[simple],{dpi:72,colorMode:'mono'});assert.equal(info(r.output).pages,3);assert(page(r.output).images.length>0);});
 test('add watermark',()=>{watermarked=job('watermark',[sample],{text:'WATERMARK',size:24}).output;assert(page(watermarked).lines.some(l=>l.text.includes('WATERMARK')));});

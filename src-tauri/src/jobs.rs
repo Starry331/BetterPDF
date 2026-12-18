@@ -42,7 +42,7 @@ pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
   numeric("size",4.,200.)?;numeric("opacity",0.,1.)?;
   if options["opacity"].as_f64()==Some(0.){return Err("Watermark opacity must be positive".into())}
  }
- if tool=="compress"&&compression_dpi(str_opt(options,"quality","light")).is_none(){return Err("Invalid compression preset".into())}
+ if tool=="compress"&&compression_dpi(str_opt(options,"quality","balanced")).is_none(){return Err("Invalid compression preset".into())}
  if tool=="grayscale"&&! ["gray","mono"].contains(&str_opt(options,"colorMode","gray")){return Err("Invalid color mode".into())}
  Ok(())
 }
@@ -223,7 +223,39 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
   engine.request(json!({"action":"images_pdf","inputs":images,"output":output}),cancel)?;
  },
  "word_pdf"|"ppt_pdf"|"excel_pdf"|"epub_pdf"|"caj_pdf"|"file_pdf"=>{warnings.extend(convert_pdf(engine,input,output,temp,options,cancel)?);},
- "to_docx"|"to_pptx"|"to_xlsx"|"to_md"|"to_txt"|"to_epub"=>{let assets=temp.join("assets");fs::create_dir_all(&assets).map_err(|e|e.to_string())?;let layout=engine.request(json!({"action":"layout","input":input,"password":password,"assetDir":assets}),cancel)?;progress(0.65,"Rebuilding editable content");cancelled(cancel)?;warnings.extend(export::export(&layout,tool,output)?);},
+ "to_docx"|"to_pptx"|"to_xlsx"|"to_md"|"to_txt"|"to_epub"=>{
+    let assets=temp.join("assets");
+    fs::create_dir_all(&assets).map_err(|e|e.to_string())?;
+    let models=export::scan::models(str_opt(options,"language","auto"))?;
+    let mut request=json!({"action":"layout","input":input,"password":password,"formAppearance":true});
+    if !matches!(tool,"to_txt"|"to_xlsx"){request["assetDir"]=json!(assets);}
+    let mut layout=engine.request(request,cancel)?;
+    let pages=layout["pages"].as_array_mut().ok_or("Invalid page layout")?;
+    let count=pages.len();
+    let mut used=0;
+    for (i,page) in pages.iter_mut().enumerate(){
+        cancelled(cancel)?;
+        if !export::scan::needed(page){continue;}
+        progress(0.1+0.7*i as f64/count as f64,"Recognizing text");
+        let scale=export::scan::scale(page)?.min(if models=="chi_tra+eng" {200./72.}else{3.});
+        let image=temp.join("recognize.png");
+        let base=temp.join("recognize");
+        let result=base.with_extension("tsv");
+        engine.request(json!({"action":"render","input":input,"password":password,"page":i,"scale":scale,"output":image}),cancel)?;
+        let mut cmd=engine.command("tesseract",&[&image],&[temp])?;
+        cmd.arg(&image).arg(&base).args(["-l",models,"--dpi",&(72.*scale).round().to_string(),"--psm","3","-c","tessedit_create_tsv=1"]);
+        engine.execute(cmd,cancel,300)?;
+        let size=fs::metadata(&result).map_err(|_|"Missing OCR result")?.len();
+        used+=size;
+        if size>4_194_304||used>64*1024*1024{return Err("OCR output too large. Split the document first.".into())}
+        let tsv=fs::read_to_string(&result).map_err(|_|"Invalid OCR result")?;
+        export::scan::apply(page,&tsv,scale)?;
+        fs::remove_file(result).map_err(|_|"Cannot clear temporary OCR result")?;
+        fs::remove_file(image).map_err(|_|"Cannot clear temporary image")?;
+    }
+    progress(0.85,"Rebuilding editable content");cancelled(cancel)?;
+    warnings.extend(export::export(&layout,tool,output)?);
+ },
  "split"=>{fs::create_dir_all(output).map_err(|e|e.to_string())?;let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;let chunk=options["chunk"].as_u64().unwrap_or(1)as usize;if chunk==0{return Err("Pages per file must be positive".into())}for start in (0..count).step_by(chunk){cancelled(cancel)?;let end=(start+chunk).min(count);let dest=output.join(format!("pages-{:05}-{:05}.pdf",start+1,end));engine.request(json!({"action":"extract","input":input,"password":password,"output":dest,"options":{"pages":format!("{}-{}",start+1,end)}}),cancel)?;progress(end as f64/count as f64,"Splitting pages");}},
  "to_images"=>{export_images(engine,input,output,options,cancel,progress)?;},
  "file_images"=>{let converted=temp.join("converted.pdf");warnings.extend(convert_pdf(engine,input,&converted,temp,options,cancel)?);export_images(engine,&converted,output,options,cancel,progress)?;},
@@ -248,7 +280,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
  "compress"=>{
   progress(0.05,"Preparing PDF");
   let source=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?;
-  let quality=str_opt(options,"quality","light");let unlocked=temp.join("unlocked.pdf");engine.request(json!({"action":"unlock","input":input,"password":password,"output":unlocked}),cancel)?;
+  let quality=str_opt(options,"quality","balanced");let unlocked=temp.join("unlocked.pdf");engine.request(json!({"action":"unlock","input":input,"password":password,"output":unlocked}),cancel)?;
   progress(0.25,"Compressing PDF");
   if quality=="lossless"{let mut cmd=engine.command("qpdf",&[&unlocked],&[output])?;cmd.args(["--object-streams=generate","--recompress-flate","--compression-level=9"]).arg(&unlocked).arg(output);engine.execute(cmd,cancel,600)?;}else{let dpi=compression_dpi(quality).ok_or("Invalid compression preset")?;
    let preset=if dpi>=240{"/printer"}else if dpi>=110{"/ebook"}else{"/screen"};
@@ -260,7 +292,10 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
   progress(0.95,"Checking output");
   let checked=engine.request(json!({"action":"info","input":output}),cancel)?;
   if source["pages"].as_u64().unwrap_or(0)==0 || checked["pages"]!=source["pages"]{return Err("Compression changed the page count".into())}
-  if fs::metadata(output).map_err(|e|e.to_string())?.len()>=fs::metadata(input).map_err(|e|e.to_string())?.len(){warnings.push("This document could not be made smaller with the selected preset.".into());}
+  if fs::metadata(output).map_err(|e|e.to_string())?.len()>=fs::metadata(input).map_err(|e|e.to_string())?.len(){if password.is_empty() {
+    fs::copy(input,output).map_err(|_|"Cannot preserve original PDF")?;
+   }
+   warnings.push("This document could not be made smaller with the selected preset.".into());}
  },
  "rasterize"|"grayscale"=>{
   let info=engine.request(json!({"action":"info","input":input,"password":password}),cancel)?;

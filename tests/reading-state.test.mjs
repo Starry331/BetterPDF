@@ -6,8 +6,10 @@ test('navigation returns to actual prior location and new branch discards forwar
 test('presets never persist document paths, credentials or content',()=>{assert.deepEqual(safePreset({dpi:144,password:'secret',newPassword:'other',pages:'1-10',text:'private',watermarkText:'secret',path:'/private/file',quality:'balanced',autoRotate:true}),{dpi:144,quality:'balanced',autoRotate:true});assert.deepEqual(safePreset({dpi:Infinity,quality:'evil',language:'../../file'}),{});});
 test('unscaled layout matches full layout through zoom and large jumps',()=>{let y=0;const base=Array.from({length:20000},(_,i)=>{const r={y,height:400+i%17*31};y+=r.height;return r;});for(const scale of [.25,.9,1,2,4]){const expanded=base.map((r,i)=>({y:r.y*scale+i*16,height:r.height*scale}));for(const top of [0,50,10000,expanded.at(-1).y,expanded.at(-1).y+300]){assert.equal(scaledRowAt(base,top,scale),rowAt(expanded,top));assert.deepEqual(scaledVisibleRange(base,top,900,900,scale),visibleRange(expanded,top,900,900));}}});
 
-test('compression presets keep all eight choices across sessions',()=>{
- assert.deepEqual(compressionPresets.map(p=>p.dpi),[0,450,360,300,240,150,110,72]);
+test('compression presets keep five sizes and migrate older choices across sessions',()=>{
+ assert.deepEqual(compressionPresets.map(p=>p.dpi),[0,240,150,110,72]);
+ assert.deepEqual(compressionPresets.map(p=>p.zh),['无损','大','中','小','极小']);
+ for(const quality of ['light','fine','print'])assert.deepEqual(safePreset({quality}),{quality:'standard'});
  for(const {id} of compressionPresets)assert.deepEqual(safePreset({quality:id}),{quality:id});
  assert.deepEqual(safePreset({quality:'unknown'}),{});
 });

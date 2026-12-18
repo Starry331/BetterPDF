@@ -1,0 +1,185 @@
+#![cfg(all(feature = "pdf", feature = "lan"))]
+use bpdf_core::fresh_cancel;
+use bpdf_mobile::{
+    lan::{Client, Host},
+    office,
+    pdf::Document,
+};
+use serde_json::json;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{atomic::Ordering, Arc},
+};
+
+#[test]
+fn pdf_versions_and_lan() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = tmp.path().join("中文.pdf");
+    let status = std::process::Command::new(root.join("src-tauri/resources/runtime/bin/mutool"))
+        .arg("run")
+        .arg(root.join("tests/fixtures.js"))
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let original = fs::read(&path).unwrap();
+    let cancel = fresh_cancel();
+    let doc = Arc::new(Document::import(&path, "", tmp.path())?);
+    assert_eq!(doc.info(), (0, 3));
+    let before = doc.copy(0)?;
+    assert!(doc.text(0, 0, &cancel)?.contains("Notebook"));
+    assert!(doc.render(0, 0, 1.0, &cancel)?.starts_with(b"\x89PNG"));
+    assert!(doc.render(0, 0, 4., &cancel).is_err());
+    for (kind, n) in [
+        ("extract", 1),
+        ("delete", 2),
+        ("rotate", 3),
+        ("repair", 3),
+        ("compress", 3),
+        ("flatten", 3),
+    ] {
+        let output = doc.export(0, 0, kind, &cancel)?;
+        assert_eq!(Document::import(&output, "", tmp.path())?.info().1, n);
+    }
+    let locked = doc.protect(0, "test123", &cancel)?;
+    assert!(Document::import(&locked, "wrong", tmp.path()).is_err());
+    let encrypted = Document::import(&locked, "test123", tmp.path())?;
+    let plain = encrypted.export(0, 0, "unlock", &cancel)?;
+    assert_eq!(Document::import(&plain, "", tmp.path())?.info(), (0, 3));
+    for kind in [
+        "to_docx", "to_xlsx", "to_pptx", "to_txt", "to_md", "to_epub",
+    ] {
+        let (p, _) = doc.reconstruct(0, kind, &cancel)?;
+        if office::supported(&p) {
+            let items = office::page(&p, 0, "", "")?.items;
+            let item = items
+                .iter()
+                .find(|i| i.text.contains("Notebook") && i.editable)
+                .expect(kind);
+            let output = tmp.path().join(format!("result.{}", office::format(&p)));
+            office::edit(&p, &output, item.id, "中文测试", "text", &json!({}))?;
+            assert!(office::page(&output, 0, "", "")?
+                .items
+                .iter()
+                .any(|i| i.text.contains("中文测试")));
+        } else {
+            assert!(fs::metadata(p).unwrap().len() > 50);
+        }
+    }
+    let host = Host::listen(doc.clone(), "127.0.0.1:0".parse().unwrap())?;
+    let mut guest = Client::new(&host.invitation)?;
+    let snap = guest.exchange(None, tmp.path())?.unwrap();
+    guest.accepted(snap.revision);
+    assert!(guest.exchange(None, tmp.path())?.is_none());
+    let note = json!({"kind":"note","page":0,"rect":[50,50,68,68],"text":"Hello"});
+    let edited = guest
+        .exchange(Some((note.clone(), 0)), tmp.path())?
+        .unwrap();
+    assert_eq!(edited.revision, 1);
+    guest.accepted(1);
+    assert!(guest.exchange(Some((note, 0)), tmp.path()).is_err());
+    assert!(guest.draft.is_some());
+    assert_eq!(doc.info(), (1, 3));
+    assert!(doc.text(0, 0, &cancel).is_err());
+    assert_eq!(fs::read(&*before).unwrap(), original);
+    assert_ne!(fs::read(edited.path).unwrap(), original);
+    cancel.store(true, Ordering::Release);
+    assert!(doc.note(1, 0, "draft", [5., 5.], &cancel).is_err());
+    assert_eq!(doc.info(), (1, 3));
+    assert_eq!(fs::read(path).unwrap(), original);
+    Ok(())
+}
+
+#[test]
+fn cancelled_and_invalid_requests_preserve_the_pdf() -> Result<(), String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = dir.path().join("original.pdf");
+    assert!(
+        std::process::Command::new(root.join("src-tauri/resources/runtime/bin/mutool"))
+            .arg("run")
+            .arg(root.join("tests/fixtures.js"))
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bytes = fs::read(&path).unwrap();
+    let doc = Document::import(&path, "", dir.path())?;
+    let cancelled = fresh_cancel();
+    cancelled.store(true, Ordering::Release);
+    let ready = fresh_cancel();
+    let bad = dir.path().join("bad.pdf");
+    fs::write(&bad, b"invalid").unwrap();
+    for (rev, stop) in [(0, &cancelled), (99, &ready)] {
+        for kind in [
+            "rotate", "extract", "delete", "flatten", "repair", "unlock", "compress", "light",
+            "balanced", "strong", "tiny", "ocr", "reverse", "crop", "gray", "raster",
+        ] {
+            assert!(doc.export(rev, 0, kind, stop).is_err(), "{kind}");
+        }
+        for kind in [
+            "to_docx", "to_pptx", "to_xlsx", "to_epub", "to_md", "to_txt",
+        ] {
+            assert!(doc.reconstruct(rev, kind, stop).is_err(), "{kind}");
+        }
+        assert!(doc.render(rev, 0, 1., stop).is_err());
+        assert!(doc.merge(rev, &path, stop).is_err());
+        assert!(doc.split(rev, stop).is_err());
+        assert!(doc.note(rev, 0, "check", [40., 40.], stop).is_err());
+        assert!(doc.text(rev, 0, stop).is_err());
+        assert!(doc.widget(rev, 0, 0, "changed", stop).is_err());
+        assert!(doc.protect(rev, "abc", stop).is_err());
+    }
+    assert!(doc.merge(0, &bad, &ready).is_err());
+    assert!(doc.export(0, 3, "extract", &ready).is_err());
+    assert!(doc.protect(0, "", &ready).is_err());
+    assert!(doc.widget(0, 0, 999, "unauthorized", &ready).is_err());
+    let page = doc.export(0, 0, "extract", &ready)?;
+    let single = Document::import(&page, "", dir.path())?;
+    assert!(single.export(0, 0, "delete", &ready).is_err());
+    assert_eq!(doc.info(), (0, 3));
+    assert_eq!(fs::read(&*doc.copy(0)?).unwrap(), bytes);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    Ok(())
+}
+
+#[test]
+fn scan_export_is_editable() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = tmp.path().join("source.pdf");
+    let tool = root.join("src-tauri/resources/runtime/bin/mutool");
+    assert!(std::process::Command::new(&tool)
+        .arg("run")
+        .arg(root.join("tests/fixtures.js"))
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let cancel = fresh_cancel();
+    let doc = Document::import(&path, "", tmp.path())?;
+    let first = doc.export(0, 0, "extract", &cancel)?;
+    let single = Document::import(&first, "", tmp.path())?;
+    let source = single.export(0, 0, "raster", &cancel)?;
+    let scan = Document::import(&source, "", tmp.path())?;
+    assert!(scan.text(0, 0, &cancel)?.trim().is_empty());
+    let searchable = scan.export(0, 0, "ocr", &cancel)?;
+    assert!(Document::import(&searchable, "", tmp.path())?
+        .text(0, 0, &cancel)?
+        .contains("Notebook"));
+    for kind in ["to_docx", "to_xlsx", "to_pptx"] {
+        let (out, warnings) = scan.reconstruct(0, kind, &cancel)?;
+        assert!(warnings.iter().any(|w| w.contains("识别")));
+        let items = office::page(&out, 0, "", "")?.items;
+        assert!(
+            items
+                .iter()
+                .any(|i| i.editable && i.text.contains("Notebook")),
+            "{kind}"
+        );
+    }
+    Ok(())
+}

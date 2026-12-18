@@ -1,3 +1,4 @@
+#[path="scan.rs"] pub mod scan;
 use serde_json::Value;
 use std::{fs,io::Write,path::Path};
 use zip::{ZipWriter,write::SimpleFileOptions,CompressionMethod};
@@ -48,41 +49,34 @@ fn image_bytes(im:&Value)->Result<Vec<u8>,String>{fs::read(s(im,"path")).map_err
 fn text_pages(layout:&Value)->String{list(layout,"pages").iter().map(|p|list(p,"lines").iter().map(|l|s(l,"text")).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\n\n\u{c}\n\n")}
 pub fn export(layout:&Value,kind:&str,output:&Path)->Result<Vec<String>,String>{
  let ordered=reading_order(layout);let layout=&ordered;
- let text=text_pages(layout);if text.trim_matches(|c:char|c.is_whitespace()).is_empty(){return Err("No extractable text. Run OCR before exporting an editable document.".into())}
- match kind{
-  "to_txt"=>{fs::write(output,text).map_err(|e|e.to_string())?;return Ok(vec![])},
-  "to_md"=>{let mut out=String::new();for (i,p)in list(layout,"pages").iter().enumerate(){out+=&format!("<!-- Page {} -->\n\n",i+1);for l in list(p,"lines"){if n(&l["size"])>=20.{out+="# ";}out+=s(l,"text");out+="\n\n";}for im in list(p,"images"){out+=&format!("![Image](data:image/png;base64,{})\n\n",STANDARD.encode(image_bytes(im)?));}}fs::write(output,out).map_err(|e|e.to_string())?;},
-  "to_docx"=>docx(layout,output)?,"to_pptx"=>pptx(layout,output)?,"to_xlsx"=>{let omitted=xlsx(layout,output)?;if !omitted.is_empty(){return Ok(vec![format!("No reliable table was detected on pages {}; these pages were not exported. Review the source before using this workbook.",omitted.iter().map(usize::to_string).collect::<Vec<_>>().join(", "))]);}},"to_epub"=>epub(layout,output)?,_=>return Err("Unknown export format".into())
+ let pages=list(layout,"pages");
+ if pages.is_empty(){return Err("Empty document".into())}
+ let mut warnings=vec![];
+ let scanned=pages.iter().filter(|p|p["ocr"]==true).count();
+ if scanned>0{warnings.push(format!("已在本机自动识别 {scanned} 页。请核对文字、表格和扫描页插图。"));}
+ let missing=pages.iter().filter(|p|scan::needed(p)).count();
+ if missing>0{
+    if missing==pages.len() && (matches!(kind,"to_txt"|"to_xlsx")||pages.iter().all(|p|list(p,"images").is_empty())){return Err("自动识别后仍未找到文字。照片可转为 Word 或 PPT 图片对象，文字导出需要清晰的文字或表格。".into())}
+    warnings.push(if kind=="to_txt"{format!("{missing} 页未识别到文字，已保留分页。")}else{format!("{missing} 页未识别到文字，请检查原图或空白页。")});
  }
- let mut warnings=vec!["Layout was reconstructed locally. Check complex columns, tables and reading order before sharing.".into()];
- if list(layout,"pages").iter().any(|p|list(p,"lines").is_empty()){warnings.push("Some pages have no extractable text; their images were retained where supported. OCR is recommended.".into());}
+ match kind{
+  "to_txt"=>{fs::write(output,text_pages(layout)).map_err(|e|e.to_string())?;return Ok(warnings)},
+  "to_md"=>{let mut out=String::new();for (i,p)in list(layout,"pages").iter().enumerate(){out+=&format!("<!-- Page {} -->\n\n",i+1);for l in list(p,"lines"){if n(&l["size"])>=20.{out+="# ";}out+=s(l,"text");out+="\n\n";}for im in list(p,"images"){out+=&format!("![Image](data:image/png;base64,{})\n\n",STANDARD.encode(image_bytes(im)?));}}fs::write(output,out).map_err(|e|e.to_string())?;},
+  "to_docx"=>docx(layout,output)?,"to_pptx"=>pptx(layout,output)?,"to_xlsx"=>{let omitted=xlsx(layout,output)?;if !omitted.is_empty(){warnings.push(format!("No reliable table was detected on pages {}; these pages were not exported. Review the source before using this workbook.",omitted.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")));}},"to_epub"=>epub(layout,output)?,_=>return Err("Unknown export format".into())
+ }
+ warnings.push("已按原页重建内容，请核对复杂排版、分栏和表格。".into());
  Ok(warnings)
 }
-fn docx(v:&Value,path:&Path)->Result<(),String>{
- let mut z=ZipWriter::new(fs::File::create(path).map_err(|e|e.to_string())?);add(&mut z,"[Content_Types].xml",types(&[("word/document.xml","wordprocessingml.document.main+xml")]))?;add(&mut z,"_rels/.rels",rels(&rel("rId1","officeDocument","word/document.xml")))?;
- let mut body=String::new();let mut relationships=String::new();let mut image_id=1;
- for (pi,p)in list(v,"pages").iter().enumerate(){if pi>0{body+="<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>";}let mut prev=Value::Null;let mut paragraph=String::new();
-  for l in list(p,"lines"){
-   if l["block"]!=prev&&!paragraph.is_empty(){body+=&format!("<w:p>{paragraph}</w:p>");paragraph.clear();}
-   let size=(n(&l["size"])*2.).clamp(12.,144.).round()as u32;let font=s(l,"font");let lower=font.to_lowercase();let bold=if lower.contains("bold"){"<w:b/>"}else{""};let italic=if lower.contains("italic")||lower.contains("oblique"){"<w:i/>"}else{""};let color=color(l);let font=xml(font.split_once('+').map(|(_,name)|name).unwrap_or(font));
-   paragraph+=&format!(r#"<w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:eastAsia="{font}"/><w:sz w:val="{size}"/><w:color w:val="{color}"/>{bold}{italic}</w:rPr><w:t xml:space="preserve">{} </w:t></w:r>"#,xml(s(l,"text")));prev=l["block"].clone();
-  }if !paragraph.is_empty(){body+=&format!("<w:p>{paragraph}</w:p>");}
-  for im in list(p,"images") {let id=image_id;image_id+=1;let w=(n(&im["rect"][2])-n(&im["rect"][0])).max(1.);let h=(n(&im["rect"][3])-n(&im["rect"][1])).max(1.);let scale=(450./w).min(1.);let cx=(w*scale*12700.)as i64;let cy=(h*scale*12700.)as i64;
-   add(&mut z,&format!("word/media/image{id}.png"),image_bytes(im)?)?;relationships+=&rel(&format!("image{id}"),"image",&format!("media/image{id}.png"));
-   body+=&format!(r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="{cx}" cy="{cy}"/><wp:docPr id="{id}" name="Image {id}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="Image {id}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#);
-  }
- }
- body+="<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1000\" w:right=\"1000\" w:bottom=\"1000\" w:left=\"1000\"/></w:sectPr>";
- add(&mut z,"word/document.xml",format!(r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>{body}</w:body></w:document>"#))?;add(&mut z,"word/_rels/document.xml.rels",rels(&relationships))?;z.finish().map_err(|e|e.to_string())?;Ok(())
-}
+#[path="word_layout.rs"] mod word_layout;
+use word_layout::docx;
 fn pptx(v:&Value,path:&Path)->Result<(),String>{
  let mut z=ZipWriter::new(fs::File::create(path).map_err(|e|e.to_string())?);let mut overrides=vec![("ppt/presentation.xml".to_owned(),"presentationml.presentation.main+xml")];let mut ids=String::new();let mut relations=String::new();
  let first=&list(v,"pages")[0];let pw=(n(&first["bounds"][2])-n(&first["bounds"][0])).max(1.);let ph=(n(&first["bounds"][3])-n(&first["bounds"][1])).max(1.);let sw=(pw*12700.)as i64;let sh=(ph*12700.)as i64;
- for (i,p)in list(v,"pages").iter().enumerate(){let sn=i+1;let mut shapes=String::new();let mut relationships=String::new();let w=(n(&p["bounds"][2])-n(&p["bounds"][0])).max(1.);let h=(n(&p["bounds"][3])-n(&p["bounds"][1])).max(1.);let sx=sw as f64/w;let sy=sh as f64/h;let mut id=2;
-  for l in list(p,"lines"){let x=((n(&l["rect"][0])-n(&p["bounds"][0]))*sx)as i64;let y=((n(&l["rect"][1])-n(&p["bounds"][1]))*sy)as i64;let cx=((n(&l["rect"][2])-n(&l["rect"][0])+6.)*sx)as i64;let cy=((n(&l["rect"][3])-n(&l["rect"][1])+4.)*sy)as i64;let size=(n(&l["size"])*pw/w*100.).round()as i32;let color=color(l);let font=xml(s(l,"font").split_once('+').map(|(_,name)|name).unwrap_or(s(l,"font")));let lower=font.to_lowercase();let bold=if lower.contains("bold"){1}else{0};let italic=if lower.contains("italic")||lower.contains("oblique"){1}else{0};
+ for (i,p)in list(v,"pages").iter().enumerate(){let sn=i+1;let mut shapes=String::new();let mut relationships=String::new();let w=(n(&p["bounds"][2])-n(&p["bounds"][0])).max(1.);let h=(n(&p["bounds"][3])-n(&p["bounds"][1])).max(1.);let sx=(sw as f64/w).min(sh as f64/h);let sy=sx;let dx=(sw as f64-w*sx)/2.;let dy=(sh as f64-h*sy)/2.;let mut id=2;
+  for im in list(p,"images"){let x=((n(&im["rect"][0])-n(&p["bounds"][0]))*sx+dx)as i64;let y=((n(&im["rect"][1])-n(&p["bounds"][1]))*sy+dy)as i64;let cx=((n(&im["rect"][2])-n(&im["rect"][0]))*sx)as i64;let cy=((n(&im["rect"][3])-n(&im["rect"][1]))*sy)as i64;let name=format!("image-{sn}-{id}.png");add(&mut z,&format!("ppt/media/{name}"),image_bytes(im)?)?;relationships+=&rel(&format!("image{id}"),"image",&format!("../media/{name}"));shapes+=&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Image {id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#);id+=1;}
+  for l in list(p,"lines"){let x=((n(&l["rect"][0])-n(&p["bounds"][0]))*sx+dx)as i64;let y=((n(&l["rect"][1])-n(&p["bounds"][1]))*sy+dy)as i64;let cx=((n(&l["rect"][2])-n(&l["rect"][0])+6.)*sx)as i64;let cy=((n(&l["rect"][3])-n(&l["rect"][1])+4.)*sy)as i64;let size=(n(&l["size"])*sx/12700.*100.).round()as i32;let color=color(l);let font=xml(s(l,"font").split_once('+').map(|(_,name)|name).unwrap_or(s(l,"font")));let lower=font.to_lowercase();let bold=if lower.contains("bold")||l["bold"]==true{1}else{0};let italic=if lower.contains("italic")||lower.contains("oblique")||l["italic"]==true{1}else{0};
    shapes+=&format!(r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Text {id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"/><a:lstStyle/><a:p><a:r><a:rPr lang="zh-CN" sz="{size}" b="{bold}" i="{italic}"><a:solidFill><a:srgbClr val="{color}"/></a:solidFill><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{}</a:t></a:r></a:p></p:txBody></p:sp>"#,xml(s(l,"text")));id+=1;
   }
-  for im in list(p,"images"){let x=((n(&im["rect"][0])-n(&p["bounds"][0]))*sx)as i64;let y=((n(&im["rect"][1])-n(&p["bounds"][1]))*sy)as i64;let cx=((n(&im["rect"][2])-n(&im["rect"][0]))*sx)as i64;let cy=((n(&im["rect"][3])-n(&im["rect"][1]))*sy)as i64;let name=format!("image-{sn}-{id}.png");add(&mut z,&format!("ppt/media/{name}"),image_bytes(im)?)?;relationships+=&rel(&format!("image{id}"),"image",&format!("../media/{name}"));shapes+=&format!(r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Image {id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="image{id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#);id+=1;}
   let tree=format!(r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>{shapes}"#);
   add(&mut z,&format!("ppt/slides/slide{sn}.xml"),format!(r#"<?xml version="1.0" encoding="UTF-8"?><p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"#))?;
   add(&mut z,&format!("ppt/slides/_rels/slide{sn}.xml.rels"),rels(&relationships))?;overrides.push((format!("ppt/slides/slide{sn}.xml"),"presentationml.slide+xml"));ids+=&format!(r#"<p:sldId id="{}" r:id="rId{sn}"/>"#,255+sn);relations+=&rel(&format!("rId{sn}"),"slide",&format!("slides/slide{sn}.xml"));
@@ -97,7 +91,7 @@ fn xlsx(v:&Value,path:&Path)->Result<Vec<usize>,String>{
   let mut rows:Vec<(f64,Vec<(usize,String)>)>=Vec::new();for l in lines{let x=n(&l["rect"][0]);let y=n(&l["rect"][1]);let ci=columns.iter().position(|a|(a-x).abs()<=8.).unwrap();if let Some(row)=rows.iter_mut().find(|r|(r.0-y).abs()<5.){row.1.push((ci,s(l,"text").into()));}else{rows.push((y,vec![(ci,s(l,"text").into())]));}}rows.sort_by(|a,b|a.0.total_cmp(&b.0));if rows.iter().filter(|r|r.1.len()>=2).count()<2{omitted.push(pi+1);continue}
   let mut cells=String::new();for (ri,(_,cs))in rows.iter().enumerate(){cells+=&format!("<row r=\"{}\">",ri+1);let mut merged=std::collections::BTreeMap::<usize,String>::new();for (ci,t)in cs{merged.entry(*ci).and_modify(|s|{s.push(' ');s.push_str(t)}).or_insert(t.clone());}for (ci,t)in merged{let reference=format!("{}{}",col(ci),ri+1);if let Ok(num)=t.trim().parse::<f64>(){if num.is_finite(){cells+=&format!("<c r=\"{reference}\"><v>{num}</v></c>");continue;}}cells+=&format!(r#"<c r="{reference}" t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,xml(&t));}cells+="</row>";}sheets.push((pi+1,cells));
  }
- if sheets.is_empty(){return Err("No reliable multi-column table detected. Select a table document or run OCR first.".into())}
+ if sheets.is_empty(){return Err("未找到可识别的多列表格。请确认原页包含对齐的行和列。".into())}
  let mut z=ZipWriter::new(fs::File::create(path).map_err(|e|e.to_string())?);let mut refs=String::new();let mut relationships=String::new();let mut overrides=vec![("xl/workbook.xml".to_owned(),"spreadsheetml.sheet.main+xml")];for (i,(page,cells))in sheets.iter().enumerate(){let id=i+1;refs+=&format!(r#"<sheet name="Page {page}" sheetId="{id}" r:id="rId{id}"/>"#);relationships+=&rel(&format!("rId{id}"),"worksheet",&format!("worksheets/sheet{id}.xml"));let name=format!("xl/worksheets/sheet{id}.xml");add(&mut z,&name,format!(r#"<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{cells}</sheetData></worksheet>"#))?;overrides.push((name,"spreadsheetml.worksheet+xml"));}
  add(&mut z,"xl/workbook.xml",format!(r#"<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{refs}</sheets></workbook>"#))?;add(&mut z,"xl/_rels/workbook.xml.rels",rels(&relationships))?;add(&mut z,"_rels/.rels",rels(&rel("rId1","officeDocument","xl/workbook.xml")))?;add(&mut z,"[Content_Types].xml",types(&overrides.iter().map(|(a,b)|(a.as_str(),*b)).collect::<Vec<_>>()))?;z.finish().map_err(|e|e.to_string())?;Ok(omitted)
 }

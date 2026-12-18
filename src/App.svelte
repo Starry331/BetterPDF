@@ -180,10 +180,23 @@
  const taskLabels:Record<string,string>={
   'Queued':'等待运行','Processing locally':'正在本机处理','Preparing PDF':'正在准备 PDF','Compressing PDF':'正在压缩 PDF','Checking output':'正在检查输出文件',
   'Completed':'处理完成','CANCELLED':'任务已取消','Cancelled before starting':'已取消排队','Cancelling…':'正在取消…',
+  'Recognizing text':'正在本机识别文字','Rebuilding editable content':'正在重建可编辑内容',
   'Lossy compression may change image quality, forms and annotations.':'有损压缩可能改变图片质量、表单和批注。',
   'This document could not be made smaller with the selected preset.':'当前压缩方式未能减小文件体积。'
  };
- const taskLabel=(message:string)=>lang==='zh'&&Object.hasOwn(taskLabels,message)?taskLabels[message]:message;
+ const taskLabel=(message:string)=>{
+  if(lang==='zh'){
+   if(Object.hasOwn(taskLabels,message))return taskLabels[message];
+   return message.replace(/^No reliable table was detected on pages ([0-9, ]+); these pages were not exported. Review the source before using this workbook\.$/,'第 $1 页未检测到可靠表格，未导出这些页面。请核对原件。');
+  }
+  return message
+   .replace(/^已在本机自动识别 (\d+) 页。请核对文字、表格和扫描页插图。$/,'Local OCR ran on $1 page(s). Check the text, tables and scanned graphics.')
+   .replace(/^(\d+) 页未识别到文字，已保留分页。$/,'No text recognized on $1 page(s). Page breaks were preserved.')
+   .replace(/^(\d+) 页未识别到文字，请检查原图或空白页。$/,'No text recognized on $1 page(s). Check the original images or blank pages.')
+   .replace('已按原页重建内容，请核对复杂排版、分栏和表格。','Review the reconstructed content, especially columns and tables.')
+   .replace('自动识别后仍未找到文字。照片可转为 Word 或 PPT 图片对象，文字导出需要清晰的文字或表格。','No text found after local OCR. Use Word or PowerPoint to keep photos as images.')
+   .replace('未找到可识别的多列表格。请确认原页包含对齐的行和列。','No aligned table was detected. Check that the source contains rows and columns.');
+ };
  const sizeLabel=(bytes:number)=>bytes<1000000?(bytes/1000).toFixed(1)+' KB':(bytes/1000000).toFixed(2)+' MB';
  function reduction(input:number,output:number){
   if(output>=input)return t('未缩小，可尝试其他压缩方式','No reduction. Try another preset.');

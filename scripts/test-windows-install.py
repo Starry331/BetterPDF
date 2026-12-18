@@ -20,6 +20,11 @@ cli=root/'src-tauri/target/debug/bpdf-cli.exe'
 env=dict(os.environ,BPDF_RESOURCES=str(resources),PATH=str(Path(os.environ['SystemRoot'])/'System32'))
 # Exercise installed engines rather than whatever happens to be on the runner.
 node=shutil.which('node');assert node
+# Only the test harness needs Python to inspect exported XML. Keep the
+# installed runtime's PATH clean and always run the entire regression suite.
+env['BPDF_TEST_PYTHON']=sys.executable
+for flag in ('BPDF_TEST_FILTER','BPDF_TEST_LEGACY'):
+ env.pop(flag,None)
 for suite in ['engine.integration.mjs','office.integration.mjs']:
  subprocess.run([node,str(root/'tests'/suite)],env=env,cwd=root,check=True,timeout=1800)
 # The Office suite already includes DOC, XLS and PPT. A second legacy-only

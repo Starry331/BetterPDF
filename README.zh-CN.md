@@ -6,6 +6,8 @@
 
 Mac 开发预览 [dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) 提供八档压缩、表单合并修复与任务历史清除。下载后打开 DMG，将 BPDF 拖入“应用程序”。采用本地签名，未经 Apple 公证。Windows 仍提供 [dev.6](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)，新版 PPT 转 PDF 仍在排查。两端完整验收尚未结束。
 
+**开发中** · 五档压缩、扫描页自动识别和可编辑 Word 排版优化。各平台进度见[逐项检查报告](docs/verification/2026-12-18-tools.md)。
+
 [iPhone 和 iPad 开发进度](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · 暂无可下载的 IPA。
 
 本地 PDF 阅读、编辑与转换桌面应用。Tauri 2 / Svelte 5 / TypeScript / Rust，原生 MuPDF 渲染，AGPL-3.0-only。

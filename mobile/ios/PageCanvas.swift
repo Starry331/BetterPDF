@@ -1,0 +1,199 @@
+import SwiftUI
+import UIKit
+
+/// UIKit handles the continuous pinch, momentum, and double-tap focal point.
+/// A new bitmap is fitted only on page changes and viewport resizes.
+struct PageCanvas: UIViewRepresentable {
+  let image: UIImage
+  let page: Int
+  var turn: (Int) -> Void
+
+  final class Viewport: UIScrollView, UIScrollViewDelegate {
+    let paper = UIImageView()
+    var turn: ((Int) -> Void)?
+    private var fitted = CGSize.zero
+    private var page: Int?
+    init() {
+      super.init(frame: .zero)
+      delegate = self
+      backgroundColor = .secondarySystemBackground
+      contentInsetAdjustmentBehavior = .never
+      maximumZoomScale = 5
+      bouncesZoom = true
+      showsHorizontalScrollIndicator = false
+      showsVerticalScrollIndicator = false
+      paper.layer.shadowColor = UIColor.black.cgColor
+      paper.layer.shadowOpacity = 0.12
+      paper.layer.shadowRadius = 5
+      paper.layer.shadowOffset = CGSize(width: 0, height: 2)
+      addSubview(paper)
+      let tap = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+      tap.numberOfTapsRequired = 2
+      addGestureRecognizer(tap)
+      for direction: UISwipeGestureRecognizer.Direction in [.left, .right] {
+        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipe(_:)))
+        swipe.direction = direction
+        addGestureRecognizer(swipe)
+      }
+    }
+    required init?(coder: NSCoder) { nil }
+    @objc func doubleTap(_ tap: UITapGestureRecognizer) {
+      let animate = !UIAccessibility.isReduceMotionEnabled
+      if zoomScale > 1.01 {
+        setZoomScale(1, animated: animate)
+        return
+      }
+      let p = tap.location(in: paper)
+      let w = bounds.width / 2.4
+      let h = bounds.height / 2.4
+      zoom(to: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h), animated: animate)
+    }
+    @objc func swipe(_ gesture: UISwipeGestureRecognizer) {
+      if zoomScale <= 1.01 { turn?(gesture.direction == .left ? 1 : -1) }
+    }
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { paper }
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPaper() }
+    func centerPaper() {
+      let x = max(0, (bounds.width - paper.frame.width) / 2)
+      let y = max(0, (bounds.height - paper.frame.height) / 2)
+      let target = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
+      if contentInset != target { contentInset = target }
+    }
+    func show(_ image: UIImage, on number: Int) {
+      guard paper.image !== image else { return }
+      if page != nil && !UIAccessibility.isReduceMotionEnabled {
+        UIView.transition(
+          with: paper, duration: 0.13, options: [.transitionCrossDissolve, .allowUserInteraction]
+        ) { self.paper.image = image }
+      } else {
+        paper.image = image
+      }
+      page = number
+      fitted = .zero
+      setNeedsLayout()
+    }
+    override func layoutSubviews() {
+      super.layoutSubviews()
+      guard let size = paper.image?.size, bounds.width > 24, bounds.height > 24,
+        bounds.size != fitted
+      else { return }
+      fitted = bounds.size
+      setZoomScale(1, animated: false)
+      let factor = min((bounds.width - 20) / size.width, (bounds.height - 20) / size.height)
+      paper.frame = CGRect(
+        origin: .zero, size: CGSize(width: size.width * factor, height: size.height * factor))
+      paper.layer.shadowPath = UIBezierPath(rect: paper.bounds).cgPath
+      contentSize = paper.frame.size
+      centerPaper()
+      contentOffset = CGPoint(x: -contentInset.left, y: -contentInset.top)
+    }
+  }
+  func makeUIView(context: Context) -> Viewport { Viewport() }
+  func updateUIView(_ view: Viewport, context: Context) {
+    view.turn = turn
+    view.show(image, on: page)
+    view.isAccessibilityElement = true
+    view.accessibilityLabel = "第 \(page+1) 页"
+    view.accessibilityIdentifier = "page-canvas"
+  }
+}
+
+struct ActionButton: View {
+  let title: String
+  let symbol: String
+  var action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      VStack(spacing: 4) {
+        Image(systemName: symbol).font(.system(size: 19, weight: .medium)).frame(height: 22)
+        Text(title).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+      }.frame(maxWidth: .infinity, minHeight: 51).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityLabel(title)
+  }
+}
+
+struct ExportResult: View {
+  let file: URL
+  let message: String
+  let before: Int64?
+  let after: Int64?
+  @Environment(\.dismiss) private var dismiss
+  @State private var sharing = false
+  @State private var saving = false
+  @State private var saved = false
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: 12) {
+          Image(systemName: "checkmark.circle.fill").font(.system(size: 42)).foregroundStyle(.green)
+          Text(saved ? "已保存到文件" : "副本已生成").font(.title2.bold()).accessibilityIdentifier(
+            "result-ready")
+          Text(file.lastPathComponent).lineLimit(2).truncationMode(.middle)
+          if let after {
+            if let before, before > 0 {
+              let saved = 100.0 * Double(before - after) / Double(before)
+              VStack(spacing: 6) {
+                Text(
+                  ByteCountFormatter.string(fromByteCount: before, countStyle: .file) + " → "
+                    + ByteCountFormatter.string(fromByteCount: after, countStyle: .file)
+                ).font(.headline.monospacedDigit())
+                Text(before == after ? "大小未变" : String(format: "减少 %.1f%%", saved)).font(
+                  .subheadline.weight(.semibold)
+                ).foregroundStyle(before == after ? Color.secondary : Color.green)
+              }.accessibilityElement(children: .combine).accessibilityIdentifier("size-comparison")
+            } else {
+              Text(ByteCountFormatter.string(fromByteCount: after, countStyle: .file))
+                .foregroundStyle(.secondary)
+            }
+          }
+          if !message.isEmpty {
+            Text(message).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(
+              .center)
+          }
+          Button {
+            saving = true
+          } label: {
+            Label("存储到文件", systemImage: "folder").frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 6)
+          .accessibilityIdentifier("save-file")
+          Button {
+            sharing = true
+          } label: {
+            Label("分享副本", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+          }
+          .controlSize(.large).buttonStyle(.bordered)
+        }.padding(.horizontal, 24)
+      }
+      .toolbar { Button("完成") { dismiss() }.accessibilityIdentifier("result-done") }
+      .sheet(isPresented: $sharing) { Share(url: file) }
+      .sheet(isPresented: $saving) {
+        SaveCopy(file: file) {
+          saved = true
+          saving = false
+        }
+      }
+    }.presentationDetents([.height(445), .large]).presentationDragIndicator(.visible)
+  }
+}
+
+struct SaveCopy: UIViewControllerRepresentable {
+  let file: URL
+  let saved: () -> Void
+  class Coordinator: NSObject, UIDocumentPickerDelegate {
+    let saved: () -> Void
+    init(_ saved: @escaping () -> Void) { self.saved = saved }
+    func documentPicker(
+      _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
+    ) {
+      if !urls.isEmpty { saved() }
+    }
+  }
+  func makeCoordinator() -> Coordinator { Coordinator(saved) }
+  func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+    let picker = UIDocumentPickerViewController(forExporting: [file], asCopy: true)
+    picker.delegate = context.coordinator
+    return picker
+  }
+  func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+}

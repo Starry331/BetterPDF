@@ -34,13 +34,17 @@ int bpdf_render(const char *input,const char *password,int index,float scale,con
   page=fz_load_page(ctx,doc,index);fz_rect b=fz_bound_page(ctx,page);double pixels=(b.x1-b.x0)*(b.y1-b.y0)*scale*scale;
   int print_pixels=strlen(output)>4&&!strcmp(output+strlen(output)-4,".bpd");
   if(print_pixels&&isfinite(pixels)&&pixels>39000000){scale*=sqrt(39000000/pixels);pixels=(b.x1-b.x0)*(b.y1-b.y0)*scale*scale;}
+  #ifdef BPDF_LIBRARY
+  if(pixels>8000000 || (b.x1-b.x0)*scale>8192 || (b.y1-b.y0)*scale>8192) fz_throw(ctx,FZ_ERROR_LIMIT,"Mobile page limit");
+  #endif
   if(!isfinite(pixels)||pixels<=0||pixels>40000000)fz_throw(ctx,FZ_ERROR_LIMIT,"Page exceeds render memory limit; reduce zoom");
   pix=fz_new_pixmap_from_page(ctx,page,fz_scale(scale,scale),fz_device_rgb(ctx),0);if(print_pixels)save_print_pixels(ctx,pix,output);else fz_save_pixmap_as_png(ctx,pix,output);
  }
  fz_always(ctx){fz_drop_pixmap(ctx,pix);fz_drop_page(ctx,page);fz_drop_document(ctx,doc);}
- fz_catch(ctx){snprintf(error,error_len,"%s",fz_caught_message(ctx));result=1;}
+ fz_catch(ctx){snprintf(error,error_len,"%s",fz_caught_message(ctx));fz_ignore_error(ctx);result=1;}
  fz_drop_context(ctx);return result;
 }
+#ifndef BPDF_LIBRARY
 static int run(int argc,char **argv){
  if(argc!=6){fprintf(stderr,"Expected input, password-file, page, scale, output\n");return 2;}
  char password[4096]={0},error[512]={0};FILE *f;
@@ -70,3 +74,4 @@ int wmain(int argc, wchar_t **wide) {
 #else
 int main(int argc,char **argv){return run(argc,argv);}
 #endif
+#endif /* BPDF_LIBRARY */

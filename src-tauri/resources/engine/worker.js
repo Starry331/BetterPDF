@@ -184,7 +184,7 @@ function run(r){
  if(r.action==='watermark_candidates'){var index=number(r.page,0,0,d.countPages()-1);return {bounds:d.loadPage(index).getBounds(),candidates:imageCandidates(d,index)};}
  if(r.action==='watermark_matches')return watermarkMatches(d,o);
  if(r.action==='page')return data(d,r.page,r.assetDir,r.includeChars!==false);
- if(r.action==='layout'){var layout=[];for(i=0;i<d.countPages();i++)layout.push(data(d,i,r.assetDir));return {pages:layout};}
+ if(r.action==='layout'){if(r.formAppearance)d.bake(false,true);var layout=[];for(i=0;i<d.countPages();i++)layout.push(data(d,i,r.assetDir));return {pages:layout};}
  if(r.action==='render'){var sc=number(r.scale,1,0.1,4);checkedPixmap(d.loadPage(r.page),sc,false).saveAsPNG(r.output);return {};}
  if(r.action==='search'){var hits=[];for(i=0;i<d.countPages();i++){var q=d.loadPage(i).toStructuredText().search(r.query);if(q.length)hits.push({page:i,quads:q});}return hits;}
  if(r.action==='edit'){edit(d,r.edit);save(d,r.output);return info(d);}

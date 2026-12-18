@@ -1,0 +1,195 @@
+#if targetEnvironment(simulator) && DEBUG
+  import Foundation
+  import UIKit
+
+  func runChecks() {
+    guard let sub = ProcessInfo.processInfo.environment["BPDF_DIR"], sub.hasPrefix("tmp"),
+      !sub.contains("/")
+    else { return }
+    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent(sub).appendingPathComponent("probe")
+    func file(_ key: String) -> URL { dir.appendingPathComponent(key) }
+    var checks: [String] = []
+    func check(_ title: String, _ passed: Bool) throws {
+      guard passed else { throw Problem(title) }
+      checks.append(title)
+    }
+    func save(_ result: Payload, _ name: String) throws {
+      let from = URL(fileURLWithPath: result["path"] as! String)
+      try FileManager.default.copyItem(at: from, to: file(name))
+    }
+    func open(_ name: String, _ password: String = "") throws -> Payload {
+      try request(["op": "open", "path": file(name).path, "password": password])
+    }
+    var stage = "import"
+    do {
+      let doc = try open("sample.pdf")
+      try check("pages", doc["pages"] as? Int == 3)
+      let text = try request(next(doc, "text"))
+      try check("text", (text["text"] as? String)?.contains("Notebook") == true)
+      let image = try request(next(doc, "render"))
+      try check("render", UIImage(contentsOfFile: image["path"] as! String) != nil)
+      try save(request(next(doc, "png")), "page.png")
+      try check("out of range", (try? request(next(doc, "render", ["page": 4]))) == nil)
+      for kind in [
+        "extract", "rotate", "delete", "repair", "flatten", "reverse", "split", "gray", "raster",
+        "crop", "protect", "to_docx",
+        "to_pptx", "to_xlsx", "to_txt", "to_md", "to_epub",
+      ] {
+        stage = kind
+        let result = try request(next(doc, "export", ["kind": kind, "password": "Test123"]))
+        let ext =
+          kind.hasPrefix("to_") ? String(kind.dropFirst(3)) : (kind == "split" ? "zip" : "pdf")
+        try save(result, kind + "." + ext)
+        checks.append(kind)
+      }
+      stage = "page settings"
+      for (kind, options) in [
+        ("resize", ["size": "A5"] as Payload), ("reorder", ["order": [2, 3, 1]]),
+        ("watermark", ["text": "内部资料", "opacity": 0.35]),
+      ] {
+        var payload = options
+        payload["kind"] = kind
+        try save(request(next(doc, "export", payload)), kind + ".pdf")
+        checks.append(kind)
+      }
+      try check(
+        "reject duplicate pages",
+        (try? request(next(doc, "export", ["kind": "reorder", "order": [2, 2, 1]]))) == nil)
+      try check(
+        "reject invalid size",
+        (try? request(next(doc, "export", ["kind": "resize", "size": "bad"]))) == nil)
+      try check(
+        "reject empty mark",
+        (try? request(next(doc, "export", ["kind": "watermark", "text": " "]))) == nil)
+      try check(
+        "reject absent mark",
+        (try? request(next(doc, "export", ["kind": "remove_watermark", "confirmed": []]))) == nil)
+      stage = "merge"
+      try save(request(next(doc, "merge", ["path": file("sample.pdf").path])), "merge.pdf")
+      checks.append(stage)
+      stage = "form"
+      let fields = try request(next(doc, "fields"))["fields"] as! [Payload]
+      try check("read field", fields.first?["value"] as? String == "Alice")
+      let updatedForm = try request(next(doc, "widget", ["widget": 0, "value": "Olivia"]))
+      try save(request(next(updatedForm, "save")), "field.pdf")
+      let form = try open("field.pdf")
+      let result = try request(next(form, "fields"))["fields"] as! [Payload]
+      try check("field reopened", result.first?["value"] as? String == "Olivia")
+      let scan = try open("scan.pdf")
+      for k in ["compress", "light", "balanced", "strong", "tiny"] {
+        stage = k
+        try save(request(next(scan, "export", ["kind": k])), k + ".pdf")
+        checks.append(k)
+      }
+      stage = "ocr"
+      try save(request(next(scan, "export", ["kind": "ocr"])), "ocr.pdf")
+      checks.append(stage)
+      for name in ["scanned", "mixed", "photo"] {
+        let input = try open(name + ".pdf")
+        for ext in ["txt", "docx", "pptx", "xlsx", "epub", "md"] {
+          stage = name + "-" + ext
+          let args = next(input, "export", ["kind": "to_" + ext])
+          if name == "photo" && ["txt", "xlsx"].contains(ext) {
+            do {
+              _ = try request(args)
+              throw Problem("Unexpected empty output")
+            } catch { try check(stage + " no text", error.localizedDescription.contains("未找到文字")) }
+          } else {
+            let converted = try request(args)
+            try check(
+              stage,
+              (converted["warnings"] as? [String])?.contains(where: { $0.contains("识别") }) == true)
+            try save(converted, name + "." + ext)
+          }
+        }
+      }
+      for (script, model) in [("Hans", "chi_sim+eng"), ("Hant", "chi_tra+eng")] {
+        stage = script + " OCR to Word"
+        let doc = try open(script + ".pdf")
+        try save(
+          request(next(doc, "export", ["kind": "to_docx", "language": model])), script + ".docx")
+        checks.append(stage)
+      }
+      stage = "verify watermark"
+      let marked = try open("watermark.pdf")
+      let marks = try request(next(marked, "marks"))["pages"] as? [Int] ?? []
+      try check("marked pages", marks == [1, 2, 3])
+      try check(
+        "reject partial confirmation",
+        (try? request(next(marked, "export", ["kind": "remove_watermark", "confirmed": [1]])))
+          == nil)
+      try save(
+        request(next(marked, "export", ["kind": "remove_watermark", "confirmed": marks])),
+        "removed.pdf")
+      let cleaned = try open("removed.pdf")
+      try check("remove_watermark", try request(next(cleaned, "marks"))["pages"] as? [Int] == [])
+      stage = "annotation"
+      let fresh = try open("sample.pdf")
+      let amended = try request(next(fresh, "note", ["text": "Mobile note"]))
+      try check("stale edit", (try? request(next(fresh, "note", ["text": "Outdated"]))) == nil)
+      try save(request(next(amended, "save")), "note.pdf")
+      try check("wrong password", (try? open("protect.pdf", "wrong")) == nil)
+      let locked = try open("protect.pdf", "Test123")
+      try save(request(next(locked, "export", ["kind": "unlock"])), "unlock.pdf")
+      try check("decrypt", try open("unlock.pdf")["pages"] as? Int == 3)
+      for ext in ["docx", "pptx", "xlsx"] {
+        stage = "edit " + ext
+        let office = try open("to_" + ext + "." + ext)
+        let items = office["items"] as! [Payload]
+        guard
+          let target = items.first(where: {
+            ($0["text"] as? String)?.contains("Notebook") == true && $0["editable"] as? Bool == true
+          })
+        else { throw Problem("No editable object") }
+        let changed = try request(
+          next(office, "edit", ["id": target["id"]!, "text": "移动端编辑", "kind": "text"]))
+        let name = "edited." + ext
+        try save(request(next(changed, "save")), name)
+        let again = try open(name)
+        try check(
+          stage,
+          (again["items"] as! [Payload]).contains {
+            ($0["text"] as? String)?.contains("移动端编辑") == true
+          })
+      }
+      for name in [
+        "sample.caj", "sample.hn", "to_txt.txt", "to_epub.epub", "chart.png", "chart.jpg",
+      ] {
+        stage = "convert " + name
+        let imported = try open(name)
+        let fileType = (name as NSString).pathExtension
+        try save(request(next(imported, "save")), "from-" + fileType + ".pdf")
+        try save(request(next(imported, "png")), "from-" + fileType + ".png")
+        try check(stage, (imported["pages"] as? Int ?? 0) > 0)
+      }
+      for name in ["bad.hn", "bad.caj"] {
+        try check("reject " + name, (try? open(name)) == nil)
+      }
+      stage = "Mac host"
+      let code = try String(contentsOf: file("desktop"), encoding: .utf8)
+      let remote = try request(["op": "join", "code": code])
+      let updated = try request(next(remote, "note", ["text": "Guest on iPhone"]))
+      try save(request(next(updated, "save")), "mac-host.pdf")
+      try check(stage, updated["revision"] as? Int == 1)
+      _ = try request(next(updated, "leave"))
+      stage = "iOS host"
+      let local = try open("sample.pdf")
+      let room = try request(next(local, "host", ["ip": "127.0.0.1"]))
+      try (room["code"] as! String).write(to: file("mobile"), atomically: true, encoding: .utf8)
+      for _ in 0..<300 {
+        if FileManager.default.fileExists(atPath: file("confirmed").path) { break }
+        Thread.sleep(forTimeInterval: 0.1)
+      }
+      let current = try request(next(local, "info"))
+      try check(stage, current["revision"] as? Int == 1)
+      try save(request(next(current, "save")), "mobile-host.pdf")
+      _ = try request(next(current, "leave"))
+      try JSONSerialization.data(withJSONObject: checks).write(
+        to: file("passed.json"), options: .atomic)
+    } catch {
+      try? (stage + " " + error.localizedDescription).write(
+        to: file("failed"), atomically: true, encoding: .utf8)
+    }
+  }
+#endif

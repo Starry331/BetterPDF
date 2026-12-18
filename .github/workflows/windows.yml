@@ -56,6 +56,9 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run test:ui
+      - run: npm run build
+      - name: Check all 34 tool dialogs in Chinese and English
+        run: python scripts/check-tool-dialogs.py
       - name: Build isolated workers for Windows tool checks
         timeout-minutes: 12
         run: |
@@ -66,7 +69,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path src-tauri/Cargo.toml --bin bpdf clearing_history_keeps_live_and_unseen_jobs_and_never_removes_files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($group in @('merge', 'independent copies')) {
+          foreach ($group in @('merge', 'independent copies', 'conversion matrix', 'compression preserves', 'lossless compression', 'OCR Simplified Chinese', 'OCR Traditional Chinese', 'balanced compression shrinks')) {
             $env:BPDF_TEST_FILTER = $group
             node tests/engine.integration.mjs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

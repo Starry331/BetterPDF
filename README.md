@@ -8,6 +8,8 @@ Make PDF better. A lightweight, local-first PDF workspace.
 
 The Mac preview [dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) adds eight compression levels, form merge fixes and a clear history button. Open the DMG and drag BPDF to Applications. This build is signed locally and lacks Apple notarization. Windows remains on [dev.6](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6) while we investigate a PowerPoint conversion timeout. Full desktop acceptance is still pending.
 
+**In development** · Five PDF output sizes, local OCR for scanned pages and improved editable Word exports. See the [per-tool checks](docs/verification/2026-12-18-tools.md) for platform coverage.
+
 [iPhone and iPad development](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · No IPA is available yet.
 [Desktop validation](docs/DEV7.md)
 
