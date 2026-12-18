@@ -117,6 +117,7 @@ test('conversion matrix five output sizes open and never enlarge the source',()=
  const source=conversionSamples().scanned;
  const sizes={};
  for(const quality of ['lossless','standard','balanced','compact','screen']){
+  console.log('Checking compression preset',quality);
   const {output}=job('compress',[source],{quality});
   assert.equal(info(output).pages,1);
   sizes[quality]=statSync(output).size;

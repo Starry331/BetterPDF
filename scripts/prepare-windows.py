@@ -56,8 +56,19 @@ def main():
     copy_binary(WORK/'bpdf-render.exe')
     run(bin/'gcc.exe','-O2','-s','-municode','-I'+str(prefix/'include'),ROOT/'native/print-windows.c','-lcomdlg32','-lgdi32','-o',WORK/'bpdf-print.exe')
     copy_binary(WORK/'bpdf-print.exe')
+    # An earlier build may have installed initialization files from a
+    # different patch release. Those override the executable's own ROM.
+    gs_root=RUNTIME/'ghostscript'
+    if gs_root.exists():
+        if gs_root.is_symlink() or gs_root.resolve().parent!=RUNTIME.resolve():
+            raise RuntimeError('Invalid Ghostscript build directory')
+        shutil.rmtree(gs_root)
     gs_versions=list((prefix/'share/ghostscript').glob('*'))
-    gs=next(p for p in gs_versions if (p/'lib').is_dir())
+    binary_version=subprocess.check_output([dest/'gs.exe','--version'],text=True).strip()
+    gs_libs=[p for p in gs_versions if (p/'lib').is_dir()]
+    gs=next((p for p in gs_libs if p.name==binary_version),None)
+    if gs is None and len(gs_libs)==1:gs=gs_libs[0]
+    if gs is None:raise RuntimeError('Cannot identify matching Ghostscript resources')
     for name in ['Resource','lib','iccprofiles']:
         source=gs/name
         if source.is_dir():copy_tree(source,RUNTIME/'ghostscript'/name)
@@ -71,12 +82,23 @@ def main():
     with tarfile.open(archive) as tar:
         for member in tar:
             parts=Path(member.name).parts
-            if member.isfile() and len(parts)>2 and parts[0]==spec['directory'] and parts[1] in ('Resource','iccprofiles'):
+            if member.isfile() and len(parts)>2 and parts[0]==spec['directory'] and parts[1]=='iccprofiles':
                 target=RUNTIME/'ghostscript'/Path(*parts[1:])
                 if not target.resolve().is_relative_to((RUNTIME/'ghostscript').resolve()):raise RuntimeError('Unsafe archive path')
                 target.parent.mkdir(parents=True,exist_ok=True)
                 with tar.extractfile(member) as source,target.open('wb') as output:shutil.copyfileobj(source,output)
     if not (RUNTIME/'ghostscript/iccprofiles/srgb.icc').is_file():raise RuntimeError('Missing PDF/A color profile')
+    # Exercise pdfwrite, not just --version. Build runners have a full
+    # MSYS installation on PATH which the packaged worker must not need.
+    env=dict(os.environ, PATH=str(Path(os.environ['SystemRoot'])/'System32'),
+             GS_LIB=os.pathsep.join(str(gs_root/p) for p in ('Resource/Init','lib','Resource/Font','fonts')))
+    env.pop('GS_OPTIONS',None)
+    probe=WORK/'pdfwrite-probe.pdf'
+    probe.unlink(missing_ok=True)
+    run(dest/'gs.exe','-dSAFER','-dBATCH','-dNOPAUSE','-dQUIET','-sDEVICE=pdfwrite',
+        '-sOutputFile='+str(probe),'-c','showpage',cwd=WORK,env=env,timeout=35)
+    run(dest/'qpdf.exe','--check',probe,env=env,timeout=20)
+    probe.unlink()
     copy_tree(prefix/'share/tessdata/configs',RUNTIME/'tessdata/configs')
     run(sys.executable,ROOT/'scripts/prepare_ocr_models.py')
     copy_tree(prefix/'share/licenses',RUNTIME/'licenses/msys2')
