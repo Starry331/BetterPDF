@@ -1,5 +1,9 @@
 # Better PDF · macOS 开发预览
 
+2026-12-18 · [dev.7-mac.2](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) · 五档压缩、扫描页自动识别和 Word 排版改进。Mac 安装包通过 151 项处理检查和 18 项 Office 检查，其他平台进度见[逐项报告](verification/2026-12-18-tools.md)。
+
+## 历史记录
+
 2026-12-17 · macOS 14+ · Apple Silicon · 12e7841
 
 本次仅提供 Mac 开发预览，未使用 Developer ID 签名，未公证。包含 34 项本地工具、三种 OCR 模型、Office 组件、任务历史清除及表单合并修复。Windows 仍提供 dev.6，新版 PPT 转 PDF 尚在验证。下方为历史记录。

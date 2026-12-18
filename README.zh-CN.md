@@ -2,11 +2,11 @@
 
 [English](README.md) · **简体中文**
 
-**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.1/BPDF-dev.7-mac.1-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [所有版本](https://github.com/Starry331/BetterPDF/releases)
+**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.2/BPDF-dev.7-mac.2-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [所有版本](https://github.com/Starry331/BetterPDF/releases)
 
-Mac 开发预览 [dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) 提供八档压缩、表单合并修复与任务历史清除。下载后打开 DMG，将 BPDF 拖入“应用程序”。采用本地签名，未经 Apple 公证。Windows 仍提供 [dev.6](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6)，新版 PPT 转 PDF 仍在排查。两端完整验收尚未结束。
+本次 [Mac 开发预览](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) 提供五档压缩、扫描页自动识别和 Word 排版优化。打开 DMG，将 BPDF 拖入“应用程序”。本版本采用本地签名，未经 Apple 公证。Windows 新版仍在验收，下载暂为 dev.6。
 
-**开发中** · 五档压缩、扫描页自动识别和可编辑 Word 排版优化。各平台进度见[逐项检查报告](docs/verification/2026-12-18-tools.md)。
+[逐项检查报告](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [开发版源码](https://github.com/Starry331/BetterPDF/tree/codex/dev7-hardening)
 
 [iPhone 和 iPad 开发进度](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · 暂无可下载的 IPA。
 

@@ -4,7 +4,7 @@
 
 ## English
 
-[dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) is an Apple Silicon preview. Windows remains on dev.6 while a PowerPoint import timeout is under investigation. The joint release still requires both platforms to pass the checks below.
+[dev.7-mac.2](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) is an Apple Silicon preview. Windows remains on dev.6 pending installer validation. The joint release still requires both platforms to pass the checks below.
 
 Implemented in the current candidate:
 
@@ -35,7 +35,7 @@ Windows CI is supplementary evidence and cannot replace the user's Windows 11 ma
 
 ## 简体中文
 
-[dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) 已单独提供 Apple Silicon 开发预览。Windows 仍提供 dev.6，新版 PowerPoint 转换超时正在排查。双平台联合发布仍需通过下列验收。
+[dev.7-mac.2](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) 已单独提供 Apple Silicon 开发预览。Windows 仍提供 dev.6，新版安装程序仍在验证。双平台联合发布仍需通过下列验收。
 
 本轮已接入隔离解析工作程序、Windows AppContainer、macOS 默认拒绝规则、文档快照与取消、后端并发限制、受控预览图像、协作连接与超时管理，以及 Windows PDF 渲染和系统打印分离。
 
