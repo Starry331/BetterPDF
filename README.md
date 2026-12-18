@@ -4,11 +4,14 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.1/BPDF-dev.7-mac.1-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [All releases](https://github.com/Starry331/BetterPDF/releases)
+**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.2/BPDF-dev.7-mac.2-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [All releases](https://github.com/Starry331/BetterPDF/releases)
 
-The Mac preview [dev.7-mac.1](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.1) adds eight compression levels, form merge fixes and a clear history button. Open the DMG and drag BPDF to Applications. This build is signed locally and lacks Apple notarization. Windows remains on [dev.6](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.6) while we investigate a PowerPoint conversion timeout. Full desktop acceptance is still pending.
+The [Mac preview](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) adds five output sizes, offline OCR for scanned pages and improved Word layout. Open the DMG and drag BPDF to Applications. This build is signed locally and lacks Apple notarization. The Windows download remains on dev.6 pending installer validation.
+
+[Per-tool checks](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [Development source](https://github.com/Starry331/BetterPDF/tree/codex/dev7-hardening)
 
 [iPhone and iPad development](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · No IPA is available yet.
+
 
 ## Features and status
 
