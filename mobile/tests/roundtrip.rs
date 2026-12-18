@@ -116,7 +116,7 @@ fn cancelled_and_invalid_requests_preserve_the_pdf() -> Result<(), String> {
     for (rev, stop) in [(0, &cancelled), (99, &ready)] {
         for kind in [
             "rotate", "extract", "delete", "flatten", "repair", "unlock", "compress", "light",
-            "balanced", "strong", "tiny", "ocr", "reverse", "crop", "gray", "raster",
+            "balanced", "strong", "tiny", "ocr", "pdfa", "reverse", "crop", "gray", "raster",
         ] {
             assert!(doc.export(rev, 0, kind, stop).is_err(), "{kind}");
         }
@@ -180,6 +180,39 @@ fn scan_export_is_editable() -> Result<(), String> {
                 .any(|i| i.editable && i.text.contains("Notebook")),
             "{kind}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn archival_pages_retain_text_and_count() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = tmp.path().join("source.pdf");
+    assert!(
+        std::process::Command::new(root.join("src-tauri/resources/runtime/bin/mutool"))
+            .arg("run")
+            .arg(root.join("tests/fixtures.js"))
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let cancel = fresh_cancel();
+    let doc = Document::import(&path, "", tmp.path())?;
+    let out = doc.export(0, 0, "pdfa", &cancel)?;
+    let reopened = Document::import(&out, "", tmp.path())?;
+    assert_eq!(reopened.info().1, 3);
+    assert!(reopened.text(0, 0, &cancel)?.contains("Notebook"));
+    let verifier = root.join("work/verapdf/install/verapdf");
+    if verifier.is_file() {
+        let result = std::process::Command::new(verifier)
+            .args(["--flavour", "2b", "--format", "text"])
+            .arg(&*out)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && log.starts_with("PASS"), "{log}");
     }
     Ok(())
 }

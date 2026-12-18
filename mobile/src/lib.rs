@@ -7,6 +7,8 @@ mod bridge;
 mod caj;
 #[cfg(feature = "pdf")]
 mod engine;
+#[cfg(feature = "pdf")]
+mod sheets;
 #[path = "../../src-tauri/src/export.rs"]
 pub mod export;
 #[cfg(feature = "lan")]

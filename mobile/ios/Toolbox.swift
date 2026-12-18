@@ -41,11 +41,14 @@ struct Tool: Identifiable, Equatable {
   }
   var formats: [String] {
     switch id {
+    case "word_pdf": return ["docx"]
+    case "ppt_pdf": return ["pptx"]
+    case "excel_pdf": return ["xlsx"]
     case "images_pdf": return ["png", "jpeg", "jpg"]
     case "caj_pdf": return ["caj", "hn", "nh"]
     case "epub_pdf": return ["epub"]
     case "file_pdf", "file_images":
-      return ["txt", "png", "jpg", "jpeg", "epub", "caj", "hn", "nh", "pdf"]
+      return ["txt", "png", "jpg", "jpeg", "epub", "caj", "hn", "nh", "pdf", "docx", "pptx", "xlsx"]
     default: return ["pdf"]
     }
   }
@@ -67,14 +70,18 @@ struct Tool: Identifiable, Equatable {
     Tool("to_pptx", "PDF 转 PPT", "rectangle.on.rectangle", .export, "保留图片与可编辑文字框，扫描页自动识别。"),
     Tool("to_xlsx", "PDF 转 Excel", "tablecells", .export, "自动识别扫描表格，提取对齐的行列。"),
     Tool("png", "PDF 转图片", "photo", .export, "将所选页面导出为 PNG。"),
+    Tool("pdfa", "PDF 转 PDF/A", "archivebox", .export, "生成 PDF/A-2b 归档副本，批注和表单将压平。"),
     Tool("to_txt", "PDF 转 TXT", "text.alignleft", .export, "提取全文，自动识别扫描页。"),
     Tool("to_md", "转 Markdown", "text.badge.star", .export, "识别扫描页，保留标题、正文和图片。"),
     Tool("to_epub", "PDF 转 EPUB", "books.vertical", .export, "保留正文和图片，扫描页自动识别。"),
+    Tool("word_pdf", "Word 转 PDF", "doc.text", .input, "重排 DOCX 正文，图片和复杂布局可能丢失，请核对预览。"),
+    Tool("ppt_pdf", "PPT 转 PDF", "rectangle.on.rectangle", .input, "按 PPTX 幻灯片重排文字，图形和动画可能丢失。"),
+    Tool("excel_pdf", "Excel 转 PDF", "tablecells", .input, "按 XLSX 工作表分栏排版，公式显示为表达式，图表不导出。"),
     Tool("images_pdf", "图片转 PDF", "photo.on.rectangle", .input, "支持单张 PNG 或 JPEG。"),
     Tool("epub_pdf", "EPUB 转 PDF", "book.closed", .input, "按阅读顺序重新分页。"),
     Tool("caj_pdf", "CAJ 转 PDF", "doc.richtext", .input, "支持标准 CAJ 和部分 HN、NH 文件。"),
-    Tool("file_pdf", "文件转 PDF", "doc.badge.arrow.up", .input, "支持 TXT、PDF、PNG、JPEG、EPUB 和 CAJ/HN。"),
-    Tool("file_images", "文件转图片", "photo", .input, "选择 TXT、PDF、PNG、JPEG、EPUB 或 CAJ/HN，导出当前页 PNG。"),
+    Tool("file_pdf", "文件转 PDF", "doc.badge.arrow.up", .input, "支持 TXT、PDF、PNG、JPEG、EPUB、CAJ/HN 和现代 Office 文件。Office 按文字重排，请核对图表。"),
+    Tool("file_images", "文件转图片", "photo", .input, "导出当前页 PNG。现代 Office 文件会按文字重排，请核对图表。"),
     Tool("compress", "压缩 PDF", "arrow.down.right.and.arrow.up.left", .optimize, "比较大小后再导出，原文件不变。"),
     Tool("ocr", "文字识别 OCR", "text.viewfinder", .optimize, "在本机识别中英文，生成可搜索的 PDF。表单和批注将转为图像。"),
     Tool("repair", "修复 PDF", "wrench.and.screwdriver", .optimize, "整理可恢复的文档结构。"),

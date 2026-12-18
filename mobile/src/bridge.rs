@@ -111,7 +111,7 @@ impl Workspace {
         if command == "open" {
             let src = Path::new(arg("path")?);
             let ext = office::format(src);
-            if matches!(ext.as_str(), "docx" | "xlsx" | "pptx") {
+            if matches!(ext.as_str(), "docx" | "xlsx" | "pptx") && q["convert"] != true {
                 let m = fs::symlink_metadata(src).map_err(|_| "File unavailable")?;
                 if !m.is_file() || m.len() > 512 * 1024 * 1024 {
                     return Err("Invalid Office file".into());
@@ -171,6 +171,16 @@ impl Workspace {
             let ext = office::format(path);
             match command {
                 "save" => return self.publish(&path.to_path_buf(), &ext, vec![], cancel),
+                "office_pdf" => {
+                    let pdf = crate::engine::import(path, self.files.path(), cancel)?;
+                    let output = pdf.copy(0)?;
+                    return self.publish(
+                        &output,
+                        "pdf",
+                        vec!["按内容重排，公式显示为表达式。请核对分页、图片和图表。".into()],
+                        cancel,
+                    );
+                }
                 "list" => {
                     return Ok(json!(office::page(
                         path,
@@ -305,6 +315,11 @@ impl Workspace {
                     doc.configured(local, page, kind, q, cancel)?
                 };
                 let mut warnings = vec![];
+                if kind == "pdfa" {
+                    warnings.push(
+                        "归档副本已压平交互内容。正式归档前请用 veraPDF 核验 PDF/A-2b。".into(),
+                    )
+                }
                 if matches!(kind, "gray" | "raster") {
                     warnings.push("输出采用位图，文字将无法选择。".into())
                 }

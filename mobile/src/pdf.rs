@@ -61,6 +61,7 @@ enum Op {
     Marks,
     Recognize,
     Searchable,
+    Archive,
 }
 fn path(p: &Path) -> Result<CString, String> {
     CString::new(p.to_str().ok_or("Invalid file name")?).map_err(|_| "Invalid path".into())
@@ -282,6 +283,8 @@ impl Document {
             "ocr" => return Err("请先解锁再生成可搜索 PDF".into()),
             "gray" => Op::Gray,
             "raster" => Op::Raster,
+            "pdfa" if self.password.as_bytes().is_empty() => Op::Archive,
+            "pdfa" => return Err("请先解锁再生成归档副本".into()),
             "rotate" => Op::Rotate,
             "extract" => Op::Extract,
             "flatten" => Op::Flatten,

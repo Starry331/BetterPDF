@@ -128,7 +128,7 @@ struct Reader: View {
         panel = "本页文字"
       }
     case "note": panel = "批注"
-    case "images_pdf", "epub_pdf", "caj_pdf", "file_pdf": run("save", [:], publish)
+    case "word_pdf", "ppt_pdf", "excel_pdf", "images_pdf", "epub_pdf", "caj_pdf", "file_pdf": run("save", [:], publish)
     case "png", "file_images": run("png", [:], publish)
     default:
       run(
@@ -213,7 +213,8 @@ struct Reader: View {
   }
   func open(_ url: URL) {
     pending = url
-    let args: Payload = ["op": "open", "path": url.path, "password": password]
+    let args: Payload = ["op": "open", "path": url.path, "password": password,
+                         "convert": queued?.group == .input]
     password = ""
     call(args, access: url, then: adopt)
   }
@@ -332,6 +333,8 @@ struct Reader: View {
             }
           }
           HStack {
+            Button("导出 PDF") { run("office_pdf", [:], publish) }
+            Spacer()
             Button("上一组") { list(offset - 80) }.disabled(offset == 0)
             Spacer()
             Text("\(offset+rows.count) / \(doc["total"] as? Int ?? 0)")

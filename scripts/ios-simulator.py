@@ -90,6 +90,28 @@ def inspect(folder):
         path=folder/(name+'.pdf')
         run(tools/'qpdf','--check',path)
         assert int(run(tools/'qpdf','--show-npages',path))==n,name
+    for ext in ('docx','pptx','xlsx'):
+        for stage, word in [('from','Notebook'),('edited','移动端编辑')]:
+            path=folder/f'{stage}-{ext}.pdf'
+            run(tools/'qpdf','--check',path)
+            actual=run(tools/'mutool','draw','-F','txt',path)
+            assert word in actual,(stage,ext,actual[:120])
+            if ext=='pptx':
+                assert int(run(tools/'qpdf','--show-npages',path))==3
+                for page in range(1,4):
+                    assert f'Page {page}' in run(tools/'mutool','draw','-F','txt',path,str(page))
+            if ext=='xlsx':
+                assert '12.5' in actual and 'Price' in actual and 'Quantity' in actual
+            print('Verified reflow',stage,ext)
+    validator=root/'work/verapdf/install/verapdf'
+    for name in ('pdfa','photo-archive','mixed-archive','scanned-archive'):
+        target=folder/(name+'.pdf')
+        run(tools/'qpdf','--check',target)
+        assert int(run(tools/'qpdf','--show-npages',target))==(3 if name in ('pdfa','mixed-archive') else 1)
+        if validator.is_file():
+            assert run(validator,'--flavour','2b','--format','text',target).startswith('PASS'),name
+            print('veraPDF 2b passed', name)
+    assert 'Notebook' in run(tools/'mutool','draw','-F','txt',folder/'pdfa.pdf')
     run(tools/'qpdf','--check',folder/'ocr.pdf')
     assert 'Notebook' in run(tools/'mutool','draw','-F','txt',folder/'ocr.pdf')
     import xml.etree.ElementTree as ET
@@ -236,7 +258,7 @@ doc.save(scriptArgs[1],'decompress');""")
                 if options.ui:
                     fixtures=out/'fixtures'
                     fixtures.mkdir(exist_ok=True)
-                    for src in ['sample.pdf','sample.caj','to_txt.txt','to_epub.epub','chart.png']:
+                    for src in ['sample.pdf','sample.caj','to_txt.txt','to_epub.epub','chart.png','to_docx.docx','to_pptx.pptx','to_xlsx.xlsx']:
                         shutil.copyfile(folder/src,fixtures/('bpdf-ui-sample'+Path(src).suffix))
                     for name in ['scan','watermark','scanned']:
                         shutil.copyfile(folder/(name+'.pdf'),fixtures/('bpdf-ui-'+name+'.pdf'))
@@ -263,7 +285,7 @@ if options.ui:
     sample=Path(sim('get_app_container',device,bundle,'data'))/'tmp/bpdf-ui-sample.pdf'
     generated=[]
     try:
-        fixtures=['sample.'+ext for ext in ['pdf','caj','txt','epub','png']]+['scan.pdf','watermark.pdf','scanned.pdf']
+        fixtures=['sample.'+ext for ext in ['pdf','caj','txt','epub','png','docx','pptx','xlsx']]+['scan.pdf','watermark.pdf','scanned.pdf']
         for fixture in fixtures:
             f=out/'fixtures'/('bpdf-ui-'+fixture)
             target=sample.with_name(f.name)

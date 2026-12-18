@@ -8,7 +8,8 @@
 
 extern int bpdf_interrupted(const void *);
 #include "recognize.h"
-enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, OCR_TEXT, OCR_PDF };
+#include "archive.h"
+enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, OCR_TEXT, OCR_PDF, ARCHIVE };
 int bpdf_page_op(const char *path, const char *password, int op, int index,
                  const char *output, const char *note, float x, float y, const void *stop) {
     fz_context *ctx=fz_new_context(NULL,NULL,32*1024*1024);
@@ -30,7 +31,9 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
         int count=pdf_count_pages(ctx,doc);
         if (count<1 || count>20000 || index<0 || index>=count)
             fz_throw(ctx,FZ_ERROR_LIMIT,"Bad page range");
-        if(op==MARKS || op==STAMP || op==UNSTAMP) {
+        if(op==ARCHIVE) {
+            archive_pdf(ctx,doc,count,output,stop); result=count;
+        } else if(op==MARKS || op==STAMP || op==UNSTAMP) {
             int hits=0;
             if(op==MARKS){
                 text=fz_new_buffer(ctx,512);
@@ -238,20 +241,26 @@ int bpdf_convert(const char *const *inputs, const unsigned char *flip, int n,
         fz_register_document_handlers(ctx);
         writer=fz_new_pdf_writer(ctx,output,"compress,compress-images,compress-fonts");
         if(reflow){
-            doc=fz_open_document(ctx,inputs[0]);
-            fz_layout_document(ctx,doc,595,842,12);
-            int pages=fz_count_pages(ctx,doc);
-            if(pages<1||pages>2000)fz_throw(ctx,FZ_ERROR_LIMIT,"Document limit");
-            for(int i=0;i<pages;i++){
+            int total=0;
+            for(int part=0; part<n; ++part) {
                 if(bpdf_interrupted(stop))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
-                page=fz_load_page(ctx,doc,i);
-                fz_rect box=fz_bound_page(ctx,page);
-                fz_device *dev=fz_begin_page(ctx,writer,box);
-                fz_run_page(ctx,page,dev,fz_identity,NULL);
-                fz_end_page(ctx,writer);
-                fz_drop_page(ctx,page);page=NULL;
+                doc=fz_open_document(ctx,inputs[part]);
+                fz_layout_document(ctx,doc,595,842,12);
+                int pages=fz_count_pages(ctx,doc);
+                if(pages<1||pages>2000-total)fz_throw(ctx,FZ_ERROR_LIMIT,"Document limit");
+                for(int i=0;i<pages;i++){
+                    if(bpdf_interrupted(stop))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
+                    page=fz_load_page(ctx,doc,i);
+                    fz_rect box=fz_bound_page(ctx,page);
+                    fz_device *dev=fz_begin_page(ctx,writer,box);
+                    fz_run_page(ctx,page,dev,fz_identity,NULL);
+                    fz_end_page(ctx,writer);
+                    fz_drop_page(ctx,page);page=NULL;
+                }
+                total+=pages;
+                fz_drop_document(ctx,doc);doc=NULL;
             }
-            result=pages;
+            result=total;
         }else{
             for(int i=0;i<n;i++) {
                 if(bpdf_interrupted(stop))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");

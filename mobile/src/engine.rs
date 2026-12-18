@@ -107,6 +107,33 @@ pub fn import(src: &Path, dir: &Path, stop: &Cancel) -> Result<Document, String>
     match ext.as_str() {
         "caj" | "nh" | "hn" => crate::caj::convert(&Engine, &input, &dest, tmp.path(), stop)
             .map_err(|_| "Unsupported or damaged CAJ/HN document")?,
+        "docx" | "pptx" | "xlsx" => {
+            let package = zip::ZipArchive::new(fs::File::open(&input).map_err(|_| "无法读取文档")?)
+                .map_err(|_| "无效的 Office 文档")?;
+            if package.len() > 4096
+                || package.decompressed_size().unwrap_or(u128::MAX) > 128 * 1024 * 1024
+            {
+                return Err("文档展开后超过移动端上限".into());
+            }
+            if ext == "pptx" {
+                let slides = crate::sheets::slides(&input, tmp.path(), stop)?;
+                convert(&slides, &vec![0; slides.len()], &dest, true, stop)?;
+                if crate::pdf::page_count(&dest)? < slides.len() as u32 {
+                    return Err("部分幻灯片未能转换，请使用桌面版".into());
+                }
+            } else if ext == "xlsx" {
+                let html = tmp.path().join("sheets.html");
+                crate::sheets::render(&input, &html, stop)?;
+                convert(&[html], &[0], &dest, true, stop)?;
+            } else {
+                let book =
+                    crate::office::page(&input, 0, "", "").map_err(|_| "无法读取文档内容")?;
+                if book.total == 0 {
+                    return Err("未找到可重排的文字，请使用桌面版转换图形文档".into());
+                }
+                convert(&[input], &[0], &dest, true, stop)?;
+            }
+        }
         "epub" | "txt" => {
             if ext == "epub" {
                 let archive =
@@ -125,4 +152,20 @@ pub fn import(src: &Path, dir: &Path, stop: &Cancel) -> Result<Document, String>
     }
     cancelled(stop)?;
     Document::import(&dest, "", dir)
+}
+
+#[test]
+fn office_import_rejects_invalid_and_cancelled_files_without_leaving_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let stop = fresh_cancel();
+    stop.store(true, Ordering::Release);
+    for ext in ["docx", "pptx", "xlsx"] {
+        let original = dir.path().join(format!("不完整.{ext}"));
+        fs::write(&original, b"PK\x03\x04").unwrap();
+        assert!(matches!(import(&original,dir.path(),&stop),Err(msg) if msg=="CANCELLED"));
+        assert!(import(&original, dir.path(), &fresh_cancel()).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"PK\x03\x04");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        fs::remove_file(original).unwrap();
+    }
 }

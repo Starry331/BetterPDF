@@ -20,7 +20,7 @@ final class Tools: XCTestCase {
     let tools = [
       "compress", "merge", "to_docx", "split", "rotate", "extract", "delete", "reorder", "resize",
       "crop",
-      "to_pptx", "to_xlsx", "png", "to_txt", "to_md", "to_epub", "images_pdf", "epub_pdf",
+      "to_pptx", "to_xlsx", "png", "pdfa", "to_txt", "to_md", "to_epub", "word_pdf", "ppt_pdf", "excel_pdf", "images_pdf", "epub_pdf",
       "caj_pdf", "file_pdf", "file_images", "repair", "ocr", "gray", "watermark",
       "remove_watermark", "protect",
       "unlock", "raster", "flatten", "fields", "note", "text",

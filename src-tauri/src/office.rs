@@ -261,7 +261,7 @@ fn main_parts(z: &mut ZipArchive<File>, fmt: &str) -> Result<Vec<(String, String
     }
     Ok(ordered)
 }
-fn items(path: &Path) -> Result<Vec<Item>, String> {
+pub(crate) fn items(path: &Path) -> Result<Vec<Item>, String> {
     let mut z = archive(path)?;
     let fmt = format(path);
     let parts = main_parts(&mut z, &fmt)?;

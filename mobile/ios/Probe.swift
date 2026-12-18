@@ -33,7 +33,7 @@
       try check("out of range", (try? request(next(doc, "render", ["page": 4]))) == nil)
       for kind in [
         "extract", "rotate", "delete", "repair", "flatten", "reverse", "split", "gray", "raster",
-        "crop", "protect", "to_docx",
+        "crop", "protect", "pdfa", "to_docx",
         "to_pptx", "to_xlsx", "to_txt", "to_md", "to_epub",
       ] {
         stage = kind
@@ -87,6 +87,9 @@
       checks.append(stage)
       for name in ["scanned", "mixed", "photo"] {
         let input = try open(name + ".pdf")
+        stage = name + "-archive"
+        try save(request(next(input, "export", ["kind": "pdfa"])), stage + ".pdf")
+        checks.append(stage)
         for ext in ["txt", "docx", "pptx", "xlsx", "epub", "md"] {
           stage = name + "-" + ext
           let args = next(input, "export", ["kind": "to_" + ext])
@@ -146,12 +149,20 @@
           next(office, "edit", ["id": target["id"]!, "text": "移动端编辑", "kind": "text"]))
         let name = "edited." + ext
         try save(request(next(changed, "save")), name)
+        try save(request(next(changed, "office_pdf")), "edited-" + ext + ".pdf")
         let again = try open(name)
         try check(
           stage,
           (again["items"] as! [Payload]).contains {
             ($0["text"] as? String)?.contains("移动端编辑") == true
           })
+      }
+      for ext in ["docx", "pptx", "xlsx"] {
+        stage = "reflow " + ext
+        let source = file("to_" + ext + "." + ext)
+        let converted = try request(["op": "open", "path": source.path, "convert": true])
+        try save(request(next(converted, "save")), "from-" + ext + ".pdf")
+        try check(stage, (converted["pages"] as? Int ?? 0) > 0)
       }
       for name in [
         "sample.caj", "sample.hn", "to_txt.txt", "to_epub.epub", "chart.png", "chart.jpg",

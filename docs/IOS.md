@@ -23,7 +23,8 @@ The final command builds and installs the lab, runs the data and Mac loopback ch
 ### Outstanding work
 
 - The lab uses a single active document. Export a copy before closing it. There is no durable background recovery or production mobile release.
-- Complete the native qpdf, Ghostscript, LibreOfficeKit and font integrations. PDF/A and Office-to-PDF remain unavailable. The simulator now tests five output sizes, on-device OCR, page sizing and independent watermarks. Verify these on hardware.
+- The iPhone 17 Pro simulator covers 34 tool entries plus search, notes and forms. The lab uses MuPDF to create a new archival page tree with an sRGB output intent. Four PDF/A-2b samples passed veraPDF. Install the validation CLI at `work/verapdf/install/verapdf` before running the tests to repeat these independent checks.
+- DOCX, PPTX and XLSX use local text and cell reflow. Slide text starts on a fresh page, wide sheets are split into five-column groups and formulas appear as expressions. Review pagination, illustrations and charts. Legacy Office input and desktop layout fidelity still need a mobile Office engine. Native qpdf, Ghostscript, LibreOfficeKit and font integration remain open.
 - Verify real device permissions, printing, memory budgets, cancellation during native calls and interoperability across separate devices. A native library can crash the app even when running on a background thread.
 
 ### Release gates
@@ -32,6 +33,6 @@ Full native functionality must be bundled, with pinned sources and licenses. Tes
 
 ## 简体中文
 
-**尚未发布 iOS 应用或 IPA。** 当前通过 SwiftUI 验证程序测试原生引擎，正式的 Tauri 与 Svelte 共享界面仍待完成。已在 iOS 27.3 的 iPhone 17 Pro 模拟器上检查工具选择、文档处理和 Mac 双向批注，详见[逐项报告](verification/2026-12-18-tools.md)。当前为单文档工作区，关闭前需导出副本。五档压缩、扫描页自动识别、调整页面尺寸和独立水印已做模拟器测试。PDF/A 和 Word、PPT、Excel 转 PDF 仍未接入。
+**尚未发布 iOS 应用或 IPA。** 当前通过 SwiftUI 验证程序测试原生引擎，正式的 Tauri 与 Svelte 共享界面仍待完成。已在 iOS 27.3 的 iPhone 17 Pro 模拟器上检查工具选择、文档处理和 Mac 双向批注，详见[逐项报告](verification/2026-12-18-tools.md)。当前为单文档工作区，关闭前需导出副本。五档压缩、扫描页自动识别、调整页面尺寸和独立水印已做模拟器测试。已检查 34 个工具入口和 3 个阅读编辑入口。4 份 PDF/A-2b 样本通过 veraPDF。现代 Office 转 PDF 按正文和单元格重排，公式显示为表达式，需复核分页、图片与图表。旧版 Office 输入仍待实现。
 
 完整 Xcode、iOS SDK、Rust 目标、桌面测试运行库以及校验过的 MuPDF 源码就绪后，启动名为 `BPDF · iPhone 17 Pro` 的专用模拟器，按上方命令测试。测试仅使用生成的样本。移动端原生组件、后台恢复、打印、跨设备协作及真机性能仍需验证。完成全部验收后再提供需自行有效签名的 IPA。
