@@ -104,7 +104,22 @@ impl Engine {
   #[cfg(windows)]
   let _job=match windows_job::Job::attach(&child){Ok(job)=>job,Err(error)=>{let _=child.kill();let _=child.wait();return Err(error)}};
   let started=Instant::now();
-  let status=loop{poll();let output_exceeded=out.as_file().metadata().map(|m|m.len()>32*1024*1024).unwrap_or(false)||err.as_file().metadata().map(|m|m.len()>8*1024*1024).unwrap_or(false);if cancel.load(Ordering::Relaxed)||started.elapsed().as_secs()>timeout||output_exceeded{
+  #[cfg(windows)]
+  let mut check_start=cmd.get_envs().any(|(k,v)|k=="SAL_DISABLESKIA"&&v.is_some());
+  let status=loop{
+   poll();
+   // Read a separate handle only once. Never disturb the worker's stdout
+   // cursor or shorten the rendering budget after document loading starts.
+   #[cfg(windows)]
+   let startup_stalled=if check_start && started.elapsed()>=Duration::from_secs(15) {
+    check_start=false;
+    let mut bytes=Vec::new();
+    out.reopen().and_then(|f|f.take(4096).read_to_end(&mut bytes)).is_ok()
+     && office_phase(&String::from_utf8_lossy(&bytes))==Some("initialize")
+   } else {false};
+   #[cfg(not(windows))]
+   let startup_stalled=false;
+   let output_exceeded=out.as_file().metadata().map(|m|m.len()>32*1024*1024).unwrap_or(false)||err.as_file().metadata().map(|m|m.len()>8*1024*1024).unwrap_or(false);if cancel.load(Ordering::Relaxed)||startup_stalled||started.elapsed().as_secs()>timeout||output_exceeded{
    #[cfg(unix)] unsafe {if !self.contained{libc::kill(-(child.id() as i32),libc::SIGKILL);}}
    #[cfg(windows)] _job.terminate();
    let _=child.kill();let _=child.wait();

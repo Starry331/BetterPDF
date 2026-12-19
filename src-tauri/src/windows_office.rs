@@ -151,10 +151,13 @@ pub fn convert(
             return Err("Bundled LibreOfficeKit entry point not found".into());
         }
         let init: Init = transmute(hook);
+        use std::io::Write;
         println!("BPDF_OFFICE:initialize");
+        std::io::stdout().flush().map_err(|_|"Office status unavailable")?;
         let office = init(install.as_ptr(), profile.as_ptr());
         let api = checked_class(office).map_err(|_| "Bundled Office initialization failed")?;
         println!("BPDF_OFFICE:load");
+        std::io::stdout().flush().map_err(|_|"Office status unavailable")?;
         let document = ((*api).load_options)(
             office,
             input.as_ptr(),

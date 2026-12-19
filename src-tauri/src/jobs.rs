@@ -69,6 +69,46 @@ pub fn office_convert(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:
  static OFFICE_LOCK:std::sync::Mutex<()>=std::sync::Mutex::new(());
  let _guard=loop{crate::engine::cancelled(cancel)?;match OFFICE_LOCK.try_lock(){Ok(g)=>break g,Err(std::sync::TryLockError::WouldBlock)=>std::thread::sleep(std::time::Duration::from_millis(40)),Err(_)=>return Err("Office worker unavailable".into())}};
  if !["pdf","docx","xlsx","pptx"].contains(&format){return Err("Unsupported Office output".into())}
+ #[cfg(windows)]
+ return retry_office_start(cancel,||office_attempt(engine,input,output,temp,format,cancel));
+ #[cfg(not(windows))]
+ office_attempt(engine,input,output,temp,format,cancel)
+}
+
+// One fresh process and profile only for a stalled initialization. Never
+// replay loads, edits, exports, cancellations or permission errors.
+#[cfg(any(windows,test))]
+fn retry_office_start(cancel:&Cancel,mut attempt:impl FnMut()->Result<(),String>)->Result<(),String>{
+ cancelled(cancel)?;
+ match attempt(){
+  Err(error) if error=="Office timeout during initialize"=>{
+   cancelled(cancel)?;
+   attempt()
+  }
+  other=>other,
+ }
+}
+#[cfg(test)]
+#[test]
+fn office_retry_is_limited_to_initialization(){
+ use std::sync::atomic::Ordering;
+ let stop=crate::engine::fresh_cancel();
+ let mut calls=0;
+ let result=retry_office_start(&stop,||{
+  calls+=1;
+  if calls==1{Err("Office timeout during initialize".into())}else{Ok(())}
+ });
+ assert!(result.is_ok());assert_eq!(calls,2);
+ for (reason,n) in [("Office timeout during initialize",2),("Office timeout during load",1),("Office timeout during export",1),("CANCELLED",1),("Permission denied",1)]{
+  let mut runs=0;
+  assert!(retry_office_start(&stop,||{runs+=1;Err(reason.into())}).is_err());
+  assert_eq!(runs,n);
+ }
+ let mut runs=0;
+ let err=retry_office_start(&stop,||{runs+=1;stop.store(true,Ordering::Release);Err("Office timeout during initialize".into())}).unwrap_err();
+ assert_eq!(err,"CANCELLED");assert_eq!(runs,1);
+}
+fn office_attempt(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:&str,cancel:&Cancel)->Result<(),String>{
  let profile=temp.join(format!("office-profile-{}",uuid::Uuid::new_v4()));fs::create_dir_all(profile.join("user")).map_err(|e|e.to_string())?;
  // Never activate macros, external links or document JavaScript.
  let policy=r#"<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item><item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseSystemFileDialog" oor:op="fuse"><value>false</value></prop></item>"#;
