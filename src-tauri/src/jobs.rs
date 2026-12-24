@@ -108,7 +108,10 @@ fn office_retry_is_limited_to_initialization(){
  let err=retry_office_start(&stop,||{runs+=1;stop.store(true,Ordering::Release);Err("Office timeout during initialize".into())}).unwrap_err();
  assert_eq!(err,"CANCELLED");assert_eq!(runs,1);
 }
-fn office_attempt(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:&str,cancel:&Cancel)->Result<(),String>{
+// Build the full profile under the worker's own scratch directory. Existing
+// children of a host-created directory may retain a higher integrity label.
+#[cfg_attr(windows,allow(dead_code))]
+pub(crate) fn office_profile(temp:&Path)->Result<PathBuf,String>{
  let profile=temp.join(format!("office-profile-{}",uuid::Uuid::new_v4()));fs::create_dir_all(profile.join("user")).map_err(|e|e.to_string())?;
  // Never activate macros, external links or document JavaScript.
  let policy=r#"<?xml version="1.0"?><oor:items xmlns:oor="http://openoffice.org/2001/registry"><item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item><item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="UseSystemFileDialog" oor:op="fuse"><value>false</value></prop></item>"#;
@@ -134,15 +137,19 @@ fn office_attempt(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:&str
  }
  settings.push_str("</oor:items>");
  fs::write(profile.join("user/registrymodifications.xcu"),settings).map_err(|e|e.to_string())?;
+ Ok(profile)
+}
+fn office_attempt(engine:&Engine,input:&Path,output:&Path,temp:&Path,format:&str,cancel:&Cancel)->Result<(),String>{
  let dir=temp.join(format!("office-output-{}",uuid::Uuid::new_v4()));fs::create_dir(&dir).map_err(|e|e.to_string())?;
  let result=dir.join(input.file_name().ok_or("Missing Office filename")?).with_extension(format);
  #[cfg(windows)]
  {
-  engine.worker(json!({"mode":"office_convert","profile":profile,"input":input,"output":result,"format":format}),&[input],&[&profile,&dir],cancel)?;
+  engine.worker(json!({"mode":"office_convert","input":input,"output":result,"format":format}),&[input],&[&dir],cancel)?;
   validate_output_tree(&result,0)?;
  }
  #[cfg(not(windows))]
  {
+ let profile=office_profile(temp)?;
  let mut cmd=engine.command("soffice",&[input,temp],&[temp])?;let url=tauri::Url::from_directory_path(&profile).map_err(|_|"Invalid Office profile path")?.to_string();cmd.arg(format!("-env:UserInstallation={url}")).args(["--headless","--nologo","--nodefault","--nolockcheck","--norestore","--convert-to",format,"--outdir"]).arg(&dir).arg(input);
  engine.execute(cmd,cancel,300)?;
  }

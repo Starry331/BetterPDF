@@ -84,7 +84,6 @@ unsafe fn reason(office: Office, api: *const OfficeClass) -> &'static str {
 }
 pub fn convert(
     resources: &Path,
-    profile: &Path,
     input: &Path,
     output: &Path,
     format: &str,
@@ -120,7 +119,7 @@ pub fn convert(
     let mut writer = std::fs::File::create(&source).map_err(|_| "Cannot stage Office file")?;
     std::io::copy(&mut reader, &mut writer).map_err(|_| "Cannot stage Office data")?;
     drop(writer);
-    let profile = url(profile)?;
+    let profile = url(&crate::jobs::office_profile(stage.path())?)?;
     let input = url(&source)?;
     let destination = url(&target)?;
     let format = CString::new(format).map_err(|_| "Invalid format")?;

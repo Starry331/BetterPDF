@@ -26,8 +26,7 @@ fn run()->Result<Value,String>{
  match r["mode"].as_str().unwrap_or(""){
   #[cfg(windows)]
   "office_convert"=>{
-   let profile=Path::new(r["profile"].as_str().ok_or("Missing Office profile")?);
-   windows_office::convert(&engine.resources,profile,input()?,output()?,r["format"].as_str().ok_or("Missing Office format")?)?;
+   windows_office::convert(&engine.resources,input()?,output()?,r["format"].as_str().ok_or("Missing Office format")?)?;
    Ok(json!({}))
   },
   "webp"=>{jobs::webp_to_png(input()?,output()?)?;Ok(json!({}))},
