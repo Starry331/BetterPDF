@@ -16,7 +16,10 @@ fn run()->Result<Value,String>{
   let scratch=std::env::var_os("TMPDIR").map(PathBuf::from).filter(|p|p.is_absolute()&&p.is_dir()).ok_or("Missing private worker directory")?;
   tempfile::env::override_temp_dir(&scratch).map_err(|_|"Cannot select private worker directory")?;
  }
- let path=std::env::args_os().nth(1).ok_or("Missing worker request")?;
+ let path=std::env::args_os().nth(1);
+ #[cfg(windows)]
+ let path=path.or_else(||std::env::var_os("BPDF_OFFICE_REQUEST"));
+ let path=path.ok_or("Missing worker request")?;
  let mut bytes=Vec::new();fs::File::open(path).map_err(|_|"Missing worker request")?.take(1024*1024+1).read_to_end(&mut bytes).map_err(|_|"Unreadable worker request")?;
  if bytes.len()>1024*1024{return Err("Worker request exceeds limit".into())}
  let r:Value=serde_json::from_slice(&bytes).map_err(|_|"Invalid worker request")?;

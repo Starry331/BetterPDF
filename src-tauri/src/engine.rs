@@ -28,7 +28,17 @@ impl Engine {
   fs::write(file.path(),bytes).map_err(|_|"Could not stage worker request")?;
   let mut inputs=reads.to_vec();inputs.push(file.path());
   let mut command=self.command("bpdf-worker",&inputs,writes)?;
-  command.arg(file.path()).env("BPDF_RESOURCES",&self.resources);
+  command.env("BPDF_RESOURCES",&self.resources);
+  #[cfg(windows)]
+  if request["mode"]=="office_convert"{
+   // LibreOffice consumes process arguments. Keep the JSON request out of its open list.
+   command.env("BPDF_OFFICE_REQUEST",file.path());
+   if request["input"].as_str().and_then(|p|Path::new(p).extension()).and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("ppt")||v.eq_ignore_ascii_case("pptx")){
+    command.env("SAL_LOK_OPTIONS","unipoll");
+   }
+  }else{command.arg(file.path());}
+  #[cfg(not(windows))]
+  command.arg(file.path());
   #[cfg(all(windows,debug_assertions))]
   if std::env::var_os("BPDF_OFFICE_SMOKE").is_some(){command.env("BPDF_OFFICE_SMOKE","1");}
   let timeout=if request["mode"]=="office_convert"{

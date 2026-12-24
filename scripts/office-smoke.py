@@ -12,28 +12,7 @@ cli = Path(os.getenv("BPDF_TEST_CLI", root / "src-tauri/target/debug" / ("bpdf-c
 def invoke(directory, **data):
     request = directory / 'request.json'
     request.write_text(json.dumps(data), encoding='utf-8')
-    with subprocess.Popen([cli, request], stdout=subprocess.PIPE,stderr=subprocess.PIPE,encoding='utf-8',env=dict(os.environ,BPDF_OFFICE_SMOKE='1')) as child:
-        try:
-            out,err=child.communicate(timeout=9 if data.get('tool')=='ppt_pdf' and os.getenv('BPDF_FIXTURE_GDB') else 165)
-        except subprocess.TimeoutExpired:
-            if os.environ.get('GITHUB_ACTIONS')=='true' and os.getenv('BPDF_FIXTURE_GDB') and data.get('tool')=='ppt_pdf':
-                # The foreground CLI owns this single synthetic conversion.
-                # Report module and routine names only, never argument values.
-                find_child = """$all=Get-CimInstance Win32_Process; $ids=@(%d);for($i=0;$i -lt 5;$i++){$ids=@($all|Where-Object {$ids -contains $_.ParentProcessId}|ForEach-Object {$_.ProcessId});$all|Where-Object {$ids -contains $_.ProcessId -and $_.Name -eq 'bpdf-worker.exe'}|ForEach-Object {$_.ProcessId}}"""%child.pid
-                ids=subprocess.check_output(['pwsh','-NoProfile','-Command',find_child],text=True,timeout=6).split()
-                for pid in ids[-1:]:
-                    if not pid.isdecimal():continue
-                    trace=subprocess.run([os.environ['BPDF_FIXTURE_GDB'],'-nx','-batch','-iex','set auto-load off','-iex','set debuginfod enabled off','-ex','set print frame-arguments none','-ex','attach '+pid,'-ex','thread apply all bt 24','-ex','detach'],capture_output=True,text=True,errors='replace',timeout=14)
-                    for line in trace.stdout.splitlines():
-                        if line.startswith('Thread '):print('Fixture thread')
-                        if line.startswith('#'):print(line.split('(')[0].split(' at ')[0][:135],line.rsplit('\\',1)[-1][:50] if ' from ' in line else '')
-                    print('Fixture diagnostics',trace.returncode,flush=True)
-                print('Active presentation workers',len(ids),flush=True)
-            try:out,err=child.communicate(timeout=130)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                raise
-        result=subprocess.CompletedProcess(child.args,child.returncode,out,err)
+    result = subprocess.run([cli, request], capture_output=True, timeout=165, encoding='utf-8', env=dict(os.environ, BPDF_OFFICE_SMOKE='1'))
     if not result.stdout:
         raise RuntimeError(f'CLI failed with code {result.returncode}')
     report = json.loads(result.stdout)
