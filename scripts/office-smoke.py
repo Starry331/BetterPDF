@@ -38,9 +38,13 @@ with tempfile.TemporaryDirectory(prefix="BPDF 兼容 ") as temp:
             result = invoke(folder, action='info', input=target)
             if result['pages'] < 1 or (suffix == 'pptx' and result['pages'] != 3):
                 raise RuntimeError('Unexpected number of pages')
-            page = invoke(folder, action='page', page=0, input=target)
-            if not any('Notebook' in line['text'] for line in page['lines']):
-                raise RuntimeError('Office conversion lost table text')
+            for index in range(3 if suffix == 'pptx' else 1):
+                page = invoke(folder, action='page', page=index, input=target)
+                text = ''.join(''.join(line['text'].split()) for line in page['lines'])
+                if 'Notebook' not in text:
+                    raise RuntimeError(f'Office conversion lost table text on page {index + 1}')
+                if suffix == 'pptx' and f'Page{index + 1}' not in text:
+                    raise RuntimeError(f'Missing or out-of-order slide {index + 1}')
             print(f'PASS {suffix} round trip preserved text', flush=True)
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             failures.append(suffix)

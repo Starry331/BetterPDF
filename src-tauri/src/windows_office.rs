@@ -24,14 +24,6 @@ struct OfficeClass {
     error: unsafe extern "C" fn(Office) -> *mut c_char,
     load_options: unsafe extern "C" fn(Office, *const c_char, *const c_char) -> Document,
     free_error: unsafe extern "C" fn(*mut c_char),
-    // registerCallback through signDocument in LibreOfficeKitClass.
-    _unused: [*const c_void; 7],
-    run_loop: unsafe extern "C" fn(
-        Office,
-        extern "C" fn(*mut c_void, i32) -> i32,
-        extern "C" fn(*mut c_void),
-        *mut c_void,
-    ),
 }
 #[repr(C)]
 struct DocumentClass {
@@ -90,47 +82,64 @@ unsafe fn reason(office: Office, api: *const OfficeClass) -> &'static str {
     }
     "unclassified"
 }
-type Conversion = Box<dyn FnOnce() -> Result<(), String>>;
-thread_local! {
-    static PENDING: std::cell::RefCell<Option<Conversion>> = const {std::cell::RefCell::new(None)};
+// Impress may resize native windows during load. Calling it from a second
+// thread while holding the Office UI lock can block both threads forever.
+// Post exactly one task to the bundled VCL event loop. This is the release
+// x64 ABI of LibreOffice 26.8.3 (include/tools/link.hxx, vcl/svapp.hxx).
+// Reject other signatures. No global hooks or cross-process UI messages.
+#[repr(C)]
+struct EventLink {
+    invoke: extern "C" fn(*mut c_void, *mut c_void),
+    instance: *mut c_void,
 }
-#[link(name = "user32")]
-unsafe extern "system" {
-    fn SetTimer(
-        window: *mut c_void,
-        id: usize,
-        interval: u32,
-        callback: extern "system" fn(*mut c_void, u32, usize, u32),
-    ) -> usize;
-    fn KillTimer(window: *mut c_void, id: usize) -> i32;
+type PostEvent = unsafe extern "C" fn(*const EventLink, *mut c_void, bool) -> *mut c_void;
+struct Pending {
+    run: Box<dyn FnOnce() -> Result<(), String>>,
+    done: std::sync::mpsc::Sender<Result<(), String>>,
 }
-extern "system" fn on_ready(_: *mut c_void, _: u32, id: usize, _: u32) {
-    unsafe {
-        KillTimer(std::ptr::null_mut(), id);
+extern "C" fn on_event(_: *mut c_void, data: *mut c_void) {
+    // VCL copies the link and delivers the caller data once. Take ownership
+    // before opening the document, which may itself pump nested UI events.
+    let Pending { run, done } = unsafe { *Box::from_raw(data.cast::<Pending>()) };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .unwrap_or_else(|_| Err("Presentation conversion failed".into()));
+    let _ = done.send(result);
+}
+
+unsafe fn convert_presentation(
+    program: &Path,
+    run: Box<dyn FnOnce() -> Result<(), String>>,
+) -> Result<(), String> {
+    let library = LoadLibraryExW(
+        wide(&program.join("mergedlo.dll")).as_ptr(),
+        std::ptr::null_mut(),
+        0x100 | 0x400 | 0x800,
+    );
+    if library.is_null() {
+        return Err("Missing Office event runtime".into());
     }
-    dispatch();
-}
-extern "C" fn poll(_: *mut c_void, _: i32) -> i32 {
-    dispatch();
-    0
-}
-extern "C" fn wake(_: *mut c_void) {}
-fn dispatch() {
-    // Remove the task before entering the engine. Nested message pumps must
-    // never re-enter a conversion, including when closing the document.
-    let Some(task) = PENDING.with(|slot| slot.borrow_mut().take()) else {
-        return;
+    let symbol = GetProcAddress(
+        library,
+        c"?PostUserEvent@Application@@SAPEAUImplSVEvent@@AEBV?$Link@PEAXX@@PEAX_N@Z".as_ptr(),
+    );
+    if symbol.is_null() {
+        return Err("Incompatible Office event runtime".into());
+    }
+    let post: PostEvent = transmute(symbol);
+    let link = EventLink {
+        invoke: on_event,
+        instance: std::ptr::null_mut(),
     };
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task))
-        .unwrap_or_else(|_| Err("Office conversion failed".into()));
-    let (code, reply) = match result {
-        Ok(()) => (0, serde_json::json!({"ok":true,"result":{}})),
-        Err(error) => (1, serde_json::json!({"ok":false,"error":error})),
-    };
-    println!("BPDF_RESULT:{reply}");
-    // Only this disposable Office worker exits. The parent owns all scratch
-    // storage, validation and publication, including on failure or cancellation.
-    std::process::exit(code);
+    let (done, result) = std::sync::mpsc::channel();
+    let data = Box::into_raw(Box::new(Pending { run, done }));
+    if post(&link, data.cast(), false).is_null() {
+        // A rejected event never takes ownership of its caller data.
+        drop(Box::from_raw(data));
+        return Err("Cannot dispatch Office task".into());
+    }
+    // The parent controls cancellation and the process deadline. Keep the
+    // Office handle alive until the event has released the document.
+    result.recv().map_err(|_| "Presentation task stopped")?
 }
 
 pub fn convert(resources: &Path, input: &Path, output: &Path, format: &str) -> Result<(), String> {
@@ -238,22 +247,13 @@ pub fn convert(resources: &Path, input: &Path, output: &Path, format: &str) -> R
             std::fs::copy(&target, output).map_err(|_| "Could not collect Office output")?;
             Ok(())
         };
-        if !impress {
-            let result = export();
-            println!("BPDF_OFFICE:shutdown");
-            ((*api).destroy)(office);
-            return result;
-        }
-        // Impress resizes its windows during import. Dispatch only after
-        // Windows has entered the Office event loop on this worker thread.
-        PENDING.with(|slot| *slot.borrow_mut() = Some(Box::new(export)));
-        println!("BPDF_OFFICE:event loop");
-        let timer = SetTimer(std::ptr::null_mut(), 0, 100, on_ready);
-        if timer == 0 {
-            return Err("Cannot dispatch Office task".into());
-        }
-        ((*api).run_loop)(office, poll, wake, std::ptr::null_mut());
-        KillTimer(std::ptr::null_mut(), timer);
-        Err("Office closed before conversion".into())
+        let result = if impress {
+            convert_presentation(&program, Box::new(export))
+        } else {
+            export()
+        };
+        println!("BPDF_OFFICE:shutdown");
+        ((*api).destroy)(office);
+        result
     }
 }

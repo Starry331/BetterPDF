@@ -33,9 +33,6 @@ impl Engine {
   if request["mode"]=="office_convert"{
    // LibreOffice consumes process arguments. Keep the JSON request out of its open list.
    command.env("BPDF_OFFICE_REQUEST",file.path());
-   if request["input"].as_str().and_then(|p|Path::new(p).extension()).and_then(|v|v.to_str()).is_some_and(|v|v.eq_ignore_ascii_case("ppt")||v.eq_ignore_ascii_case("pptx")){
-    command.env("SAL_LOK_OPTIONS","unipoll");
-   }
   }else{command.arg(file.path());}
   #[cfg(not(windows))]
   command.arg(file.path());
