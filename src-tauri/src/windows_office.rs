@@ -82,12 +82,7 @@ unsafe fn reason(office: Office, api: *const OfficeClass) -> &'static str {
     }
     "unclassified"
 }
-pub fn convert(
-    resources: &Path,
-    input: &Path,
-    output: &Path,
-    format: &str,
-) -> Result<(), String> {
+pub fn convert(resources: &Path, input: &Path, output: &Path, format: &str) -> Result<(), String> {
     if !matches!(format, "pdf" | "docx" | "pptx" | "xlsx") {
         return Err("Unsupported Office format".into());
     }
@@ -113,13 +108,18 @@ pub fn convert(
         return Err("Unsupported Office source".into());
     }
     let stage = tempfile::tempdir().map_err(|_| "Office scratch directory unavailable")?;
+    let slides = matches!(extension.as_str(), "pptx" | "ppt");
     let source = stage.path().join("input").with_extension(extension);
     let target = stage.path().join("result").with_extension(format);
     let mut reader = std::fs::File::open(input).map_err(|_| "Cannot read selected Office file")?;
     let mut writer = std::fs::File::create(&source).map_err(|_| "Cannot stage Office file")?;
     std::io::copy(&mut reader, &mut writer).map_err(|_| "Cannot stage Office data")?;
     drop(writer);
-    let profile = url(&crate::jobs::office_profile(stage.path())?)?;
+    let profile_dir = crate::jobs::office_profile(stage.path())?;
+    if slides {
+        return convert_slides(&program, &profile_dir, &source, output, format);
+    }
+    let profile = url(&profile_dir)?;
     let input = url(&source)?;
     let destination = url(&target)?;
     let format = CString::new(format).map_err(|_| "Invalid format")?;
@@ -152,11 +152,15 @@ pub fn convert(
         let init: Init = transmute(hook);
         use std::io::Write;
         println!("BPDF_OFFICE:initialize");
-        std::io::stdout().flush().map_err(|_|"Office status unavailable")?;
+        std::io::stdout()
+            .flush()
+            .map_err(|_| "Office status unavailable")?;
         let office = init(install.as_ptr(), profile.as_ptr());
         let api = checked_class(office).map_err(|_| "Bundled Office initialization failed")?;
         println!("BPDF_OFFICE:load");
-        std::io::stdout().flush().map_err(|_|"Office status unavailable")?;
+        std::io::stdout()
+            .flush()
+            .map_err(|_| "Office status unavailable")?;
         let document = ((*api).load_options)(
             office,
             input.as_ptr(),
@@ -185,4 +189,81 @@ pub fn convert(
         std::fs::copy(&target, output).map_err(|_| "Could not collect Office output")?;
         Ok(())
     }
+}
+
+// Impress creates interactive views on LibreOfficeKit load. Invoke the
+// bundled batch entry point directly, in the same AppContainer and parent
+// Job Object. The worker always owns a new profile and a private input copy.
+fn convert_slides(
+    program: &Path,
+    profile: &Path,
+    input: &Path,
+    output: &Path,
+    format: &str,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let filter = match format {
+        "pdf" => "pdf:impress_pdf_Export",
+        "pptx" => "pptx:Impress MS PowerPoint 2007 XML",
+        _ => return Err("Unsupported presentation format".into()),
+    };
+    let stage = input.parent().ok_or("Missing presentation workspace")?;
+    let out_dir = stage.join("slides");
+    std::fs::create_dir(&out_dir).map_err(|_| "Cannot stage presentation")?;
+    let profile_url =
+        tauri::Url::from_directory_path(profile).map_err(|_| "Invalid Office profile")?;
+    let result = out_dir.join("input").with_extension(format);
+    let mut cmd = Command::new(program.join("soffice.bin"));
+    cmd.current_dir(program)
+        .creation_flags(0x08000000)
+        .env("PATH", program)
+        .env("SAL_DISABLE_OPENGL", "1")
+        .env("SAL_DISABLE_PRINTERLIST", "1")
+        .arg(format!("-env:UserInstallation={profile_url}"))
+        .args([
+            "--headless",
+            "--invisible",
+            "--nologo",
+            "--nodefault",
+            "--nofirststartwizard",
+            "--nolockcheck",
+            "--norestore",
+            "--convert-to",
+            filter,
+            "--outdir",
+        ])
+        .arg(&out_dir)
+        .arg(input)
+        .stdin(Stdio::from(
+            std::fs::File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(stage.join("batch.in"))
+                .map_err(|_| "Cannot prepare batch input")?,
+        ));
+    // Suppress Office diagnostics, which may contain arbitrary document data.
+    for attempt in 0..2 {
+        println!("BPDF_OFFICE:load");
+        let sink =
+            std::fs::File::create(stage.join("batch.log")).map_err(|_| "Cannot stage status")?;
+        cmd.stdout(sink.try_clone().map_err(|_| "Cannot stage status")?)
+            .stderr(sink);
+        let status = cmd.status().map_err(|_| "Cannot start isolated Impress")?;
+        if status.code() == Some(81) && attempt == 0 && !result.exists() {
+            continue;
+        }
+        if !status.success() {
+            return Err(format!("Impress exited ({})", status.code().unwrap_or(-1)));
+        }
+        break;
+    }
+    let meta =
+        std::fs::symlink_metadata(&result).map_err(|_| "Impress did not produce an output file")?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 2 * 1024 * 1024 * 1024 {
+        return Err("Invalid presentation output".into());
+    }
+    std::fs::copy(&result, output).map_err(|_| "Cannot collect presentation output")?;
+    Ok(())
 }
