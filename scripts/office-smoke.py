@@ -19,9 +19,9 @@ def invoke(directory, **data):
             if os.environ.get('GITHUB_ACTIONS')=='true' and os.getenv('BPDF_FIXTURE_GDB') and data.get('tool')=='ppt_pdf':
                 # The foreground CLI owns this single synthetic conversion.
                 # Report module and routine names only, never argument values.
-                find_child = """$all=Get-CimInstance Win32_Process; $ids=@(%d);for($i=0;$i -lt 5;$i++){$ids=@($all|Where-Object {$ids -contains $_.ParentProcessId}|ForEach-Object {$_.ProcessId});$all|Where-Object {$ids -contains $_.ProcessId -and $_.Name -eq 'soffice.bin'}|ForEach-Object {$_.ProcessId}}"""%child.pid
+                find_child = """$all=Get-CimInstance Win32_Process; $ids=@(%d);for($i=0;$i -lt 5;$i++){$ids=@($all|Where-Object {$ids -contains $_.ParentProcessId}|ForEach-Object {$_.ProcessId});$all|Where-Object {$ids -contains $_.ProcessId -and $_.Name -eq 'bpdf-worker.exe'}|ForEach-Object {$_.ProcessId}}"""%child.pid
                 ids=subprocess.check_output(['pwsh','-NoProfile','-Command',find_child],text=True,timeout=6).split()
-                for pid in ids:
+                for pid in ids[-1:]:
                     if not pid.isdecimal():continue
                     trace=subprocess.run([os.environ['BPDF_FIXTURE_GDB'],'-nx','-batch','-iex','set auto-load off','-iex','set debuginfod enabled off','-ex','set print frame-arguments none','-ex','attach '+pid,'-ex','thread apply all bt 24','-ex','detach'],capture_output=True,text=True,errors='replace',timeout=14)
                     for line in trace.stdout.splitlines():
