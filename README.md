@@ -8,9 +8,11 @@ Make PDF better. A lightweight, local-first PDF workspace.
 
 The [Mac preview](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) adds five output sizes, offline OCR for scanned pages and improved Word layout. Open the DMG and drag BPDF to Applications. This build is signed locally and lacks Apple notarization. The Windows download remains on dev.6 pending installer validation.
 
-[Per-tool checks](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [Development source](https://github.com/Starry331/BetterPDF/tree/codex/dev7-hardening)
+[Per-tool checks](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [Development source](https://github.com/Starry331/BetterPDF/tree/codex/dev8-mobile)
 
-[iPhone and iPad development](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · No IPA is available yet.
+**[Android 10+ · ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.8-android.1/BPDF-dev.8-android-arm64.apk)** · [Android build and checks](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/ANDROID.md)
+
+[iPhone and iPad development](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/IOS.md) · No IPA is available yet.
 
 
 ## Features and status

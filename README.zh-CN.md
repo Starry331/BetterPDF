@@ -6,9 +6,11 @@
 
 本次 [Mac 开发预览](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) 提供五档压缩、扫描页自动识别和 Word 排版优化。打开 DMG，将 BPDF 拖入“应用程序”。本版本采用本地签名，未经 Apple 公证。Windows 新版仍在验收，下载暂为 dev.6。
 
-[逐项检查报告](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [开发版源码](https://github.com/Starry331/BetterPDF/tree/codex/dev7-hardening)
+[逐项检查报告](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [开发版源码](https://github.com/Starry331/BetterPDF/tree/codex/dev8-mobile)
 
-[iPhone 和 iPad 开发进度](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/IOS.md) · 暂无可下载的 IPA。
+**[Android 10+ · ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.8-android.1/BPDF-dev.8-android-arm64.apk)** · [Android 构建与验证](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/ANDROID.md)
+
+[iPhone 和 iPad 开发进度](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/IOS.md) · 暂无可下载的 IPA。
 
 本地 PDF 阅读、编辑与转换桌面应用。Tauri 2 / Svelte 5 / TypeScript / Rust，原生 MuPDF 渲染，AGPL-3.0-only。
 
