@@ -1,0 +1,1292 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+package org.bpdf.mobile;
+
+import static org.bpdf.mobile.Core.obj;
+
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+public class Main extends Activity {
+  static final int BLUE = 0xff315ce3, INK = 0xff17233c, MUTED = 0xff62708a, BG = 0xfff3f5fa,
+                   WHITE = Color.WHITE, SOFT = 0xffe8edff;
+  static final String[] groups = {"pages", "export", "input", "optimize", "protect", "edit"};
+  static final String[] names = {
+      "整理页面", "从 PDF 转换", "文件转换", "优化 PDF", "保护文档", "阅读与编辑"};
+  static final String[] badges = groups;
+  static final int[] colors = {0xff6554d8, BLUE, 0xff047961, 0xffbb5b09, 0xffb24171, 0xff186c97};
+  final Map<String, JSONArray> catalog = new LinkedHashMap<>();
+  final ExecutorService worker = Executors.newSingleThreadExecutor();
+  LinearLayout root, body;
+  FrameLayout frame;
+  JSONObject doc;
+  volatile String active = "";
+  String group = "", queued = "", title = "", query = "", part = "", invite = "", search = "";
+  boolean dirty = false, merging = false, tools = false, savingOriginalFormat = false;
+  volatile boolean canceled = false;
+  boolean allowCancel;
+  int page = 0, offset = 0;
+  File output, pending;
+  String pendingName;
+  Bitmap image;
+  int dp(float n) {
+    return Math.round(n * getResources().getDisplayMetrics().density);
+  }
+  GradientDrawable shape(int color, int rad) {
+    GradientDrawable d = new GradientDrawable();
+    d.setColor(color);
+    d.setCornerRadius(dp(rad));
+    return d;
+  }
+  void pad(View v, int x, int y) {
+    v.setPadding(dp(x), dp(y), dp(x), dp(y));
+  }
+  LinearLayout stack(boolean row) {
+    LinearLayout l = new LinearLayout(this);
+    l.setOrientation(row ? 0 : 1);
+    l.setGravity(Gravity.CENTER_VERTICAL);
+    return l;
+  }
+  void flex(LinearLayout l, View v) {
+    l.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
+  }
+  void gap(LinearLayout l, int n) {
+    l.addView(new Space(this), dp(n), dp(n));
+  }
+  TextView text(String s, int size, int color, boolean bold) {
+    TextView v = new TextView(this);
+    v.setText(s);
+    v.setTextSize(size);
+    v.setTextColor(color);
+    if (bold)
+      v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    return v;
+  }
+  void click(View v, Runnable r) {
+    v.setFocusable(true);
+    v.setOnClickListener(w -> r.run());
+    android.util.TypedValue t = new android.util.TypedValue();
+    getTheme().resolveAttribute(android.R.attr.selectableItemBackground, t, true);
+    v.setForeground(getDrawable(t.resourceId));
+  }
+  TextView button(String s, boolean primary, Runnable r) {
+    TextView t = text(s, 15, primary ? WHITE : BLUE, true);
+    t.setGravity(Gravity.CENTER);
+    t.setMinHeight(dp(48));
+    pad(t, 10, 8);
+    t.setBackground(shape(primary ? BLUE : WHITE, 15));
+    click(t, r);
+    return t;
+  }
+  View mark(String s, int c) {
+    if (s.equals("W") || s.equals("X")) {
+      TextView t = text(s, 20, c, true);
+      t.setGravity(Gravity.CENTER);
+      t.setBackground(shape((c & 0xffffff) | 0x14000000, 12));
+      return t;
+    }
+    View v = new View(this) {
+      final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+      protected void onDraw(Canvas canvas) {
+        canvas.scale(getWidth() / 40f, getHeight() / 40f);
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeWidth(1.8f);
+        pen.setStrokeCap(Paint.Cap.ROUND);
+        pen.setStrokeJoin(Paint.Join.ROUND);
+        pen.setColor(c);
+        switch (s) {
+          case "pages":
+          case "merge":
+            canvas.drawRoundRect(14, 10, 28, 26, 2, 2, pen);
+            canvas.drawLines(new float[] {10, 14, 10, 29, 10, 29, 24, 29}, pen);
+            canvas.drawLine(18, 18, 24, 18, pen);
+            if (s.equals("merge"))
+              canvas.drawLine(21, 15, 21, 21, pen);
+            else
+              canvas.drawLine(18, 22, 22, 22, pen);
+            break;
+          case "compress":
+          case "optimize":
+            for (int r = 0; r < 4; r++) {
+              canvas.drawLines(new float[] {11, 16, 16, 16, 16, 16, 16, 11, 11, 11, 16, 16}, pen);
+              canvas.rotate(90, 20, 20);
+            }
+            break;
+          case "input":
+          case "export":
+            canvas.drawLines(new float[] {11, 20, 11, 28, 11, 28, 29, 28, 29, 28, 29, 20}, pen);
+            if (s.equals("input"))
+              canvas.rotate(180, 20, 17);
+            canvas.drawLines(new float[] {20, 11, 20, 23, 20, 11, 15, 16, 20, 11, 25, 16}, pen);
+            break;
+          case "protect":
+            canvas.drawRoundRect(12, 17, 28, 29, 3, 3, pen);
+            canvas.drawArc(15, 10, 25, 24, 180, 180, false, pen);
+            canvas.drawLine(20, 22, 20, 24, pen);
+            break;
+          default:
+            canvas.rotate(40, 20, 20);
+            canvas.drawRoundRect(17, 9, 23, 26, 1, 1, pen);
+            canvas.drawLines(new float[] {17, 26, 20, 30, 20, 30, 23, 26, 17, 14, 23, 14}, pen);
+        }
+      }
+    };
+    v.setBackground(shape((c & 0xffffff) | 0x14000000, 12));
+    return v;
+  }
+  void row(LinearLayout parent, String icon, int c, String name, String sub, Runnable action) {
+    LinearLayout l = stack(true);
+    pad(l, 14, 12);
+    l.addView(mark(icon, c), dp(42), dp(42));
+    gap(l, 13);
+    LinearLayout labels = stack(false);
+    labels.addView(text(name, 16, INK, true));
+    if (!sub.isEmpty()) {
+      gap(labels, 3);
+      labels.addView(text(sub, 12, MUTED, false));
+    }
+    flex(l, labels);
+    gap(l, 6);
+    l.addView(text("›", 23, MUTED, false));
+    click(l, action);
+    parent.addView(l);
+  }
+  EditText field(String hint, String value) {
+    EditText v = new EditText(this);
+    v.setHint(hint);
+    v.setText(value);
+    v.setSingleLine();
+    v.setTextSize(16);
+    v.setBackground(shape(WHITE, 14));
+    pad(v, 14, 12);
+    v.setMinHeight(dp(49));
+    return v;
+  }
+  void toast(String s) {
+    Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+  }
+  void screen() {
+    root.removeAllViews();
+    root.setBackgroundColor(BG);
+    pad(root, 16, 10);
+    root.setAlpha(.7f);
+    root.animate().alpha(1).setDuration(140).start();
+  }
+  void scroll() {
+    ScrollView sv = new ScrollView(this);
+    sv.setVerticalScrollBarEnabled(false);
+    body = stack(false);
+    sv.addView(body);
+    root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+  }
+  void bar(String name, String right, Runnable fn) {
+    LinearLayout l = stack(true);
+    l.addView(button("‹ 返回", false, this::back));
+    gap(l, 10);
+    TextView t = text(name, 17, INK, true);
+    t.setSingleLine();
+    t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+    t.setGravity(Gravity.CENTER);
+    flex(l, t);
+    gap(l, 10);
+    l.addView(button(right, false, fn));
+    root.addView(l);
+    gap(root, 12);
+  }
+  protected void onCreate(Bundle b) {
+    super.onCreate(b);
+    getWindow().setStatusBarColor(BG);
+    getWindow().setNavigationBarColor(BG);
+    frame = new FrameLayout(this);
+    frame.setBackgroundColor(BG);
+    frame.setSystemUiVisibility(
+        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    frame.setOnApplyWindowInsetsListener((v, i) -> {
+      v.setPadding(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(),
+          i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+      return i;
+    });
+    root = stack(false);
+    frame.addView(root);
+    setContentView(frame);
+    try (InputStream in = getAssets().open("tools.json");
+        ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+      Core.copy(in, out, 100000);
+      JSONArray a = new JSONArray(out.toString("UTF-8"));
+      for (int i = 0; i < a.length(); i++) {
+        JSONArray t = a.getJSONArray(i);
+        catalog.put(t.getString(0), t);
+      }
+    } catch (Exception e) {
+      throw new IllegalStateException(e);
+    }
+    home();
+  }
+  void home() {
+    tools = false;
+    group = "";
+    screen();
+    LinearLayout top = stack(true);
+    flex(top, text("Better PDF", 28, INK, true));
+    top.addView(button("协作", false, this::collab));
+    root.addView(top);
+    gap(root, 15);
+    scroll();
+    LinearLayout hero = stack(true);
+    pad(hero, 21, 23);
+    GradientDrawable g =
+        new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xff2549bd, 0xff4c70f1});
+    g.setCornerRadius(dp(24));
+    hero.setBackground(g);
+    LinearLayout left = stack(false);
+    left.addView(text("打开文档", 25, WHITE, true));
+    gap(left, 5);
+    left.addView(text("PDF  ·  Word  ·  Excel  ·  PPT", 13, 0xffe3ebff, false));
+    gap(left, 20);
+    left.addView(text("从设备中选择   →", 15, WHITE, true));
+    flex(hero, left);
+    View paper = new View(this) {
+      protected void onDraw(Canvas c) {
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        c.scale(getWidth() / 100f, getHeight() / 110f);
+        c.save();
+        c.rotate(-12, 50, 55);
+        p.setColor(0x58ffffff);
+        c.drawRoundRect(9, 13, 72, 100, 8, 8, p);
+        c.restore();
+        c.rotate(10, 50, 55);
+        p.setColor(WHITE);
+        c.drawRoundRect(26, 8, 90, 94, 8, 8, p);
+        p.setColor(0xffc8d5ff);
+        for (int i = 0; i < 3; i++) c.drawRoundRect(37, 26 + i * 10, 78 - i * 5, 30 + i * 10, 2, 2, p);
+        p.setColor(0xfff05b66);
+        c.drawRoundRect(15, 58, 66, 82, 5, 5, p);
+        p.setColor(WHITE);
+        p.setTextSize(15);
+        p.setFakeBoldText(true);
+        c.drawText("PDF", 25, 75, p);
+      }
+    };
+    hero.addView(paper, dp(96), dp(106));
+    click(hero, () -> pick("", false));
+    body.addView(hero);
+    gap(body, 23);
+    body.addView(text("常用工具", 19, INK, true));
+    gap(body, 12);
+    LinearLayout quick = stack(true);
+    String[] ids = {"compress", "to_docx", "merge", "to_xlsx"}, icons = {"compress", "W", "merge", "X"},
+             titles = {"压缩", "转 Word", "合并", "转 Excel"};
+    for (int i = 0; i < ids.length; i++) {
+      String id = ids[i];
+      LinearLayout tile = stack(false);
+      tile.setGravity(Gravity.CENTER);
+      tile.setBackground(shape(WHITE, 17));
+      pad(tile, 0, 13);
+      tile.addView(mark(icons[i], colors[new int[] {3, 1, 0, 2}[i]]), dp(40), dp(40));
+      gap(tile, 7);
+      TextView caption = text(titles[i], 13, INK, true);
+      caption.setGravity(Gravity.CENTER);
+      tile.addView(caption);
+      click(tile, () -> choose(id));
+      if (i > 0)
+        gap(quick, 8);
+      flex(quick, tile);
+    }
+    body.addView(quick);
+    gap(body, 22);
+    LinearLayout title = stack(true);
+    flex(title, text("工具分类", 19, INK, true));
+    title.addView(button("全部工具  ›", false, () -> menu("")));
+    body.addView(title);
+    gap(body, 10);
+    categories(body);
+    TextView about = text("Better PDF   ·   dev.8   ·   开源许可", 13, MUTED, false);
+    about.setGravity(Gravity.CENTER);
+    pad(about, 4, 12);
+    click(about,
+        ()
+            -> new AlertDialog.Builder(this)
+                .setTitle("Better PDF")
+                .setMessage(
+                    "本地文档工具 · Android "
+                    + "开发预览\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n\nA"
+                    + "GPL-3.0 · 使用 MuPDF 和 Tesseract。许可证和组件清单随应用内置。\n\n源码  "
+                    + "github.com/Starry331/BetterPDF")
+                .setPositiveButton("完成", null)
+                .show());
+    body.addView(about);
+  }
+  void categories(LinearLayout into) {
+    LinearLayout list = stack(false);
+    list.setBackground(shape(WHITE, 18));
+    into.addView(list);
+    String[] labels = {"合并、拆分、旋转与裁剪", "Word、表格、图片与更多格式",
+        "将办公文档与图片转为 PDF", "压缩、修复与文字识别", "密码、水印与压平", "全文查找、批注与表单"};
+    for (int i = 0; i < groups.length; i++) {
+      if (doc != null && i == 2)
+        continue;
+      final int k = i;
+      row(list, badges[i], colors[i], names[i], labels[i], () -> menu(groups[k]));
+    }
+    gap(into, 18);
+  }
+  void menu(String category) {
+    tools = true;
+    group = category;
+    screen();
+    int pos = Arrays.asList(groups).indexOf(category);
+    bar(pos < 0 ? "全部工具" : names[pos], "完成", this::showDocument);
+    EditText filter = field("搜索工具或格式", "");
+    root.addView(filter);
+    gap(root, 12);
+    scroll();
+    LinearLayout list = body;
+    Runnable draw = () -> {
+      list.removeAllViews();
+      String term = filter.getText().toString().trim().toLowerCase(Locale.ROOT);
+      if (category.isEmpty() && term.isEmpty()) {
+        categories(list);
+        return;
+      }
+      list.setBackground(shape(WHITE, 18));
+      for (JSONArray t : catalog.values()) {
+        String id = t.optString(0), kind = t.optString(2);
+        if (doc != null && kind.equals("input") || !category.isEmpty() && !kind.equals(category)
+            || !t.toString().toLowerCase(Locale.ROOT).contains(term))
+          continue;
+        int i = Arrays.asList(groups).indexOf(kind);
+        row(list, badges[i], colors[i], t.optString(1), t.optString(3), () -> choose(id));
+      }
+      if (list.getChildCount() == 0)
+        list.addView(text("没有符合条件的工具", 16, MUTED, false));
+    };
+    filter.addTextChangedListener(new TextWatcher() {
+      public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+      public void onTextChanged(CharSequence s, int a, int b, int c) {}
+      public void afterTextChanged(Editable s) {
+        draw.run();
+      }
+    });
+    draw.run();
+  }
+  void choose(String id) {
+    if (doc == null)
+      pick(id, false);
+    else {
+      showDocument();
+      tool(id);
+    }
+  }
+  void pick(String id, boolean merge) {
+    queued = id;
+    merging = merge;
+    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+    i.setType(merge || !id.isEmpty() && !catalog.get(id).optString(2).equals("input") ? "application/pdf"
+                                                                                      : "*/*");
+    startActivityForResult(i, 1);
+  }
+  interface Job {
+    JSONObject run() throws Exception;
+  }
+  interface Result {
+    void receive(JSONObject r);
+  }
+  void execute(Job work, Result callback) {
+    execute(work, callback, true);
+  }
+  void execute(Job work, Result callback, boolean canCancel) {
+    if (!active.isEmpty())
+      return;
+    String key = UUID.randomUUID().toString();
+    active = key;
+    canceled = false;
+    allowCancel = canCancel;
+    LinearLayout banner = stack(true);
+    banner.setBackground(shape(WHITE, 20));
+    pad(banner, 20, 15);
+    banner.addView(new ProgressBar(this), dp(30), dp(30));
+    gap(banner, 12);
+    flex(banner, text(canCancel ? "正在处理…" : "正在保存…", 16, INK, true));
+    if (canCancel)
+      banner.addView(button("取消", false, () -> {
+        canceled = true;
+        Core.cancel(key);
+      }));
+    FrameLayout shade = new FrameLayout(this);
+    shade.setClickable(true);
+    shade.setBackgroundColor(0x40172436);
+    FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+    params.setMargins(dp(26), 0, dp(26), 0);
+    shade.addView(banner, params);
+    frame.addView(shade);
+    worker.execute(() -> {
+      JSONObject data;
+      try {
+        data = work.run();
+      } catch (Exception e) {
+        String msg = e.getMessage();
+        data = obj("error", msg == null || msg.contains("/") ? "无法处理此文件" : msg);
+      }
+      JSONObject r = data;
+      runOnUiThread(() -> {
+        frame.removeView(shade);
+        active = "";
+        if (isDestroyed())
+          return;
+        Runnable retry = restoreDraft;
+        restoreDraft = null;
+        if (r.has("error")) {
+          if (retry != null)
+            retry.run();
+          String s = r.optString("error");
+          if (s.equals("PASSWORD_REQUIRED"))
+            ask("打开密码", "密码", "", true, v -> open(v));
+          else if (!s.equals("CANCELLED"))
+            toast(s);
+        } else
+          callback.receive(r);
+      });
+    });
+  }
+  JSONObject send(JSONObject args) throws Exception {
+    if (canceled)
+      throw new IOException("CANCELLED");
+    return Core.call(this, args.put("requestId", active));
+  }
+  Runnable restoreDraft;
+  void op(String operation, Result callback, Object... args) {
+    JSONObject o = obj(args);
+    execute(()
+                -> send(o.put("op", operation)
+                        .put("page", page)
+                        .put("documentId", doc.optString("documentId"))
+                        .put("revision", doc.optLong("revision"))),
+        callback);
+  }
+  protected void onActivityResult(int code, int result, Intent intent) {
+    super.onActivityResult(code, result, intent);
+    if (result != RESULT_OK || intent == null || intent.getData() == null)
+      return;
+    Uri uri = intent.getData();
+    if (code == 2) {
+      execute(
+          ()
+              -> {
+            try (InputStream in = new FileInputStream(output);
+                OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+              Core.copy(in, out, Long.MAX_VALUE);
+            }
+            return obj();
+          },
+          r
+          -> {
+            if (savingOriginalFormat)
+              dirty = false;
+            toast("副本已保存");
+          },
+          false);
+      return;
+    }
+    execute(
+        ()
+            -> {
+          String name = null;
+          try (Cursor c = getContentResolver().query(
+                   uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst())
+              name = c.getString(0);
+          }
+          if (name == null || !name.matches("(?s).+\\.[A-Za-z0-9]{1,6}"))
+            throw new IOException("请选择支持的文件格式");
+          String suffix = name.substring(name.lastIndexOf('.')).toLowerCase(Locale.ROOT);
+          if (!queued.isEmpty()) {
+            String allowed = null;
+            switch (queued) {
+              case "word_pdf":
+                allowed = ".docx";
+                break;
+              case "ppt_pdf":
+                allowed = ".pptx";
+                break;
+              case "excel_pdf":
+                allowed = ".xlsx";
+                break;
+              case "images_pdf":
+                allowed = ".png .jpg .jpeg";
+                break;
+              case "epub_pdf":
+                allowed = ".epub";
+                break;
+              case "caj_pdf":
+                allowed = ".caj .hn .nh";
+                break;
+            }
+            if (allowed != null && !Arrays.asList(allowed.split(" ")).contains(suffix))
+              throw new IOException(catalog.get(queued).optString(3));
+          }
+          Core.init(this);
+          if (pending != null)
+            pending.delete();
+          pending = File.createTempFile("import", suffix, new File(getCacheDir(), "workspace"));
+          pendingName = name;
+          try (InputStream in = getContentResolver().openInputStream(uri);
+              OutputStream out = new FileOutputStream(pending)) {
+            Core.copy(in, out, 512L << 20, () -> canceled);
+          } catch (Exception e) {
+            pending.delete();
+            throw e;
+          }
+          return obj();
+        },
+        r -> {
+          if (canceled) {
+            pending.delete();
+            return;
+          }
+          if (merging)
+            op("merge", merged -> {
+              pending.delete();
+              publish(merged);
+            }, "path", pending.getPath());
+          else
+            open("");
+        });
+  }
+  void open(String password) {
+    boolean convert = !queued.isEmpty() && catalog.get(queued).optString(2).equals("input");
+    execute(()
+                -> send(obj(
+                    "op", "open", "path", pending.getPath(), "convert", convert, "password", password)),
+        r -> {
+          pending.delete();
+          title = pendingName;
+          doc = r;
+          dirty = false;
+          page = offset = 0;
+          part = query = search = "";
+          image = null;
+          String id = queued;
+          queued = "";
+          showDocument();
+          if (doc.has("pages"))
+            render(0, () -> {
+              if (!id.isEmpty())
+                tool(id);
+            });
+        });
+  }
+  void saveCopy() {
+    op("save", r -> {
+      publish(r);
+      savingOriginalFormat = true;
+    });
+  }
+  void publish(JSONObject r) {
+    savingOriginalFormat = false;
+    output = new File(r.optString("path"));
+    String ext = output.getName().substring(output.getName().lastIndexOf('.'));
+    String name = title.replaceFirst("\\.[^.]+$", "") + "-副本" + ext;
+    String message =
+        name + "\n" + (r.has("before") ? size(r.optLong("before")) + " → " : "") + size(output.length());
+    JSONArray warnings = r.optJSONArray("warnings");
+    if (warnings != null)
+      for (int i = 0; i < warnings.length(); i++) message += "\n" + warnings.optString(i);
+    new AlertDialog.Builder(this)
+        .setTitle("导出完成")
+        .setMessage(message)
+        .setNegativeButton("关闭", null)
+        .setPositiveButton("保存到文件",
+            (d, w) -> {
+              String type =
+                  android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.substring(1));
+              startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                         .addCategory(Intent.CATEGORY_OPENABLE)
+                                         .setType(type == null ? "application/octet-stream" : type)
+                                         .putExtra(Intent.EXTRA_TITLE, name),
+                  2);
+            })
+        .show();
+  }
+  String size(long bytes) {
+    return android.text.format.Formatter.formatShortFileSize(this, bytes);
+  }
+  interface Input {
+    void accept(String v);
+  }
+  void ask(String title, String hint, String value, boolean password, Input ok) {
+    EditText input = field(hint, value);
+    if (password)
+      input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+    new AlertDialog.Builder(this)
+        .setTitle(title)
+        .setView(input)
+        .setNegativeButton("取消", null)
+        .setPositiveButton("确定",
+            (d, w) -> {
+              String s = input.getText().toString();
+              if (!s.trim().isEmpty())
+                ok.accept(s);
+            })
+        .show();
+  }
+  void options(String title, String[] values, java.util.function.IntConsumer action) {
+    new AlertDialog.Builder(this)
+        .setTitle(title)
+        .setItems(values, (d, n) -> action.accept(n))
+        .setNegativeButton("取消", null)
+        .show();
+  }
+  void export(String kind, Object... args) {
+    Object[] all = Arrays.copyOf(args, args.length + 2);
+    all[args.length] = "kind";
+    all[args.length + 1] = kind;
+    op("export", this::publish, all);
+  }
+  void tool(String id) {
+    String label = catalog.get(id).optString(1);
+    switch (id) {
+      case "merge":
+        pick(id, true);
+        return;
+      case "word_pdf":
+      case "ppt_pdf":
+      case "excel_pdf":
+      case "images_pdf":
+      case "epub_pdf":
+      case "caj_pdf":
+      case "file_pdf":
+        op("save", this::publish);
+        return;
+      case "file_images":
+      case "png":
+        op("png", this::publish);
+        return;
+      case "to_docx":
+      case "to_pptx":
+      case "to_xlsx":
+      case "to_txt":
+      case "to_epub":
+      case "to_md":
+        options(label + " · 扫描页识别",
+            new String[] {"自动识别", "简体中文和英文", "繁体中文和英文", "英文"},
+            i -> export(id, "language", new String[] {"auto", "chi_sim+eng", "chi_tra+eng", "eng"}[i]));
+        return;
+      case "compress":
+        options("输出大小  ·  原件 " + size(doc.optLong("bytes")),
+            new String[] {"无损", "大", "中", "小", "极小"},
+            i -> export(new String[] {"compress", "light", "balanced", "strong", "tiny"}[i]));
+        return;
+      case "rotate":
+        options("旋转第 " + (page + 1) + " 页", new String[] {"90°", "180°", "270°"},
+            i -> export(id, "angle", (i + 1) * 90));
+        return;
+      case "resize":
+        String[] sizes = {"A4", "A5", "Letter"};
+        options(label, sizes, i -> export(id, "size", sizes[i]));
+        return;
+      case "crop":
+        ask(label, "每边裁剪点数 1–144", "18", false, s -> {
+          try {
+            export(id, "inset", Integer.parseInt(s));
+          } catch (Exception e) {
+            toast("请输入整数");
+          }
+        });
+        return;
+      case "reorder":
+        StringBuilder seq = new StringBuilder();
+        for (int i = 1; i <= doc.optInt("pages"); i++) seq.append(i == 1 ? "" : ",").append(i);
+        ask("按新顺序输入全部页码", "例如 2,1,3", seq.toString(), false, s -> {
+          try {
+            JSONArray a = new JSONArray();
+            for (String v : s.split("[,，]")) a.put(Integer.parseInt(v.trim()));
+            export(id, "order", a);
+          } catch (Exception e) {
+            toast("请使用逗号分隔页码");
+          }
+        });
+        return;
+      case "protect":
+        ask("设置打开密码", "密码", "", true, s -> export(id, "password", s));
+        return;
+      case "watermark":
+        ask(label, "输入单行文字", "", false, s -> export(id, "text", s));
+        return;
+      case "remove_watermark":
+        op("marks", r -> {
+          JSONArray a = r.optJSONArray("pages");
+          if (a == null || a.length() == 0) {
+            toast("没有识别到独立水印");
+            return;
+          }
+          new AlertDialog.Builder(this)
+              .setTitle("确认移除水印")
+              .setMessage("影响页码 " + a)
+              .setNegativeButton("取消", null)
+              .setPositiveButton("导出副本", (d, w) -> export(id, "confirmed", a))
+              .show();
+        });
+        return;
+      case "text":
+        options("文档文字", new String[] {"全文查找", "提取本页文字"}, i -> {
+          if (i == 0)
+            ask("全文查找", "查找下一个匹配页", search, false, s -> {
+              boolean next = s.equals(search);
+              search = s;
+              int start = (page + (next ? 1 : 0)) % doc.optInt("pages");
+              execute(()
+                          -> send(obj("op", "find", "query", s, "page", start, "documentId",
+                              doc.getString("documentId"), "revision", doc.getLong("revision"))),
+                  r -> {
+                    if (r.isNull("page"))
+                      toast("没有找到匹配文字");
+                    else
+                      render(r.optInt("page"), () -> toast(r.optString("match")));
+                  });
+            });
+          else
+            op("text", r -> {
+              TextView v = text(r.optString("text"), 16, INK, false);
+              v.setTextIsSelectable(true);
+              pad(v, 18, 12);
+              ScrollView sv = new ScrollView(this);
+              sv.addView(v);
+              new AlertDialog.Builder(this)
+                  .setTitle("本页文字")
+                  .setView(sv)
+                  .setPositiveButton("完成", null)
+                  .show();
+            });
+        });
+        return;
+      case "note":
+        ask(label, "输入批注", "", false, s -> op("note", this::edited, "text", s));
+        return;
+      case "fields":
+        op("fields", r -> {
+          JSONArray a = r.optJSONArray("fields");
+          if (a.length() == 0) {
+            toast("本页没有可编辑的文本字段");
+            return;
+          }
+          String[] items = new String[a.length()];
+          for (int i = 0; i < items.length; i++)
+            items[i] = a.optJSONObject(i).optString("name", "字段 " + (i + 1));
+          options(label, items, i -> {
+            JSONObject f = a.optJSONObject(i);
+            ask(items[i], "填写内容", f.optString("value"), false,
+                v -> op("widget", this::edited, "widget", f.optInt("id"), "value", v));
+          });
+        });
+        return;
+      default:
+        new AlertDialog.Builder(this)
+            .setTitle(label)
+            .setMessage(catalog.get(id).optString(3) + "\n当前第 " + (page + 1) + " 页，共 "
+                + doc.optInt("pages") + " 页")
+            .setPositiveButton("导出副本", (d, w) -> export(id))
+            .setNegativeButton("取消", null)
+            .show();
+    }
+  }
+  void render(int n, Runnable ready) {
+    if (n < 0 || n >= doc.optInt("pages")) {
+      toast("页码超出范围");
+      return;
+    }
+    execute(
+        ()
+            -> {
+          JSONObject r = send(obj("op", "render", "page", n, "documentId", doc.getString("documentId"),
+              "revision", doc.getLong("revision")));
+          Bitmap b = BitmapFactory.decodeFile(r.getString("path"));
+          if (b == null)
+            throw new IOException("无法显示页面");
+          image = b;
+          return r;
+        },
+        r -> {
+          page = n;
+          showDocument();
+          ready.run();
+        });
+  }
+  void showDocument() {
+    group = "";
+    tools = false;
+    if (doc == null) {
+      home();
+      return;
+    }
+    screen();
+    bar(title, "导出", this::saveCopy);
+    if (!doc.has("pages")) {
+      office();
+      return;
+    }
+    FrameLayout viewport = new FrameLayout(this);
+    ImageView paper = new ImageView(this);
+    paper.setImageBitmap(image);
+    paper.setScaleType(ImageView.ScaleType.FIT_CENTER);
+    viewport.addView(paper);
+    root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
+    ScaleGestureDetector scale =
+        new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+          public boolean onScale(ScaleGestureDetector d) {
+            float s = Math.min(5, Math.max(1, paper.getScaleX() * d.getScaleFactor()));
+            paper.setScaleX(s);
+            paper.setScaleY(s);
+            if (s == 1) {
+              paper.setTranslationX(0);
+              paper.setTranslationY(0);
+            }
+            return true;
+          }
+        });
+    GestureDetector gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+      public boolean onDown(MotionEvent e) {
+        return true;
+      }
+      public boolean onDoubleTap(MotionEvent e) {
+        float z = paper.getScaleX() > 1 ? 1 : 2;
+        paper.animate().scaleX(z).scaleY(z).translationX(0).translationY(0).setDuration(150);
+        return true;
+      }
+      public boolean onScroll(MotionEvent a, MotionEvent b, float x, float y) {
+        float edge = (paper.getScaleX() - 1) / 2;
+        if (edge > 0) {
+          float w = paper.getWidth() * edge, h = paper.getHeight() * edge;
+          paper.setTranslationX(Math.min(w, Math.max(-w, paper.getTranslationX() - x)));
+          paper.setTranslationY(Math.min(h, Math.max(-h, paper.getTranslationY() - y)));
+        }
+        return true;
+      }
+      public boolean onFling(MotionEvent a, MotionEvent b, float x, float y) {
+        if (paper.getScaleX() == 1 && Math.abs(x) > Math.max(750, Math.abs(y)))
+          render(page + (x < 0 ? 1 : -1), () -> {});
+        return true;
+      }
+    });
+    paper.setOnTouchListener((v, e) -> {
+      scale.onTouchEvent(e);
+      gestures.onTouchEvent(e);
+      return true;
+    });
+    LinearLayout nav = stack(true);
+    gap(root, 8);
+    nav.addView(button("   ‹   ", false, () -> render(page - 1, () -> {})));
+    flex(nav,
+        button((page + 1) + " / " + doc.optInt("pages"), false,
+            () -> ask("跳转到页面", "页码", "", false, s -> {
+              try {
+                render(Integer.parseInt(s) - 1, () -> {});
+              } catch (Exception e) {
+                toast("请输入有效页码");
+              }
+            })));
+    nav.addView(button("   ›   ", false, () -> render(page + 1, () -> {})));
+    root.addView(nav);
+    gap(root, 9);
+    LinearLayout bottom = stack(true);
+    root.addView(bottom);
+    flex(bottom, button("查找", false, () -> tool("text")));
+    gap(bottom, 5);
+    flex(bottom, button("标记", false, this::annotate));
+    gap(bottom, 5);
+    flex(bottom, button("协作", false, this::collab));
+    gap(bottom, 5);
+    flex(bottom, button("工具", true, () -> menu("")));
+  }
+  void annotate() {
+    ArrayList<String> actions = new ArrayList<>();
+    actions.add("文字批注");
+    if (!doc.optBoolean("guest"))
+      actions.add("高亮本页文字");
+    if (!doc.optBoolean("hosting") && !doc.optBoolean("guest")) {
+      if (doc.optBoolean("canUndo"))
+        actions.add("撤销");
+      if (doc.optBoolean("canRedo"))
+        actions.add("重做");
+    }
+    options("标记", actions.toArray(new String[0]), i -> {
+      switch (actions.get(i)) {
+        case "撤销":
+          op("undo", this::edited);
+          break;
+        case "重做":
+          op("redo", this::edited);
+          break;
+        case "高亮本页文字":
+          ask("高亮本页全部匹配文字", "文字或短语", search, false,
+              s -> op("highlight", this::edited, "query", s));
+          break;
+        default:
+          tool("note");
+      }
+    });
+  }
+  void collab() {
+    if (doc == null) {
+      ask("加入本地协作", "粘贴邀请", "", false,
+          s -> execute(() -> send(obj("op", "join", "code", s)), r -> {
+            doc = r;
+            title = "协作文档.pdf";
+            render(0, () -> {});
+          }));
+      return;
+    }
+    if (doc.optBoolean("guest") || doc.optBoolean("hosting")) {
+      options("本地协作", new String[] {"同步更改", "结束协作"},
+          i
+          -> op(i == 1                      ? "leave"
+                  : doc.optBoolean("guest") ? "sync"
+                                            : "info",
+              r -> {
+                doc = r;
+                render(page, () -> {});
+              }));
+      return;
+    }
+    ask("创建本地协作", "本机局域网 IPv4 地址", "", false, s -> op("host", r -> {
+      invite = r.optString("code");
+      doc = objHosting(doc);
+      TextView code = text(invite, 14, INK, false);
+      pad(code, 20, 16);
+      code.setTextIsSelectable(true);
+      new AlertDialog.Builder(this)
+          .setTitle("选取并复制邀请")
+          .setView(code)
+          .setPositiveButton("完成", null)
+          .show();
+    }, "ip", s));
+  }
+  JSONObject objHosting(JSONObject d) {
+    try {
+      return d.put("hosting", true);
+    } catch (Exception e) {
+      return d;
+    }
+  }
+  void edited(JSONObject r) {
+    doc = r;
+    dirty = true;
+    if (doc.has("pages"))
+      render(page, () -> {});
+    else if (!query.isEmpty() || !part.isEmpty() || offset > 0)
+      list(offset);
+    else
+      showDocument();
+  }
+  void list(int start) {
+    op("list", r -> {
+      try {
+        for (String key : new String[] {"items", "total", "labels", "parts"}) doc.put(key, r.get(key));
+      } catch (JSONException e) {
+        toast("无法读取内容");
+        return;
+      }
+      if (start > 0 && start >= r.optInt("total")) {
+        list(0);
+        return;
+      }
+      offset = start;
+      showDocument();
+    }, "query", query, "part", part, "offset", start);
+  }
+  // Only materialize rows and columns present in the current 80-cell window.
+  void sheetGrid(JSONArray rows) {
+    Map<String, List<JSONObject>> sheets = new LinkedHashMap<>();
+    for (int i = 0; i < rows.length(); i++) {
+      JSONObject item = rows.optJSONObject(i);
+      sheets.computeIfAbsent(item.optString("part"), k -> new ArrayList<>()).add(item);
+    }
+    body.setBackgroundColor(BG);
+    for (Map.Entry<String, List<JSONObject>> entry : sheets.entrySet()) {
+      Set<String> cols =
+          new TreeSet<>(Comparator.comparingInt(String::length).thenComparing(String::compareTo));
+      Map<Integer, Map<String, JSONObject>> cells = new TreeMap<>();
+      for (JSONObject item : entry.getValue()) {
+        String name = item.optString("label").toUpperCase(Locale.ROOT);
+        String col = name.replaceFirst("[0-9]+$", "");
+        try {
+          int n = Integer.parseInt(name.substring(col.length()));
+          cols.add(col);
+          cells.computeIfAbsent(n, k -> new HashMap<>()).put(col, item);
+        } catch (NumberFormatException e) {
+          row(body, "·", MUTED, name, item.optString("text"), () -> {
+            if (item.optBoolean("editable"))
+              editor(item);
+          });
+        }
+      }
+      String label = doc.optJSONObject("labels").optString(entry.getKey(), entry.getKey());
+      TextView heading = text(label, 16, INK, true);
+      pad(heading, 6, 12);
+      body.addView(heading);
+      HorizontalScrollView scroller = new HorizontalScrollView(this);
+      LinearLayout grid = stack(false);
+      scroller.addView(grid);
+      body.addView(scroller);
+      LinearLayout header = stack(true);
+      grid.addView(header);
+      cell(header, "", true, true, null);
+      for (String col : cols) cell(header, col, true, false, null);
+      for (Map.Entry<Integer, Map<String, JSONObject>> line : cells.entrySet()) {
+        LinearLayout r = stack(true);
+        grid.addView(r);
+        cell(r, line.getKey().toString(), true, true, null);
+        for (String col : cols) {
+          JSONObject item = line.getValue().get(col);
+          cell(r, item == null ? "" : item.optString("text"), false, false, item);
+        }
+      }
+      gap(body, 12);
+    }
+  }
+  void cell(LinearLayout line, String value, boolean header, boolean narrow, JSONObject item) {
+    String kind = item == null ? "" : item.optString("kind");
+    TextView t = text(value, header ? 13 : 15,
+        header                         ? 0xff117260
+            : "formula".equals(kind) ? BLUE
+                                       : INK,
+        header);
+    t.setSingleLine();
+    t.setEllipsize(TextUtils.TruncateAt.END);
+    t.setGravity(header
+            ? Gravity.CENTER
+            : Gravity.CENTER_VERTICAL | ("number".equals(kind) ? Gravity.END : Gravity.START));
+    t.setBackgroundColor(header ? 0xffdef1ea : WHITE);
+    pad(t, 9, 5);
+    if (item != null) {
+      t.setContentDescription(item.optString("label") + " " + value);
+      if (item.optBoolean("editable"))
+        click(t, () -> editor(item));
+      else
+        click(t, () -> toast(value));
+    }
+    LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(narrow ? 54 : 128), dp(48));
+    p.setMargins(0, 0, dp(1), dp(1));
+    line.addView(t, p);
+  }
+  void office() {
+    String fmt = doc.optString("format");
+    boolean sheet = fmt.equals("xlsx"), word = fmt.equals("docx");
+    LinearLayout top = stack(true);
+    root.addView(top);
+    flex(top,
+        button(query.isEmpty() ? "查找" : query, false,
+            () -> ask("查找文字或单元格", "输入关键词", query, false, s -> {
+              query = s;
+              list(0);
+            })));
+    if (!query.isEmpty())
+      top.addView(button("清除", false, () -> {
+        query = "";
+        list(0);
+      }));
+    if (!word) {
+      gap(top, 6);
+      JSONArray parts = doc.optJSONArray("parts");
+      JSONObject names = doc.optJSONObject("labels");
+      String[] labels = new String[parts.length() + 1];
+      labels[0] = sheet ? "全部工作表" : "全部幻灯片";
+      for (int i = 1; i < labels.length; i++)
+        labels[i] = names.optString(parts.optString(i - 1), "第 " + i + " 页");
+      flex(top,
+          button(part.isEmpty() ? labels[0] : names.optString(part), false,
+              () -> options("选择范围", labels, i -> {
+                part = i == 0 ? "" : parts.optString(i - 1);
+                list(0);
+              })));
+    }
+    gap(root, 10);
+    scroll();
+    body.setBackground(shape(WHITE, 18));
+    JSONArray rows = doc.optJSONArray("items");
+    if (sheet)
+      sheetGrid(rows);
+    else
+      for (int i = 0; i < rows.length(); i++) {
+        JSONObject item = rows.optJSONObject(i);
+        LinearLayout line = stack(false);
+        pad(line, 16, 12);
+        String tag = item.optString("label");
+        if (!word && part.isEmpty())
+          tag = doc.optJSONObject("labels").optString(item.optString("part")) + " · " + tag;
+        if (!word)
+          line.addView(text(tag, 13, BLUE, true));
+        TextView value = text(item.optString("text"), word ? 17 : 16, INK, false);
+        value.setLineSpacing(dp(3), 1);
+        value.setTextIsSelectable(!item.optBoolean("editable"));
+        line.addView(value);
+        if (item.optBoolean("editable"))
+          click(line, () -> editor(item));
+        body.addView(line);
+      }
+    if (rows.length() == 0)
+      body.addView(text("没有匹配的内容", 16, MUTED, false));
+    LinearLayout nav = stack(true);
+    gap(root, 9);
+    root.addView(nav);
+    if (offset > 0)
+      nav.addView(button("上一组", false, () -> list(offset - 80)));
+    flex(nav, text("  " + (offset + rows.length()) + " / " + doc.optInt("total"), 14, MUTED, false));
+    if (offset + rows.length() < doc.optInt("total"))
+      nav.addView(button("下一组", false, () -> list(offset + 80)));
+    if (sheet)
+      nav.addView(button("新增单元格", false, () -> {
+        if (part.isEmpty() && doc.optJSONArray("parts").length() != 1) {
+          toast("请先选择工作表");
+          return;
+        }
+        ask("新增单元格", "例如 D12", "", false,
+            s
+            -> editor(obj("label", s, "kind", "text", "id", 100000, "part",
+                part.isEmpty() ? doc.optJSONArray("parts").optString(0) : part)));
+      }));
+    LinearLayout bottom = stack(true);
+    gap(root, 9);
+    root.addView(bottom);
+    for (String k : new String[] {"undo", "redo"}) {
+      TextView control = button(k.equals("undo") ? "撤销" : "重做", false, () -> op(k, this::edited));
+      if (!doc.optBoolean(k.equals("undo") ? "canUndo" : "canRedo")) {
+        control.setEnabled(false);
+        control.setAlpha(.45f);
+      }
+      flex(bottom, control);
+      gap(bottom, 6);
+    }
+    flex(bottom, button("转 PDF", true, () -> op("office_pdf", this::publish)));
+  }
+  void editor(JSONObject item) {
+    boolean sheet = doc.optString("format").equals("xlsx"),
+            word = doc.optString("format").equals("docx");
+    LinearLayout form = stack(false);
+    pad(form, 20, 8);
+    EditText input = field("输入内容", item.optString("text"));
+    input.setSingleLine(false);
+    input.setMaxLines(7);
+    input.setMinLines(2);
+    form.addView(input);
+    Spinner type = new Spinner(this);
+    String[] choices = sheet ? new String[] {"文本", "数字", "公式"}
+        : word               ? new String[] {"修改文字", "在下方插入段落"}
+                             : new String[] {"修改文字"};
+    type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices));
+    type.setSelection(item.optString("kind").equals("number") ? 1
+            : item.optString("kind").equals("formula")        ? 2
+                                                              : 0);
+    form.addView(type);
+    CheckBox bold = new CheckBox(this);
+    bold.setText("加粗");
+    CheckBox italic = new CheckBox(this);
+    italic.setText("斜体");
+    if (!sheet) {
+      form.addView(bold);
+      form.addView(italic);
+    }
+    Spinner sizes = new Spinner(this);
+    String[] points = {"保留字号", "10", "12", "14", "16", "18", "20", "24", "28", "32", "36", "48"};
+    if (!sheet) {
+      sizes.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, points));
+      form.addView(sizes);
+    }
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(form);
+    new AlertDialog.Builder(this)
+        .setTitle("编辑  ·  " + item.optString("label"))
+        .setView(scroll)
+        .setNegativeButton("取消", null)
+        .setPositiveButton("应用",
+            (d, w) -> {
+              JSONObject style = obj("part", item.optString("part"), "address", item.optString("label"));
+              try {
+                if (!sheet && sizes.getSelectedItemPosition() > 0)
+                  style.put("size", Integer.parseInt(points[sizes.getSelectedItemPosition()]));
+                if (bold.isChecked())
+                  style.put("bold", true);
+                if (italic.isChecked())
+                  style.put("italic", true);
+              } catch (Exception e) {
+                return;
+              }
+              int n = type.getSelectedItemPosition();
+              String kind = sheet ? new String[] {"text", "number", "formula"}[n]
+                  : n == 1        ? "paragraph_after"
+                                  : "text";
+              restoreDraft = () -> {
+                ((AlertDialog) d).show();
+              };
+              op("edit", this::edited, "id", item.optInt("id"), "text", input.getText().toString(),
+                  "kind", kind, "style", style);
+            })
+        .show();
+  }
+  void close() {
+    op("close", r -> {
+      doc = null;
+      dirty = false;
+      image = null;
+      invite = "";
+      home();
+    });
+  }
+  void back() {
+    if (!active.isEmpty()) {
+      if (allowCancel) {
+        canceled = true;
+        Core.cancel(active);
+      }
+      return;
+    }
+    if (tools) {
+      if (group.isEmpty())
+        showDocument();
+      else
+        menu("");
+      return;
+    }
+    if (doc == null) {
+      finish();
+      return;
+    }
+    if (dirty || doc.optBoolean("guest") || doc.optBoolean("hosting")) {
+      new AlertDialog.Builder(this)
+          .setTitle("关闭当前文档？")
+          .setMessage("未导出的修改将丢失，协作将断开。")
+          .setNegativeButton("取消", null)
+          .setNeutralButton("放弃并关闭", (d, w) -> close())
+          .setPositiveButton("导出副本", (d, w) -> saveCopy())
+          .show();
+    } else
+      close();
+  }
+  public void onBackPressed() {
+    back();
+  }
+  protected void onDestroy() {
+    if (!active.isEmpty())
+      Core.cancel(active);
+    if (doc != null)
+      worker.execute(() -> {
+        try {
+          Core.call(this, obj("op", "close", "documentId", doc.optString("documentId")));
+        } catch (Exception ignored) {
+        }
+      });
+    worker.shutdown();
+    super.onDestroy();
+  }
+}

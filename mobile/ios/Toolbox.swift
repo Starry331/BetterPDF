@@ -94,9 +94,9 @@ struct Tool: Identifiable, Equatable {
     Tool("flatten", "压平 PDF", "square.3.layers.3d", .protect, "将批注与表单外观写入页面。"),
     Tool("fields", "填写表单", "checkmark.square", .edit, "填写可编辑的文本字段。"),
     Tool("note", "文字批注", "note.text.badge.plus", .edit, "在页面左上角添加批注。"),
-    Tool("text", "查找文字", "text.magnifyingglass", .edit, "提取和搜索本页文字。"),
+    Tool("text", "查找文字", "text.magnifyingglass", .edit, "查找全文或复制本页文字。"),
   ]
-  static let featured = ["compress", "merge", "to_docx", "split"]
+  static let featured = ["compress", "to_docx", "merge", "to_xlsx"]
   static let levels = [
     ("compress", "无损"), ("light", "大"), ("balanced", "中"), ("strong", "小"), ("tiny", "极小"),
   ]
@@ -113,6 +113,29 @@ struct Tool: Identifiable, Equatable {
   }
 }
 
+extension SectionKind {
+  var symbol: String {
+    switch self {
+    case .pages: return "square.stack.3d.up"
+    case .export: return "arrow.up.doc"
+    case .input: return "arrow.down.doc"
+    case .optimize: return "wand.and.stars"
+    case .protect: return "lock.shield"
+    case .edit: return "pencil.and.outline"
+    }
+  }
+  var subtitle: String {
+    switch self {
+    case .pages: return "合并、拆分、旋转与裁剪"
+    case .export: return "Word、表格、图片与更多格式"
+    case .input: return "将文档和图片转为 PDF"
+    case .optimize: return "压缩、修复和文字识别"
+    case .protect: return "密码、水印与压平"
+    case .edit: return "全文查找、批注与表单"
+    }
+  }
+}
+
 struct Toolbox: View {
   var open: (() -> Void)?
   var join: (() -> Void)?
@@ -122,139 +145,101 @@ struct Toolbox: View {
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.dynamicTypeSize) var dynamicType
   var groups: [SectionKind] { SectionKind.allCases.filter { open != nil || $0 != .input } }
-  var matches: [Tool] {
-    Tool.all.filter {
-      groups.contains($0.group) && $0.matches(query) && (group == nil || $0.group == group)
-    }
-  }
-  var colors: Color { Color(uiColor: .secondarySystemGroupedBackground) }
-  var columns: [GridItem] {
-    [GridItem(.adaptive(minimum: dynamicType.isAccessibilitySize ? 285 : 155), spacing: 10)]
-  }
+  var surface: Color { Color(uiColor: .secondarySystemGroupedBackground) }
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
-        if let open {
-          HStack(spacing: 12) {
-            Image(
-              uiImage: UIImage(
-                contentsOfFile: Bundle.main.path(forResource: "Brand", ofType: "png") ?? "")
-                ?? UIImage()
-            )
-            .resizable().frame(width: 52, height: 52)
-            VStack(alignment: .leading, spacing: 2) {
-              Text("Better PDF").font(.system(size: 30, weight: .bold, design: .rounded))
-              Text("Make PDF better").font(.subheadline).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let join {
-              Button(action: join) { Label("协作", systemImage: "person.2").font(.subheadline) }
-                .buttonStyle(.bordered)
-            }
-          }
-          Button(action: open) {
-            Label("打开文档", systemImage: "folder").frame(maxWidth: .infinity).fontWeight(.semibold)
-          }.buttonStyle(.borderedProminent).controlSize(.large).accessibilityIdentifier(
-            "open-document")
-        }
-        VStack(alignment: .leading, spacing: 12) {
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 20) {
           HStack {
-            Text("全部工具").font(.title2.bold())
-            Spacer()
-            Text("\(matches.count) 项").font(.subheadline.monospacedDigit()).foregroundStyle(
-              .secondary)
-          }
-          HStack(spacing: 9) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索工具或格式", text: $query).textInputAutocapitalization(.never)
-              .autocorrectionDisabled()
-              .accessibilityIdentifier("tool-search")
-            if !query.isEmpty {
-              Button("清空", systemImage: "xmark.circle.fill") { query = "" }.labelStyle(.iconOnly)
-            }
-          }.padding(.horizontal, 13).frame(minHeight: 46).background(
-            colors, in: .rect(cornerRadius: 14))
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-              filter("全部", nil)
-              ForEach(groups, id: \.self) { g in filter(g.rawValue, g) }
-            }
-          }
-        }
-        if matches.isEmpty {
-          ContentUnavailableView.search(text: query)
-        } else {
-          if group == nil && query.isEmpty {
-            let common = Tool.featured.compactMap { id in Tool.all.first { $0.id == id } }
-            if dynamicType > .large {
-              grid(common, title: "常用")
+            if let group {
+              Button { self.group = nil; query = "" } label: { Image(systemName:"chevron.backward").frame(width:38,height:42).background(surface,in:Circle()) }
+                .accessibilityLabel("返回分类").accessibilityIdentifier("categories")
+              Text(group.rawValue).font(.title2.bold())
             } else {
-              LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8
-              ) {
-                ForEach(common) { tool in
-                  Button {
-                    choose(tool)
-                  } label: {
-                    VStack(spacing: 8) {
-                      Image(systemName: tool.icon).font(.system(size: 22, weight: .medium))
-                        .foregroundStyle(tool.group.tint)
-                      Text(tool.title).font(.caption.weight(.medium)).lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    }.frame(maxWidth: .infinity, minHeight: 80).background(
-                      colors, in: .rect(cornerRadius: 16))
-                  }.buttonStyle(.plain).accessibilityIdentifier("tool-" + tool.id)
-                    .accessibilityHint(tool.detail)
+              Text(open == nil ? "全部工具" : "Better PDF").font(.system(size:29,weight:.bold,design:.rounded))
+            }
+            Spacer()
+            if let join,group == nil {
+              Button(action:join){Label("协作",systemImage:"person.2").font(.subheadline.weight(.medium)).padding(.horizontal,14).frame(minHeight:44).background(surface,in:.capsule)}
+            }
+          }.id("top")
+          if let open,group == nil && query.isEmpty {
+            Button(action:open) {
+              HStack {
+                VStack(alignment:.leading,spacing:6) {
+                  Text("打开文档").font(.title.bold())
+                  Text("PDF  ·  Word  ·  Excel  ·  PPT").font(.subheadline).opacity(0.9)
+                  Spacer(minLength:17)
+                  Label("从设备中选择",systemImage:"folder").font(.subheadline.weight(.medium))
                 }
+                Spacer()
+                ZStack {
+                  RoundedRectangle(cornerRadius:10).fill(.white.opacity(0.28)).frame(width:63,height:85).rotationEffect(.degrees(-12)).offset(x:-13,y:6)
+                  VStack(alignment:.leading,spacing:6) {
+                    ForEach(0..<3) { i in Capsule().fill(Color.indigo.opacity(0.22)).frame(width:CGFloat(44-i*6),height:4) }
+                    Text("PDF").font(.subheadline.bold()).padding(.horizontal,10).padding(.vertical,5)
+                      .background(Color(red:0.95,green:0.29,blue:0.37),in:.rect(cornerRadius:6)).offset(x:-17,y:3)
+                  }.frame(width:66,height:88).background(.white,in:.rect(cornerRadius:10)).rotationEffect(.degrees(11))
+                }.padding(.horizontal,12).accessibilityHidden(true)
+              }.foregroundStyle(.white).padding(22).frame(minHeight:154)
+              .background(LinearGradient(colors:[Color(red:0.12,green:0.26,blue:0.72),Color(red:0.3,green:0.45,blue:0.96)],startPoint:.topLeading,endPoint:.bottomTrailing),in:.rect(cornerRadius:25))
+            }.accessibilityIdentifier("open-document")
+          }
+          HStack {
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索工具或格式",text:$query).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("tool-search")
+            if !query.isEmpty { Button("清空",systemImage:"xmark.circle.fill"){query=""}.labelStyle(.iconOnly) }
+          }.padding(.horizontal,15).frame(minHeight:48).background(surface,in:.rect(cornerRadius:15))
+          if query.isEmpty && group == nil {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:9),count:dynamicType.isAccessibilitySize ? 2 : 4),spacing:9) {
+              ForEach(Tool.featured.compactMap { id in Tool.all.first { $0.id == id } }) { t in
+                Button { choose(t) } label: {
+                  VStack(spacing:10) {
+                    icon(t.icon,t.group.tint)
+                    Text(["compress":"压缩","to_docx":"转 Word","merge":"合并","to_xlsx":"转 Excel"][t.id] ?? t.title)
+                      .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
+                  }.frame(maxWidth:.infinity,minHeight:98).background(surface,in:.rect(cornerRadius:18))
+                }.accessibilityIdentifier("tool-"+t.id)
               }
             }
+            Text("工具分类").font(.title3.bold())
+            VStack(spacing:0) {
+              ForEach(groups,id: \.self){ g in
+                Button { group=g } label:{ row(g.symbol,g.tint,g.rawValue,g.subtitle) }
+                  .accessibilityIdentifier("group-"+g.symbol)
+                if g != groups.last { Divider().padding(.leading,70) }
+              }
+            }.background(surface,in:.rect(cornerRadius:20))
+          } else {
+            let matches=Tool.all.filter { groups.contains($0.group) && (group == nil || group == $0.group) && $0.matches(query) }
+            if matches.isEmpty { ContentUnavailableView.search(text:query) }
+            VStack(spacing:0){
+              ForEach(matches){t in
+                Button { choose(t) } label:{row(t.icon,t.group.tint,t.title,t.detail)}.accessibilityIdentifier("tool-"+t.id)
+                if t != matches.last { Divider().padding(.leading,70) }
+              }
+            }.background(surface,in:.rect(cornerRadius:20))
           }
-          ForEach(groups, id: \.self) { g in
-            let tools = matches.filter {
-              $0.group == g && !(group == nil && query.isEmpty && Tool.featured.contains($0.id))
-            }
-            if !tools.isEmpty { grid(tools, title: g.rawValue) }
-          }
-        }
-        Text("iOS · 引擎验证版").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-          .padding(.vertical)
-      }.frame(maxWidth: 780).padding(.horizontal, 18).padding(.vertical, 16)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: group)
-    }.scrollDismissesKeyboard(.immediately).background(Color(uiColor: .systemGroupedBackground))
-  }
-  func filter(_ title: String, _ option: SectionKind?) -> some View {
-    Button {
-      group = option
-    } label: {
-      Text(title).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 40)
-        .foregroundStyle(group == option ? .white : Color.primary)
-        .background(group == option ? Color.accentColor : colors, in: .capsule)
-    }.accessibilityAddTraits(group == option ? .isSelected : [])
-  }
-  func grid(_ tools: [Tool], title: String) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      Text(title).font(.headline)
-      LazyVGrid(columns: columns, spacing: 10) {
-        ForEach(tools) { tool in
-          Button {
-            choose(tool)
-          } label: {
-            HStack(spacing: 9) {
-              Image(systemName: tool.icon).font(.system(size: 16, weight: .medium)).frame(
-                width: 33, height: 33
-              )
-              .foregroundStyle(tool.group.tint).background(
-                tool.group.tint.opacity(0.11), in: .rect(cornerRadius: 10))
-              Text(tool.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
-              Spacer(minLength: 0)
-            }.padding(.horizontal, 11).frame(minHeight: 62).background(
-              colors, in: .rect(cornerRadius: 16))
-          }.buttonStyle(.plain).accessibilityIdentifier("tool-" + tool.id).accessibilityHint(
-            tool.detail)
-        }
-      }
+        }.buttonStyle(.plain).frame(maxWidth:720).padding(.horizontal,19).padding(.vertical,14)
+          .onChange(of: group){proxy.scrollTo("top",anchor:.top)}
+          .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:group)
+      }.scrollDismissesKeyboard(.immediately).background(Color(uiColor:.systemGroupedBackground))
     }
+  }
+  func icon(_ s:String,_ c:Color)->some View{
+    Image(systemName:s).font(.system(size:20,weight:.medium)).frame(width:43,height:43)
+      .foregroundStyle(c).background(c.opacity(0.1),in:.rect(cornerRadius:13))
+  }
+  func row(_ symbol:String,_ c:Color,_ title:String,_ hint:String)->some View{
+    HStack(spacing:13){
+      icon(symbol,c)
+      VStack(alignment:.leading,spacing:4){
+        Text(title).font(.body.weight(.medium))
+        Text(hint).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+      }
+      Spacer()
+      Image(systemName:"chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+    }.padding(.horizontal,15).padding(.vertical,14).contentShape(Rectangle())
   }
 }
 

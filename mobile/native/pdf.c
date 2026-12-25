@@ -9,7 +9,7 @@
 extern int bpdf_interrupted(const void *);
 #include "recognize.h"
 #include "archive.h"
-enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, OCR_TEXT, OCR_PDF, ARCHIVE };
+enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, OCR_TEXT, OCR_PDF, ARCHIVE, HIGHLIGHT };
 int bpdf_page_op(const char *path, const char *password, int op, int index,
                  const char *output, const char *note, float x, float y, const void *stop) {
     fz_context *ctx=fz_new_context(NULL,NULL,32*1024*1024);
@@ -171,6 +171,41 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
             }
             case EXTRACT: pdf_rearrange_pages(ctx,doc,1,&index,PDF_CLEAN_STRUCTURE_KEEP); break;
             case FLATTEN: pdf_bake_document(ctx,doc,1,1); break;
+            case HIGHLIGHT: {
+                page=pdf_load_page(ctx,doc,index);
+                fz_quad hits[257];
+                int n=fz_search_page(ctx,(fz_page*)page,note,NULL,hits,257);
+                if(n>256)fz_throw(ctx,FZ_ERROR_LIMIT,"Too many highlights");
+                if(n<1)fz_throw(ctx,FZ_ERROR_ARGUMENT,"NO_MATCH");
+                // Don't darken an existing mark when a search is repeated.
+                // Bound total comparisons even for a document full of annotations.
+                int budget=32768;
+                for(pdf_annot *a=pdf_first_annot(ctx,page);a;a=pdf_next_annot(ctx,a)){
+                    if(--budget<0)fz_throw(ctx,FZ_ERROR_LIMIT,"Annotation limit");
+                    if(pdf_annot_type(ctx,a)!=PDF_ANNOT_HIGHLIGHT)continue;
+                    int len=pdf_annot_quad_point_count(ctx,a);
+                    if(len>budget)fz_throw(ctx,FZ_ERROR_LIMIT,"Annotation limit");
+                    budget-=len;
+                    for(int j=0;j<len&&n;j++){
+                        fz_rect existing=fz_rect_from_quad(pdf_annot_quad_point(ctx,a,j));
+                        int keep=0;
+                        for(int i=0;i<n;i++){
+                            fz_rect box=fz_rect_from_quad(hits[i]);
+                            fz_rect overlap=fz_intersect_rect(existing,box);
+                            if(fz_is_empty_rect(overlap))hits[keep++]=hits[i];
+                        }
+                        n=keep;
+                    }
+                }
+                if(n==0)fz_throw(ctx,FZ_ERROR_ARGUMENT,"ALREADY_MARKED");
+                annot=pdf_create_annot(ctx,page,PDF_ANNOT_HIGHLIGHT);
+                float color[3]={1.0f,0.83f,0.2f};
+                pdf_set_annot_color(ctx,annot,3,color);
+                pdf_set_annot_opacity(ctx,annot,0.55f);
+                pdf_set_annot_quad_points(ctx,annot,n,hits);
+                pdf_update_annot(ctx,annot);
+                break;
+            }
             case NOTE: {
                 page=pdf_load_page(ctx,doc,index);
                 fz_rect bounds=fz_bound_page(ctx,(fz_page*)page);
@@ -218,7 +253,8 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
         fz_drop_page(ctx,(fz_page*)page);
         pdf_drop_document(ctx,doc);
     }
-    fz_catch(ctx) { result=!strcmp(fz_caught_message(ctx),"PASSWORD_REQUIRED")?-2:-1; fz_ignore_error(ctx); }
+    fz_catch(ctx) { const char *why=fz_caught_message(ctx);
+        result=!strcmp(why,"PASSWORD_REQUIRED")?-2:!strcmp(why,"NO_MATCH")?-3:!strcmp(why,"ALREADY_MARKED")?-4:-1; fz_ignore_error(ctx); }
     fz_drop_context(ctx);
     return result;
 }

@@ -129,7 +129,23 @@
       try check("remove_watermark", try request(next(cleaned, "marks"))["pages"] as? [Int] == [])
       stage = "annotation"
       let fresh = try open("sample.pdf")
-      let amended = try request(next(fresh, "note", ["text": "Mobile note"]))
+      try check(
+        "full PDF search",
+        try request(next(fresh, "find", ["query": "notebook"]))["page"] as? Int == 0)
+      let highlighted = try request(next(fresh, "highlight", ["query": "Notebook"]))
+      try check(
+        "repeat highlight",
+        (try? request(next(highlighted, "highlight", ["query": "Notebook"]))) == nil)
+      let cleared = try request(next(highlighted, "undo"))
+      let restored = try request(next(cleared, "redo"))
+      try check(
+        "redo highlight", (try? request(next(restored, "highlight", ["query": "Notebook"]))) == nil)
+      try save(request(next(restored, "save")), "highlighted.pdf")
+      let reloaded = try open("highlighted.pdf")
+      try check(
+        "reopen highlight",
+        (try? request(next(reloaded, "highlight", ["query": "Notebook"]))) == nil)
+      let amended = try request(next(reloaded, "note", ["text": "Mobile note"]))
       try check("stale edit", (try? request(next(fresh, "note", ["text": "Outdated"]))) == nil)
       try save(request(next(amended, "save")), "note.pdf")
       try check("wrong password", (try? open("protect.pdf", "wrong")) == nil)
@@ -145,8 +161,16 @@
             ($0["text"] as? String)?.contains("Notebook") == true && $0["editable"] as? Bool == true
           })
         else { throw Problem("No editable object") }
-        let changed = try request(
+        let draft = try request(
           next(office, "edit", ["id": target["id"]!, "text": "移动端编辑", "kind": "text"]))
+        let undone = try request(next(draft, "undo"))
+        try check(
+          "undo " + ext, try request(next(undone, "list", ["query": "移动端编辑"]))["total"] as? Int == 0
+        )
+        let changed = try request(next(undone, "redo"))
+        try check(
+          "redo " + ext,
+          try request(next(changed, "list", ["query": "移动端编辑"]))["total"] as? Int == 1)
         let name = "edited." + ext
         try save(request(next(changed, "save")), name)
         try save(request(next(changed, "office_pdf")), "edited-" + ext + ".pdf")

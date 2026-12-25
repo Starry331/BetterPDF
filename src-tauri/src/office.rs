@@ -262,6 +262,14 @@ fn main_parts(z: &mut ZipArchive<File>, fmt: &str) -> Result<Vec<(String, String
     Ok(ordered)
 }
 pub(crate) fn items(path: &Path) -> Result<Vec<Item>, String> {
+    let mut all = Vec::new();
+    visit_items(path, |item| all.push(item))?;
+    Ok(all)
+}
+
+// Keep original OOXML item IDs even when a filtered page skips most entries.
+// Viewing a large workbook retains only the requested window of cells.
+fn visit_items(path: &Path, mut visit: impl FnMut(Item)) -> Result<Vec<(String,String)>, String> {
     let mut z = archive(path)?;
     let fmt = format(path);
     let parts = main_parts(&mut z, &fmt)?;
@@ -277,14 +285,14 @@ pub(crate) fn items(path: &Path) -> Result<Vec<Item>, String> {
     } else {
         vec![]
     };
-    let mut out = Vec::new();
+    let mut id = 0;
     let mut text_bytes = 0usize;
     let word_protected = fmt == "docx" && z.file_names().any(|n| n.is_ok_and(|n|n == "word/settings.xml")) && {
         let settings = xml(&mut z, "word/settings.xml")?;
         !spans(&settings, "documentProtection")?.is_empty()
     };
-    for (part, _) in parts {
-        let s = xml(&mut z, &part)?;
+    for (part, _) in &parts {
+        let s = xml(&mut z, part)?;
         let protected = fmt == "xlsx" && !spans(&s, "sheetProtection")?.is_empty();
         for (index, (start, end, label)) in spans(&s, if fmt == "xlsx" { "c" } else { "t" })?
             .into_iter()
@@ -342,8 +350,8 @@ pub(crate) fn items(path: &Path) -> Result<Vec<Item>, String> {
             if text_bytes > 16 * 1024 * 1024 {
                 return Err("Office text exceeds the 16 MB compatibility editing limit".into());
             }
-            out.push(Item {
-                id: out.len(),
+            visit(Item {
+                id,
                 part: part.clone(),
                 label: if label.is_empty() {
                     format!("{}", index + 1)
@@ -356,36 +364,28 @@ pub(crate) fn items(path: &Path) -> Result<Vec<Item>, String> {
                 start,
                 end,
             });
-            if out.len() > ITEM_LIMIT {
+            id += 1;
+            if id > ITEM_LIMIT {
                 return Err("Office document exceeds 100,000 editable items".into());
             }
         }
     }
-    Ok(out)
+    Ok(parts)
 }
 pub fn page(path: &Path, offset: usize, query: &str, part: &str) -> Result<Page, String> {
-    let all = items(path)?;
-    let mut z = archive(path)?;
-    let ordered = main_parts(&mut z, &format(path))?;
+    let q = query.trim().to_lowercase();
+    let mut items = Vec::new();
+    let mut total = 0;
+    let ordered = visit_items(path, |i| {
+        if !part.is_empty() && i.part != part { return; }
+        if !q.is_empty() && !i.text.to_lowercase().contains(&q)
+            && !i.label.to_lowercase().contains(&q) { return; }
+        if total >= offset && items.len() < 80 { items.push(i); }
+        total += 1;
+    })?;
     let parts = ordered.iter().map(|(p, _)| p.clone()).collect();
     let labels = ordered.into_iter().collect();
-    let q = query.to_lowercase();
-    let filtered: Vec<_> = all
-        .into_iter()
-        .filter(|i| {
-            (part.is_empty() || i.part == part)
-                && (q.is_empty()
-                    || i.text.to_lowercase().contains(&q)
-                    || i.label.to_lowercase().contains(&q))
-        })
-        .collect();
-    let total = filtered.len();
-    Ok(Page {
-        items: filtered.into_iter().skip(offset).take(80).collect(),
-        total,
-        parts,
-        labels,
-    })
+    Ok(Page { items, total, parts, labels })
 }
 fn escaped(s: &str) -> String {
     quick_xml::escape::escape(s).into_owned()

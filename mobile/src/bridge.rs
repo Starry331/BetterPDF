@@ -22,6 +22,10 @@ struct Workspace {
     client: Option<Client>,
     files: TempDir,
     office: Option<TempPath>,
+    pdf_undo: Vec<Arc<TempPath>>,
+    pdf_redo: Vec<Arc<TempPath>>,
+    undo: Vec<TempPath>,
+    redo: Vec<TempPath>,
     revision: u64,
     id: String,
     share: Option<TempDir>,
@@ -33,6 +37,10 @@ impl Workspace {
             host: None,
             client: None,
             office: None,
+            pdf_undo: vec![],
+            pdf_redo: vec![],
+            undo: vec![],
+            redo: vec![],
             revision: 0,
             id: String::new(),
             files: tempfile::tempdir().map_err(|_| "Cannot create workspace")?,
@@ -46,16 +54,24 @@ impl Workspace {
         }
         self.pdf = None;
         self.office = None;
+        self.pdf_undo.clear();
+        self.pdf_redo.clear();
+        self.undo.clear();
+        self.redo.clear();
         self.revision = 0;
         self.id = uuid::Uuid::new_v4().to_string();
     }
     fn summary(&self) -> Answer {
         if let Some(path) = &self.office {
             let p = office::page(path, 0, "", "")?;
-            return Ok(
-                json!({"documentId":self.id,"revision":self.revision,"format":office::format(path),"items":p.items,"total":p.total}),
-            );
+            return Ok(self.office_summary(path, p));
         }
+        self.pdf_summary()
+    }
+    fn office_summary(&self, path: &Path, p: office::Page) -> Value {
+        json!({"documentId":self.id,"revision":self.revision,"format":office::format(path),"items":p.items,"total":p.total,"parts":p.parts,"labels":p.labels,"canUndo":!self.undo.is_empty(),"canRedo":!self.redo.is_empty()})
+    }
+    fn pdf_summary(&self) -> Answer {
         let doc = self.pdf.as_ref().ok_or("Open a PDF first")?;
         let (rev, pages) = doc.info();
         let size = doc
@@ -64,8 +80,31 @@ impl Workspace {
             .and_then(|file| fs::metadata(&*file).ok())
             .map(|m| m.len());
         Ok(
-            json!({"documentId":self.id,"revision":self.client.as_ref().and_then(|c|c.revision).unwrap_or(rev),"pages":pages,"bytes":size,"format":"pdf","guest":self.client.is_some(),"hosting":self.host.is_some()}),
+            json!({"documentId":self.id,"revision":self.client.as_ref().and_then(|c|c.revision).unwrap_or(rev),"canUndo":!self.pdf_undo.is_empty(),"canRedo":!self.pdf_redo.is_empty(),"pages":pages,"bytes":size,"format":"pdf","guest":self.client.is_some(),"hosting":self.host.is_some()}),
         )
+    }
+    fn remember_pdf(&mut self, old: Arc<TempPath>) {
+        if self.host.is_some() || self.client.is_some() {
+            return;
+        }
+        self.pdf_redo.clear();
+        self.pdf_undo.push(old);
+        let mut budget = 128u64 * 1024 * 1024;
+        let keep = self
+            .pdf_undo
+            .iter()
+            .rev()
+            .take(12)
+            .take_while(|p| {
+                let size = fs::metadata(&****p).map(|m| m.len()).unwrap_or(u64::MAX);
+                if size > budget {
+                    return false;
+                }
+                budget -= size;
+                true
+            })
+            .count();
+        self.pdf_undo.drain(..self.pdf_undo.len() - keep);
     }
     fn publish(
         &mut self,
@@ -118,10 +157,12 @@ impl Workspace {
                 }
                 let out = self.office_file(&ext)?;
                 fs::copy(src, &out).map_err(|_| "Cannot copy Office file")?;
-                office::page(&out, 0, "", "").map_err(|_| "Invalid Office file")?;
+                let first = office::page(&out, 0, "", "").map_err(|_| "Invalid Office file")?;
                 bpdf_core::cancelled(cancel)?;
                 self.reset();
+                let info = self.office_summary(&out, first);
                 self.office = Some(out);
+                return Ok(info);
             } else {
                 let doc = if ext == "pdf" {
                     Document::import(src, q["password"].as_str().unwrap_or(""), self.files.path())?
@@ -181,12 +222,25 @@ impl Workspace {
                         cancel,
                     );
                 }
+                "undo" | "redo" => {
+                    let (from, to) = if command == "undo" {
+                        (&mut self.undo, &mut self.redo)
+                    } else {
+                        (&mut self.redo, &mut self.undo)
+                    };
+                    let previous = from.last().ok_or("No history")?;
+                    let first = office::page(previous, 0, "", "")?;
+                    bpdf_core::cancelled(cancel)?;
+                    to.push(self.office.replace(from.pop().unwrap()).unwrap());
+                    self.revision += 1;
+                    return Ok(self.office_summary(self.office.as_ref().unwrap(), first));
+                }
                 "list" => {
                     return Ok(json!(office::page(
                         path,
                         q["offset"].as_u64().unwrap_or(0) as usize,
-                        "",
-                        ""
+                        q["query"].as_str().unwrap_or(""),
+                        q["part"].as_str().unwrap_or("")
                     )
                     .map_err(|_| "Cannot read Office page")?))
                 }
@@ -200,15 +254,33 @@ impl Workspace {
                         TempPath::try_from_path(dest).map_err(|_| "Invalid Office destination")?;
                     let id = q["id"]
                         .as_u64()
-                        .filter(|n| *n < 100000)
+                        .filter(|n| *n <= 100002)
                         .ok_or("Invalid item")? as usize;
-                    office::edit(path, &new, id, arg("text")?, arg("kind")?, &json!({}))
+                    office::edit(path, &new, id, arg("text")?, arg("kind")?, &q["style"])
                         .map_err(|_| "Cannot edit this item")?;
-                    office::page(&new, 0, "", "").map_err(|_| "Cannot reopen edited file")?;
+                    let first =
+                        office::page(&new, 0, "", "").map_err(|_| "Cannot reopen edited file")?;
                     bpdf_core::cancelled(cancel)?;
-                    self.office = Some(new);
+                    self.redo.clear();
+                    self.undo.push(self.office.replace(new).unwrap());
+                    let mut budget = 128u64 * 1024 * 1024;
+                    let keep = self
+                        .undo
+                        .iter()
+                        .rev()
+                        .take(12)
+                        .take_while(|p| {
+                            let size = fs::metadata(&***p).map(|m| m.len()).unwrap_or(u64::MAX);
+                            if size > budget {
+                                return false;
+                            }
+                            budget -= size;
+                            true
+                        })
+                        .count();
+                    self.undo.drain(..self.undo.len() - keep);
                     self.revision += 1;
-                    return self.summary();
+                    return Ok(self.office_summary(self.office.as_ref().unwrap(), first));
                 }
                 _ => return Err("Unsupported Office operation".into()),
             }
@@ -244,6 +316,32 @@ impl Workspace {
         };
         let pinned = doc.copy(local)?;
         match command {
+            "undo" | "redo" => {
+                if self.host.is_some() || self.client.is_some() {
+                    return Err("协作中不能回退共享文档".into());
+                }
+                let (from, to) = if command == "undo" {
+                    (&mut self.pdf_undo, &mut self.pdf_redo)
+                } else {
+                    (&mut self.pdf_redo, &mut self.pdf_undo)
+                };
+                doc.restore(
+                    local,
+                    from.last().ok_or("没有可恢复的版本")?.clone(),
+                    cancel,
+                )?;
+                from.pop();
+                to.push(pinned);
+                self.summary()
+            }
+            "highlight" => {
+                if self.client.is_some() {
+                    return Err("请由协作主持人添加高亮".into());
+                }
+                doc.highlight(local, page, arg("query")?, cancel)?;
+                self.remember_pdf(pinned);
+                self.summary()
+            }
             "render" | "png" => {
                 let bytes = doc.render(local, page, 1.75, cancel)?;
                 let path = self.files.path().join("Preview.png");
@@ -252,6 +350,30 @@ impl Workspace {
                     return self.publish(&path, "png", vec![], cancel);
                 }
                 Ok(json!({"path":path}))
+            }
+            "find" => {
+                let query = arg("query")?.trim().to_lowercase();
+                if query.is_empty() || query.len() > 1024 {
+                    return Err("Enter a search term".into());
+                }
+                let count = doc.info().1;
+                if page >= count {
+                    return Err("Page out of range".into());
+                }
+                for delta in 0..count {
+                    let index = if q["backward"] == true {
+                        (page + count - delta) % count
+                    } else {
+                        (page + delta) % count
+                    };
+                    let text = doc.text(local, index, cancel)?;
+                    if let Some(line) = text.lines().find(|s| s.to_lowercase().contains(&query)) {
+                        return Ok(
+                            json!({"page":index,"match":line.chars().take(320).collect::<String>()}),
+                        );
+                    }
+                }
+                Ok(json!({"page":null}))
             }
             "text" => Ok(json!({"text":doc.text(local,page,cancel)?})),
             "fields" => Ok(json!({"fields":doc.fields(local,page,cancel)?})),
@@ -263,6 +385,7 @@ impl Workspace {
                     arg("value")?,
                     cancel,
                 )?;
+                self.remember_pdf(pinned);
                 self.summary()
             }
             "merge" => {
@@ -286,11 +409,14 @@ impl Workspace {
                 doc.capture(None)?;
                 let room = Host::listen(doc, (ip, 0).into())?;
                 let code = room.invitation.clone();
+                self.pdf_undo.clear();
+                self.pdf_redo.clear();
                 self.host = Some(room);
                 Ok(json!({"code":code}))
             }
             "note" => {
                 doc.note(local, page, arg("text")?, [32., 32.], cancel)?;
+                self.remember_pdf(pinned);
                 self.summary()
             }
             "save" => self.publish(&pinned, "pdf", vec![], cancel),

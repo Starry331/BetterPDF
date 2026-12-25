@@ -42,7 +42,7 @@ def build():
         '-import-objc-header',ios/'Bridge.h',*sorted(ios.glob('*.swift')),
         '-L','mobile/target/aarch64-apple-ios-sim/debug','-lbpdf_mobile','-lc++','-lz',
         '-framework','Security','-framework','SystemConfiguration','-o',app/'BPDF')
-    info = dict(CFBundleIdentifier=bundle,CFBundleExecutable='BPDF',CFBundleDisplayName='BPDF Lab',
+    info = dict(CFBundleIdentifier=bundle,CFBundleExecutable='BPDF',CFBundleDisplayName='Better PDF',
                 CFBundleVersion='1',CFBundleShortVersionString='0.1',CFBundlePackageType='APPL',
                 CFBundleSupportedPlatforms=['iPhoneSimulator'],UIDeviceFamily=[1,2],MinimumOSVersion='18.0',
                 NSLocalNetworkUsageDescription='与同一局域网中的 BPDF 用户协作编辑所选文档。',

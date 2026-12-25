@@ -62,6 +62,7 @@ enum Op {
     Recognize,
     Searchable,
     Archive,
+    Highlight,
 }
 fn path(p: &Path) -> Result<CString, String> {
     CString::new(p.to_str().ok_or("Invalid file name")?).map_err(|_| "Invalid path".into())
@@ -109,6 +110,8 @@ fn run(
     };
     match n {
         -2 => Err("PASSWORD_REQUIRED".into()),
+        -3 => Err("本页未找到对应文字".into()),
+        -4 => Err("匹配的文字已有高亮".into()),
         1..=20000 => Ok(n as u32),
         _ => Err("Cannot process this PDF or page".into()),
     }
@@ -623,6 +626,36 @@ impl Document {
         cancelled(cancel)?;
         self.pin(rev, 0)?;
         Ok((out, warnings))
+    }
+    pub fn highlight(
+        &self,
+        rev: u64,
+        page: u32,
+        query: &str,
+        cancel: &Cancel,
+    ) -> Result<u64, String> {
+        let query = query.trim();
+        if query.is_empty() || query.len() > 1024 {
+            return Err("请缩短查找内容".into());
+        }
+        let (out, pages) = self.transformed(rev, page, Op::Highlight, query, [0.; 2], cancel)?;
+        self.commit(rev, out, pages, cancel)
+    }
+    // Only previously validated versions from the same local session are eligible.
+    pub(crate) fn restore(
+        &self,
+        rev: u64,
+        file: Arc<TempPath>,
+        cancel: &Cancel,
+    ) -> Result<(), String> {
+        let mut s = self.state.lock();
+        cancelled(cancel)?;
+        if s.revision != rev {
+            return Err("Document changed".into());
+        }
+        s.file = file;
+        s.revision += 1;
+        Ok(())
     }
     pub fn note(
         &self,

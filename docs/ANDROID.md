@@ -1,0 +1,48 @@
+# Better PDF for Android · dev.8-android.1
+
+[English](#english) · [简体中文](#简体中文)
+
+## English
+
+[Download the ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.8-android.1/BPDF-dev.8-android-arm64.apk) · [Checksums and test report](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.8-android.1)
+
+Development preview for Android 10+ on 64-bit ARM. The interface is in Simplified Chinese. Compare the APK with SHA256SUMS.txt on the release page, then open it in the system installer. The development signing certificate has SHA-256 fingerprint `e574c221537a35e8125557b8f4ab8532b6267ef634b9e9e4389e1d4e1b57ea57`.
+
+Use **打开文档** to select a file, **全部工具** to browse six categories or search, and **导出** to save a copy. Save before closing or switching away. The single-document workspace keeps undo history in temporary storage. The app includes its PDF engine and English, Simplified Chinese and Traditional Chinese OCR data. Network access is used for opt-in LAN collaboration.
+
+| Area | Supported in this preview | Limits |
+| --- | --- | --- |
+| PDF | Page navigation, zoom, search, phrase highlights, notes, text fields, undo and redo | No direct replacement of original PDF paragraphs or images |
+| Office | DOCX paragraph edits and formatting, PPTX text edits, XLSX sheet grid, cell values and formulas | No DOC, XLS or PPT. PDF export reflows text and cells. Review pagination, drawings and charts. Formulas can appear as expressions |
+| Files | System picker, local processing, export a copy | Import capped at 512 MiB. Individual engines have lower limits. No durable recovery after process termination |
+
+### Verification on 2026-12-25
+
+The installed Android 15 ARM64 emulator APK matched the distribution file byte for byte by SHA-256. All 37 menu entries opened the picker in the UI check. A separate test package exercised each processing operation with generated samples. It checked five compression modes, OCR and six scanned exports, PDF/A-2b with independent veraPDF validation, duplicate highlights, undo, redo, edits after reopening, rejected parameters and OCR cancellation. See [device checks](../mobile/android/checks/Checks.java) and [output verification](../scripts/check-android.py).
+
+The menu test cancels the system picker. It does not manually complete every export dialog. Physical devices, Android 10, two-hour stress, cross-device LAN, installed size and temporary-space peaks remain unverified. The APK is 38,875,126 bytes. The native libraries run inside the app process.
+
+### Build and check
+
+Use JDK 21, Android SDK platform 35, build-tools 35.0.0, platform-tools, NDK r28c, Make, Python 3 and Rust. Set `ANDROID_HOME` and `ANDROID_NDK_HOME` to the SDK and NDK directories. Put the [pinned MuPDF archive](../scripts/native-sources.json) in `work/runtime-sources/`. Build from a clean source tree. The build verifies the archive and models. License notices and a dependency inventory are in the APK under `assets/licenses/`.
+
+```sh
+rustup target add aarch64-linux-android
+python3 scripts/prepare_ocr_models.py
+scripts/android-native.sh
+python3 scripts/android-apk.py
+```
+
+Output goes to `work/android/app/BPDF-dev.8-android-arm64.apk`. The first build creates a private development keystore under `~/.local/share/BPDF/android-dev/`. Keep it private and retain it to sign updates. A locally generated key cannot update a differently signed installation.
+
+To repeat the tests on a Mac, generate the shared synthetic fixtures with [the iOS lab](IOS.md), including its desktop runtime and veraPDF. Start a dedicated ARM64 emulator and run `python3 scripts/check-android.py emulator-5554` with its serial. This installs the signed APK and a separate instrumentation package. The report goes to `work/android/evidence/results.json`.
+
+## 简体中文
+
+[下载 ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.8-android.1/BPDF-dev.8-android-arm64.apk) · [校验值与测试报告](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.8-android.1)
+
+这是简体中文开发预览，面向 Android 10 及以上的 ARM64 设备。下载后比对 SHA256SUMS.txt，再用系统安装器打开。选择“打开文档”进入阅读或编辑，在“全部工具”中按分类或名称查找。离开前请点“导出”保存副本。当前一次打开一份文件，导入上限为 512 MiB，部分操作有更低限制。进程被系统终止后，未导出的修改可能丢失。
+
+支持 PDF 缩放、查找、按词高亮、批注、文本表单和撤销重做。可编辑 DOCX 段落与格式、PPTX 文字、XLSX 单元格及公式。暂不支持直接修改 PDF 原文与图片或打开旧版 DOC、XLS、PPT。Office 转 PDF 会重排文字和单元格，公式可能显示为表达式，请复核分页、图片和图表。三种 OCR 模型随包提供，局域网协作按需使用网络。
+
+已在 Android 15 ARM64 模拟器上核对安装文件摘要。37 个菜单入口逐一打开选择器后取消，另用生成的样本验证对应处理和结果。真机、Android 10、两小时压力、跨设备协作、安装占用和临时空间峰值仍待验证。构建与复测命令见上方英文部分，签名密钥请留在本机。

@@ -1,0 +1,343 @@
+package org.bpdf.mobile.checks;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.graphics.BitmapFactory;
+import android.os.Bundle;
+import java.io.*;
+import java.lang.reflect.*;
+import java.nio.file.*;
+import java.util.*;
+import java.util.zip.ZipFile;
+import org.json.*;
+
+public class Checks extends Instrumentation {
+  Method call;
+  File dir;
+  JSONObject doc;
+  String stage;
+  Set<String> tools = new LinkedHashSet<>();
+  public void onCreate(Bundle args) {
+    super.onCreate(args);
+    start();
+  }
+  void check(boolean ok) {
+    if (!ok)
+      throw new AssertionError(stage);
+  }
+  JSONObject request(String op, Object... params) throws Exception {
+    JSONObject o = new JSONObject().put("op", op);
+    if (doc != null)
+      for (String key : new String[] {"documentId", "revision"}) o.put(key, doc.opt(key));
+    for (int i = 0; i < params.length; i += 2) o.put((String) params[i], params[i + 1]);
+    return (JSONObject) call.invoke(null, getTargetContext(), o);
+  }
+  void open(String name, boolean convert) throws Exception {
+    doc = request("open", "path", new File(dir, name).getPath(), "convert", convert);
+  }
+  void pass(String id) {
+    check(tools.add(id));
+    Bundle b = new Bundle();
+    b.putString("PASS", id);
+    sendStatus(1, b);
+  }
+  File output(JSONObject r) throws Exception {
+    File f = new File(r.getString("path"));
+    check(f.length() > 0 && f.length() == r.getLong("bytes"));
+    return f;
+  }
+  void pdf(File f, int pages, String password) throws Exception {
+    JSONObject opened = request("open", "path", f.getPath(), "password", password);
+    check(opened.getInt("pages") == pages);
+    doc = opened;
+    check(BitmapFactory.decodeFile(request("render").getString("path")) != null);
+  }
+  // Return synthetic outputs over instrumentation, without relaxing app storage permissions.
+  void evidence(File result, String name) throws Exception {
+    check(result.length() < 2 * 1024 * 1024);
+    String encoded = Base64.getEncoder().encodeToString(Files.readAllBytes(result.toPath()));
+    for (int i = 0; i < encoded.length(); i += 2400) {
+      Bundle b = new Bundle();
+      b.putString("sample", name + "," + encoded.substring(i, Math.min(i + 2400, encoded.length())));
+      sendStatus(1, b);
+    }
+  }
+  void verify() throws Exception {
+    stage = "startup";
+    call = getTargetContext()
+               .getClassLoader()
+               .loadClass("org.bpdf.mobile.Core")
+               .getMethod("call", Context.class, JSONObject.class);
+    dir = new File(getTargetContext().getCacheDir(), "fixtures");
+    dir.mkdirs();
+    for (String name : getContext().getAssets().list("")) {
+      if (!name.contains("."))
+        continue;
+      try (InputStream in = getContext().getAssets().open(name)) {
+        Files.copy(in, new File(dir, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
+      }
+    }
+    for (String id : new String[] {"rotate", "extract", "delete", "repair", "flatten", "gray", "raster",
+             "crop", "resize", "reorder", "watermark", "protect", "pdfa", "ocr"}) {
+      stage = id;
+      open(id.equals("ocr") ? "scanned.pdf" : "sample.pdf", false);
+      int n = doc.getInt("pages");
+      File f = output(request("export", "kind", id, "order", new JSONArray("[2,3,1]"), "size", "A5",
+          "text", "资料", "password", "Test123"));
+      if (id.equals("pdfa") || id.equals("ocr"))
+        evidence(f, id + ".pdf");
+      pdf(f,
+          id.equals("extract")      ? 1
+              : id.equals("delete") ? n - 1
+                                    : n,
+          id.equals("protect") ? "Test123" : "");
+      if (id.equals("ocr"))
+        check(!request("text").getString("text").trim().isEmpty());
+      if (id.equals("flatten"))
+        check(request("fields").getJSONArray("fields").length() == 0);
+      pass(id);
+      if (id.equals("protect")) {
+        stage = "unlock";
+        pdf(output(request("export", "kind", "unlock")), n, "");
+        pass(stage);
+      }
+      if (id.equals("watermark")) {
+        stage = "remove_watermark";
+        JSONArray marks = request("marks").getJSONArray("pages");
+        check(marks.length() > 0);
+        pdf(output(request("export", "kind", stage, "confirmed", marks)), n, "");
+        check(request("marks").getJSONArray("pages").length() == 0);
+        pass(stage);
+      }
+    }
+    stage = "merge";
+    open("sample.pdf", false);
+    pdf(output(request("merge", "path", new File(dir, "sample.pdf").getPath())), 6, "");
+    pass(stage);
+    stage = "split";
+    open("sample.pdf", false);
+    try (ZipFile z = new ZipFile(output(request("export", "kind", "split")))) {
+      check(z.size() == 3);
+    }
+    pass(stage);
+    for (String k : new String[] {"compress", "light", "balanced", "strong", "tiny"}) {
+      stage = k;
+      open("scan.pdf", false);
+      JSONObject r = request("export", "kind", k);
+      check(r.getLong("before") >= r.getLong("bytes"));
+      pdf(output(r), doc.getInt("pages"), "");
+    }
+    pass("compress");
+    for (String ext : new String[] {"docx", "xlsx", "pptx", "txt", "md", "epub"}) {
+      stage = "to_" + ext;
+      open("scanned.pdf", false);
+      File f = output(request("export", "kind", stage));
+      evidence(f, "scan." + ext);
+      if (ext.equals("txt") || ext.equals("md"))
+        check(new String(Files.readAllBytes(f.toPath())).trim().length() > 0);
+      else
+        try (ZipFile z = new ZipFile(f)) {
+          check(z.size() > 2);
+        }
+      if (ext.equals("docx") || ext.equals("xlsx") || ext.equals("pptx")) {
+        doc = request("open", "path", f.getPath());
+        check(doc.getInt("total") > 0);
+      }
+      pass(stage);
+    }
+    String[] ids = {"word_pdf", "ppt_pdf", "excel_pdf", "images_pdf", "epub_pdf", "caj_pdf", "file_pdf",
+        "file_images", "png"};
+    String[] extensions = {"docx", "pptx", "xlsx", "png", "epub", "caj", "txt", "txt", "pdf"};
+    for (int i = 0; i < ids.length; i++) {
+      stage = ids[i];
+      open("sample." + extensions[i], true);
+      check(doc.getInt("pages") > 0);
+      if (i >= 7)
+        check(BitmapFactory.decodeFile(output(request("png")).getPath()) != null);
+      else
+        pdf(output(request("save")), doc.getInt("pages"), "");
+      pass(stage);
+    }
+    stage = "text";
+    open("sample.pdf", false);
+    check(request("find", "query", "Notebook").getInt("page") == 0);
+    pass(stage);
+    stage = "highlight";
+    byte[] before = Files.readAllBytes(new File(request("render").getString("path")).toPath());
+    doc = request("highlight", "query", "Notebook");
+    byte[] after = Files.readAllBytes(new File(request("render").getString("path")).toPath());
+    check(!Arrays.equals(before, after));
+    doc = request("undo");
+    check(Arrays.equals(
+        before, Files.readAllBytes(new File(request("render").getString("path")).toPath())));
+    doc = request("redo");
+    pdf(output(request("save")), 3, "");
+    check(Arrays.equals(
+        after, Files.readAllBytes(new File(request("render").getString("path")).toPath())));
+    try {
+      request("highlight", "query", "Notebook");
+      throw new AssertionError("duplicate");
+    } catch (InvocationTargetException rejected) {
+      check(rejected.getCause().getMessage().contains("已有高亮"));
+    }
+    stage = "fields";
+    doc = request("widget", "widget", 0, "value", "Ada");
+    pdf(output(request("save")), 3, "");
+    check(request("fields").getJSONArray("fields").getJSONObject(0).getString("value").equals("Ada"));
+    pass(stage);
+    stage = "note";
+    doc = request("note", "text", "批注");
+    pdf(output(request("save")), 3, "");
+    pass(stage);
+    for (String ext : new String[] {"docx", "pptx", "xlsx"}) {
+      stage = "edit-" + ext;
+      open("sample." + ext, false);
+      JSONObject row = doc.getJSONArray("items").getJSONObject(0);
+      doc = request(
+          "edit", "id", row.getInt("id"), "kind", "text", "text", "校对完成", "style", new JSONObject());
+      check(request("list", "query", "校对完成").getInt("total") == 1);
+      doc = request("undo");
+      check(request("list", "query", "校对完成").getInt("total") == 0);
+      doc = request("redo");
+      doc = request("open", "path", output(request("save")).getPath());
+      check(request("list", "query", "校对完成").getInt("total") == 1);
+    }
+    stage = "new formula";
+    open("sample.xlsx", false);
+    String sheet = doc.getJSONArray("parts").getString(0);
+    doc = request("edit", "id", 100000, "text", "=SUM(B4:B5)", "kind", "formula", "style",
+        new JSONObject().put("part", sheet).put("address", "F11"));
+    doc = request("open", "path", output(request("save")).getPath());
+    JSONObject inserted =
+        request("list", "part", sheet, "query", "F11").getJSONArray("items").getJSONObject(0);
+    check(inserted.getString("text").equals("=SUM(B4:B5)"));
+    stage = "formatted Word paragraph";
+    open("sample.docx", false);
+    doc = request("edit", "id", 0, "text", "新段落", "kind", "paragraph_after", "style",
+        new JSONObject().put("bold", true).put("size", 18));
+    doc = request("open", "path", output(request("save")).getPath());
+    check(request("list", "query", "新段落").getInt("total") == 1);
+    stage = "invalid input";
+    open("sample.pdf", false);
+    for (JSONObject bad : new JSONObject[] {new JSONObject().put("kind", "resize").put("size", "bad"),
+             new JSONObject().put("kind", "reorder").put("order", new JSONArray("[1,1,1]")),
+             new JSONObject().put("kind", "watermark").put("text", " "),
+             new JSONObject().put("kind", "protect").put("password", ""),
+             new JSONObject().put("kind", "remove_watermark").put("confirmed", new JSONArray())}) {
+      try {
+        call.invoke(null, getTargetContext(),
+            bad.put("op", "export").put("documentId", doc.getString("documentId")).put("revision", 0));
+        throw new AssertionError(bad.optString("kind"));
+      } catch (InvocationTargetException expected) {
+        check(expected.getCause() instanceof IOException);
+      }
+    }
+    check(request("text").getString("text").contains("Notebook"));
+    stage = "cancel";
+    open("scan.pdf", false);
+    String id = UUID.randomUUID().toString();
+    Method cancel = call.getDeclaringClass().getMethod("cancel", String.class);
+    java.util.concurrent.FutureTask<Boolean> task = new java.util.concurrent.FutureTask<>(() -> {
+      try {
+        request("export", "kind", "ocr", "requestId", id);
+        return false;
+      } catch (InvocationTargetException e) {
+        return "CANCELLED".equals(e.getCause().getMessage());
+      }
+    });
+    new Thread(task).start();
+    for (int i = 0; i < 400 && !task.isDone(); i++) {
+      Thread.sleep(5);
+      cancel.invoke(null, id);
+    }
+    check(task.get(3, java.util.concurrent.TimeUnit.SECONDS));
+    check(request("info").getInt("pages") > 0);
+    check(tools.size() == 37);
+  }
+  // Exercise the real category and tool buttons. Only the external Android picker is
+  // intercepted, with the same result as pressing Cancel. No test code ships in Main.
+  android.view.View find(android.view.View node, String text) {
+    if (node instanceof android.widget.TextView
+        && text.contentEquals(((android.widget.TextView) node).getText())) {
+      while (!node.isClickable() && node.getParent() instanceof android.view.View)
+        node = (android.view.View) node.getParent();
+      return node.isClickable() ? node : null;
+    }
+    if (node instanceof android.view.ViewGroup) {
+      android.view.ViewGroup group = (android.view.ViewGroup) node;
+      for (int i = 0; i < group.getChildCount(); i++) {
+        android.view.View hit = find(group.getChildAt(i), text);
+        if (hit != null)
+          return hit;
+      }
+    }
+    return null;
+  }
+  void tap(android.app.Activity app, String text) {
+    boolean[] ok = {false};
+    runOnMainSync(() -> {
+      android.view.View v = find(app.getWindow().getDecorView(), text);
+      ok[0] = v != null && v.isEnabled() && v.performClick();
+    });
+    check(ok[0]);
+  }
+  void menu() throws Exception {
+    stage = "menu";
+    android.app.Activity app =
+        startActivitySync(new android.content.Intent()
+                              .setClassName(getTargetContext(), "org.bpdf.mobile.Main")
+                              .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+    android.content.IntentFilter filter =
+        new android.content.IntentFilter(android.content.Intent.ACTION_OPEN_DOCUMENT);
+    filter.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+    filter.addDataType("*/*");
+    ActivityMonitor monitor =
+        addMonitor(filter, new ActivityResult(android.app.Activity.RESULT_CANCELED, null), true);
+    try {
+      JSONArray catalog;
+      try (InputStream input = getTargetContext().getAssets().open("tools.json")) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] b = new byte[4096];
+        int n;
+        while ((n = input.read(b)) != -1) out.write(b, 0, n);
+        catalog = new JSONArray(out.toString("UTF-8"));
+      }
+      String[] groups = {"pages", "export", "input", "optimize", "protect", "edit"};
+      String[] names = {"整理页面", "从 PDF 转换", "文件转换", "优化 PDF", "保护文档", "阅读与编辑"};
+      tap(app, "全部工具  ›");
+      Set<String> checked = new HashSet<>();
+      for (int i = 0; i < groups.length; i++) {
+        stage = "menu-" + groups[i];
+        tap(app, names[i]);
+        for (int k = 0; k < catalog.length(); k++) {
+          JSONArray item = catalog.getJSONArray(k);
+          if (!item.getString(2).equals(groups[i]))
+            continue;
+          stage = "select-" + item.getString(0);
+          int hits = monitor.getHits();
+          tap(app, item.getString(1));
+          waitForIdleSync();
+          check(monitor.getHits() == hits + 1);
+          checked.add(item.getString(0));
+        }
+        tap(app, "‹ 返回");
+      }
+      check(checked.equals(tools));
+    } finally {
+      removeMonitor(monitor);
+      runOnMainSync(app::finish);
+    }
+  }
+  public void onStart() {
+    Bundle result = new Bundle();
+    try {
+      verify();
+      menu();
+      result.putInt("menu", tools.size());
+      result.putInt("verified", tools.size());
+      finish(-1, result);
+    } catch (Throwable t) {
+      result.putString("failure", stage + " " + (t.getCause() == null ? t : t.getCause()).toString());
+      finish(0, result);
+    }
+  }
+}

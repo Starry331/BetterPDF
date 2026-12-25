@@ -6,6 +6,8 @@
 
 **No iOS app or IPA is released yet.** Desktop dev.7 hardening and acceptance come first. The mobile target is iPhone and iPad on iOS/iPadOS 18+, with all existing PDF tools, reading/editing, Office compatibility editing and LAN collaboration retained locally. The intended distribution is source plus an IPA requiring the recipient's valid signing configuration.
 
+The dev.8 workspace adds grouped tool menus, document search, phrase highlights, undo and redo, formatted DOCX paragraphs and an XLSX sheet grid with formula editing. On 2026-12-25 the iPhone 17 Pro simulator ran 93 engine checks and two UI tests covering the picker and tool entries. See the [Android preview](ANDROID.md) for the other mobile client.
+
 ### Local engine lab
 
 The SwiftUI test client in `mobile/ios` links Rust and the pinned MuPDF C library. It shares the desktop Office, CAJ, export and invitation-pinned TLS code. It is a simulator harness for the native engines. The planned shared Tauri and Svelte production interface is still pending. See the [per-tool results](verification/2026-12-18-tools.md).
@@ -32,6 +34,8 @@ The final command builds and installs the lab, runs the data and Mac loopback ch
 Full native functionality must be bundled, with pinned sources and licenses. Test on a lower-memory supported device and a ProMotion device, including two-hour mixed workloads, background interruptions, storage exhaustion, crash recovery and Mac/Windows interoperability. Report package/installed/temp sizes and physical-device frame times. Credentials stay in the keychain or build configuration, never in source control. GitHub IPA downloads cannot be installed without valid signing.
 
 ## 简体中文
+
+dev.8 新增分级工具菜单、全文查找、按词高亮、撤销重做、Word 段落格式和 Excel 工作表网格及公式编辑。2026-12-25 在 iPhone 17 Pro 模拟器上通过 93 项引擎检查和两组界面测试。另见 [Android 预览](ANDROID.md)。
 
 **尚未发布 iOS 应用或 IPA。** 当前通过 SwiftUI 验证程序测试原生引擎，正式的 Tauri 与 Svelte 共享界面仍待完成。已在 iOS 27.3 的 iPhone 17 Pro 模拟器上检查工具选择、文档处理和 Mac 双向批注，详见[逐项报告](verification/2026-12-18-tools.md)。当前为单文档工作区，关闭前需导出副本。五档压缩、扫描页自动识别、调整页面尺寸和独立水印已做模拟器测试。已检查 34 个工具入口和 3 个阅读编辑入口。4 份 PDF/A-2b 样本通过 veraPDF。现代 Office 转 PDF 按正文和单元格重排，公式显示为表达式，需复核分页、图片与图表。旧版 Office 输入仍待实现。
 

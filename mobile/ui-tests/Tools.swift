@@ -20,7 +20,8 @@ final class Tools: XCTestCase {
     let tools = [
       "compress", "merge", "to_docx", "split", "rotate", "extract", "delete", "reorder", "resize",
       "crop",
-      "to_pptx", "to_xlsx", "png", "pdfa", "to_txt", "to_md", "to_epub", "word_pdf", "ppt_pdf", "excel_pdf", "images_pdf", "epub_pdf",
+      "to_pptx", "to_xlsx", "png", "pdfa", "to_txt", "to_md", "to_epub", "word_pdf", "ppt_pdf",
+      "excel_pdf", "images_pdf", "epub_pdf",
       "caj_pdf", "file_pdf", "file_images", "repair", "ocr", "gray", "watermark",
       "remove_watermark", "protect",
       "unlock", "raster", "flatten", "fields", "note", "text",
@@ -30,9 +31,33 @@ final class Tools: XCTestCase {
         let card = app.buttons["tool-" + id]
         let box = app.textFields["tool-search"]
         XCTAssertTrue(box.exists || box.waitForExistence(timeout: 6))
-        for _ in 0..<6 {
-          if card.exists && card.isHittable { break }
-          app.swipeUp(velocity: .fast)
+        if !card.exists || !card.isHittable {
+          let categories: [(String, [String])] = [
+            (
+              "square.stack.3d.up",
+              ["split", "rotate", "extract", "delete", "reorder", "resize", "crop"]
+            ),
+            ("arrow.up.doc", ["to_pptx", "png", "pdfa", "to_txt", "to_md", "to_epub"]),
+            (
+              "arrow.down.doc",
+              [
+                "word_pdf", "ppt_pdf", "excel_pdf", "images_pdf", "epub_pdf", "caj_pdf", "file_pdf",
+                "file_images",
+              ]
+            ),
+            ("wand.and.stars", ["repair", "ocr", "gray"]),
+            (
+              "lock.shield",
+              ["watermark", "remove_watermark", "protect", "unlock", "raster", "flatten"]
+            ),
+            ("pencil.and.outline", ["fields", "note", "text"]),
+          ]
+          let name = try! XCTUnwrap(categories.first { $0.1.contains(id) }?.0)
+          let category = app.buttons["group-" + name]
+          if !category.isHittable { app.swipeUp() }
+          category.tap()
+          XCTAssertTrue(card.waitForExistence(timeout: 3))
+          if !card.isHittable { app.swipeUp() }
         }
         XCTAssertTrue(card.isHittable, id)
         card.tap()
