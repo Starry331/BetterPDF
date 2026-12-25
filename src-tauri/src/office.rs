@@ -374,11 +374,24 @@ fn visit_items(path: &Path, mut visit: impl FnMut(Item)) -> Result<Vec<(String,S
 }
 pub fn page(path: &Path, offset: usize, query: &str, part: &str) -> Result<Page, String> {
     let q = query.trim().to_lowercase();
+    // Explicit address queries never match a value or a reference inside a formula.
+    let area = if format(path) == "xlsx" && q.starts_with('@') {
+        let range = q[1..].to_ascii_uppercase();
+        let (first, last) = range.split_once(':').unwrap_or((&range, &range));
+        let (a, b) = coordinate(first.trim())?;
+        let (c, d) = coordinate(last.trim())?;
+        Some((a.min(c)..=a.max(c), b.min(d)..=b.max(d)))
+    } else {
+        None
+    };
     let mut items = Vec::new();
     let mut total = 0;
     let ordered = visit_items(path, |i| {
         if !part.is_empty() && i.part != part { return; }
-        if !q.is_empty() && !i.text.to_lowercase().contains(&q)
+        if let Some((rows, columns)) = &area {
+            let Ok((row, col)) = coordinate(&i.label) else { return };
+            if !rows.contains(&row) || !columns.contains(&col) { return; }
+        } else if !q.is_empty() && !i.text.to_lowercase().contains(&q)
             && !i.label.to_lowercase().contains(&q) { return; }
         if total >= offset && items.len() < 80 { items.push(i); }
         total += 1;
@@ -849,6 +862,14 @@ mod tests {
         assert_eq!(p.items[0].text, "Changed");
         assert_eq!(p.items[1].text, "Shared");
         assert_eq!(p.items[2].text, "=SUM(A2:A9)");
+        let exact = page(&b, 0, "@a1", "").unwrap();
+        assert_eq!(exact.total, 1);
+        assert_eq!(exact.items[0].id, 0);
+        assert_eq!(page(&b, 0, "@A2", "").unwrap().total, 0);
+        let range = page(&b, 1, "@C1:B1", "").unwrap();
+        assert_eq!(range.total, 2);
+        assert_eq!(range.items[0].id, 2);
+        assert!(page(&b, 0, "@A1:XFE2", "").is_err());
         assert!(content(&b, "xl/worksheets/sheet1.xml").contains("s=\"7\""));
         assert!(content(&b, "xl/workbook.xml").contains("fullCalcOnLoad=\"1\""));
         assert_eq!(
