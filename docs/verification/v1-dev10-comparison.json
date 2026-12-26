@@ -1,0 +1,102 @@
+{
+  "scope": "Historical measurements only. No 1.0.0 final build samples. Run inputs were not independently rechecked.",
+  "unit": "ns",
+  "baseline": "dev.10",
+  "comparison": "1.0 candidate before final LAN changes",
+  "bridge": {
+    "pages": 100,
+    "warmups": 1,
+    "samples": 11,
+    "dev10": {
+      "another_search": {
+        "median_ns": 18542,
+        "max_ns": 26125
+      },
+      "first_search": {
+        "median_ns": 4621833,
+        "max_ns": 6898584
+      },
+      "miss": {
+        "median_ns": 15708,
+        "max_ns": 22917
+      },
+      "note": {
+        "median_ns": 1649083,
+        "max_ns": 2015291
+      },
+      "open": {
+        "median_ns": 513625,
+        "max_ns": 838584
+      },
+      "open_and_search": {
+        "median_ns": 5148583,
+        "max_ns": 7737792
+      },
+      "render": {
+        "median_ns": 11317250,
+        "max_ns": 14863959
+      },
+      "repeat_render": {
+        "median_ns": 35708,
+        "max_ns": 41250
+      }
+    },
+    "candidate": {
+      "another_search": {
+        "median_ns": 14792,
+        "max_ns": 22458
+      },
+      "first_search": {
+        "median_ns": 2208500,
+        "max_ns": 3639125
+      },
+      "miss": {
+        "median_ns": 16833,
+        "max_ns": 26125
+      },
+      "note": {
+        "median_ns": 1706667,
+        "max_ns": 2152000
+      },
+      "open": {
+        "median_ns": 539541,
+        "max_ns": 855709
+      },
+      "open_and_search": {
+        "median_ns": 2737542,
+        "max_ns": 4497209
+      },
+      "render": {
+        "median_ns": 11597500,
+        "max_ns": 15852750
+      },
+      "repeat_render": {
+        "median_ns": 43000,
+        "max_ns": 57791
+      }
+    }
+  },
+  "loopback": {
+    "samples": 12,
+    "dev10": {
+      "sync-unchanged": {
+        "median_ns": 57417,
+        "p95_ns": 78666
+      },
+      "edit-with-snapshot": {
+        "median_ns": 5216583,
+        "p95_ns": 6087834
+      }
+    },
+    "candidate": {
+      "sync-unchanged": {
+        "median_ns": 76459,
+        "p95_ns": 86750
+      },
+      "edit-with-snapshot": {
+        "median_ns": 5970667,
+        "p95_ns": 6877708
+      }
+    }
+  }
+}

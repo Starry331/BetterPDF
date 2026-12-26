@@ -4,25 +4,15 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-iOS-resign.ipa)**
 
-[dev.10 preview and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10) · [Per-tool verification](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md) · [Source](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.10) · [iOS signing](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/IOS.md) · [Android build](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/ANDROID.md)
+[1.0.0 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0) · [Product report](docs/V1-PRODUCT.md) · [Performance report](docs/V1-PERFORMANCE.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
 
-**In development** · [Image OCR, fuzzy PDF search and dev.9 benchmarks](docs/V1-CANDIDATE.md#english). The links above still point to dev.10.
+**1.0.0** adds OCR for PNG, JPEG and scanned PDFs, fuzzy search and encrypted local storage for one unconfirmed guest edit per LAN room. Rejoin with the same valid invitation to retry. Review and save a conflicted draft before submitting a replacement.
 
-**New in dev.10** · Recover applied PDF and Office edits after an interruption. Split odd and even pages or interleave duplex scans. Mobile PDF search reads the document in one pass. LAN peers reuse a secured connection and retry interrupted submissions. [See measured timings and limits](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md).
+Desktop includes 34 local tools with five compression levels, OCR and Office conversion. On mobile, create Word documents and spreadsheets, edit paragraphs and cells, and change individual horizontal PDF lines and images. Export a copy before closing. Use desktop for legacy Office formats.
 
-Create Word documents and spreadsheets on mobile, tap empty cells, format paragraphs and tables, and edit individual horizontal PDF lines and images. Search a worksheet with `@A1` or `@A1:C8`. Save a copy before leaving. Use desktop for legacy Office input.
-
-The Mac image is locally signed and unnotarized. The Windows installer is unsigned. Android uses a development key. The device IPA needs your own valid signing and provisioning before installation. Mobile testing used simulators and emulators.
-
-## Features and status
-
-Read, edit, annotate, convert, and organize PDFs locally. Built with Tauri 2, Svelte 5, TypeScript, Rust, and native MuPDF rendering.
-
-**This is a development preview, not the complete first release.** All 34 tools have processing pipelines and locally verified output samples. This does not establish compatibility with every format, layout, damaged document, or target platform. See [validation status](docs/STATUS.md) for current coverage and limitations.
-
-Both desktop installers include all runtime engines, OCR models and fonts; no additional component download is needed. Files inside the Mac app total about **591 MB**. Windows used about **910 MB** on the test runner. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
+**Installation and verification** · The Mac app is locally signed and unnotarized. Windows is unsigned. Android uses a development key. The iOS package requires your own signature and provisioning profile. This release covers packaging and checksums only. No new runtime, stability or performance tests were run. [Earlier candidate results](docs/V1-CANDIDATE.md) cover different builds. A 10× overall speedup over dev.10 remains unverified.
 
 ## Security and reliability
 

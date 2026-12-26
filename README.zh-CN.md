@@ -2,23 +2,15 @@
 
 [English](README.md) · **简体中文**
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-iOS-resign.ipa)**
 
-[dev.10 开发预览与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10) · [逐项验证](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md) · [源码](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.10) · [iOS 签名说明](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/IOS.md) · [Android 构建](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/ANDROID.md)
+[1.0.0 下载和校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0) · [产品报告](docs/V1-PRODUCT.md#简体中文) · [提速报告](docs/V1-PERFORMANCE.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
 
-**开发中** · [图片文字识别、PDF 模糊查找和 dev.9 同机对比](docs/V1-CANDIDATE.md#简体中文)。上方下载链接仍为 dev.10。
+**1.0.0** 支持从 PNG、JPEG 和扫描 PDF 识别文字，在阅读器中模糊查找。局域网协作会在本机加密保存每个房间最近一条待确认操作。使用原来仍有效的邀请重新加入后可重试。遇到冲突请先核对并另存草稿，提交新修改会替换旧草稿。
 
-**dev.10 新增** · 恢复自动保存的 PDF 和 Office 修改，提取奇偶页，交错整理双面扫描件。手机全文搜索只需打开一次文件。局域网协作支持复用连接和断线重试。[查看实测和限制](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md)。
+桌面版提供 34 项本地处理工具，包含五档压缩、OCR 和 Office 转换。手机端可新建 Word 和 Excel 文件、编辑段落与单元格、修改 PDF 独立横排文字行和图片。旧版 Office 格式请使用桌面端。离开手机工作区前请导出副本。
 
-手机端可新建 Word 和 Excel 文件，点按空白单元格录入数据，设置段落与表格格式，修改 PDF 独立横排文字行和图片。表格中可搜索 `@A1` 或 `@A1:C8`。移动端请导出副本后再退出。旧版 Office 文件请用桌面版打开。
-
-Mac 镜像采用本地签名，未经 Apple 公证。Windows 安装程序未做发行签名。Android 使用开发签名。iOS 提供真机架构 IPA，须自行完成有效签名后才能安装。移动端仅在模拟器上验证。
-
-本地 PDF 阅读、编辑与转换桌面应用。Tauri 2 / Svelte 5 / TypeScript / Rust，原生 MuPDF 渲染，AGPL-3.0-only。
-
-**当前是开发版本，尚未达到完整首版发布标准。** 34 个工具已接入实际处理流程，并在本机生成和检查输出；这不等于所有格式、排版、损坏文件和平台均已验收。详见 [当前验证状态](docs/STATUS.md)。
-
-桌面安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。Mac 镜像中应用文件合计约 **591 MB**，Windows 测试机安装约 **910 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
+**安装与验收范围**　Mac 包采用本地签名，未经 Apple 公证。Windows 安装程序未签名。Android 使用开发签名。iOS 必须自行签名并嵌入有效描述文件。本版仅核对构建产物与摘要，未重新执行功能、稳定性和性能测试。[历史候选版记录](docs/V1-CANDIDATE.md#简体中文)不代表这些安装包已通过真机验收。相对 dev.10 的整体 10 倍提速目标尚未证实。
 
 ## 安全与可靠性
 

@@ -1,18 +1,18 @@
-# Better PDF for Android · dev.10
+# Better PDF for Android · 1.0.0
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-[Download the ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-android-arm64.apk) · [Checksums and test report](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10)
+[Download the ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk) · [Checksums and release notes](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0)
 
-Development preview for Android 10+ on 64-bit ARM. The interface is in Simplified Chinese. Compare the APK with SHA256SUMS.txt on the release page, then open it in the system installer. The development signing certificate has SHA-256 fingerprint `e574c221537a35e8125557b8f4ab8532b6267ef634b9e9e4389e1d4e1b57ea57`.
+Build for Android 10+ on 64-bit ARM. The interface is in Simplified Chinese. Compare the APK with SHA256SUMS.txt on the release page, then open it in the system installer. The development signing certificate has SHA-256 fingerprint `e574c221537a35e8125557b8f4ab8532b6267ef634b9e9e4389e1d4e1b57ea57`.
 
 Choose **恢复自动保存** on Home after an interruption. Closing with discard deletes the recovery file.
 
 Use **打开文档** to select a file, **全部工具** to browse six categories or search, and **导出** to save a copy. Save before closing or switching away. The single-document workspace keeps undo history in temporary storage. The app includes its PDF engine and English, Simplified Chinese and Traditional Chinese OCR data. Network access is used for opt-in LAN collaboration.
 
-| Area | Supported in this preview | Limits |
+| Area | Supported operations | Limits |
 | --- | --- | --- |
 | PDF | Page navigation, zoom, search, phrase highlights, notes, text fields, undo and redo | Edit individual horizontal lines with a substitute font. Replace, offset, scale or delete distinct images. Complex objects may be rejected |
 | Office | Create DOCX and XLSX files, edit and format DOCX paragraphs, PPTX text edits, XLSX sheet grid, cell values and formulas | No DOC, XLS or PPT. PDF export reflows text and cells. Review pagination, drawings and charts. Formulas can appear as expressions |
@@ -20,11 +20,11 @@ Use **打开文档** to select a file, **全部工具** to browse six categories
 
 Tap **＋** for a new Word document or workbook. In a complete unfiltered sheet, tap an empty grid cell to enter data. In a PDF, choose **编辑 → 编辑文字与图片**. Object editing requires leaving collaboration first.
 
-### Verification on 2026-12-25 and 2026-12-26
+### Historical dev.10 verification on 2026-12-25 and 2026-12-26
 
 The installed Android 15 ARM64 emulator APK matched the distribution file byte for byte by SHA-256. All 37 menu entries opened the picker in the UI check. A separate test package exercised each processing operation with generated samples. It checked five compression modes, OCR and six scanned exports, PDF/A-2b with independent veraPDF validation, duplicate highlights, undo, redo, edits after reopening, rejected parameters and OCR cancellation. See [device checks](../mobile/android/checks/Checks.java) and [output verification](../scripts/check-android.py).
 
-The menu test cancels the system picker. It does not manually complete every export dialog. Physical devices, Android 10, two-hour stress, cross-device LAN, installed size and temporary-space peaks remain unverified. The APK is 38,891,510 bytes. The native libraries run inside the app process.
+The menu test cancels the system picker. It does not manually complete every export dialog. Physical devices, Android 10, two-hour stress, cross-device LAN, installed size and temporary-space peaks remain unverified. The dev.10 APK was 38,891,510 bytes. The native libraries run inside the app process.
 
 ### Build and check
 
@@ -37,18 +37,18 @@ scripts/android-native.sh
 python3 scripts/android-apk.py
 ```
 
-Output goes to `work/android/app/BPDF-dev.10-android-arm64.apk`. The first build creates a private development keystore under `~/.local/share/BPDF/android-dev/`. Keep it private and retain it to sign updates. A locally generated key cannot update a differently signed installation.
+Output goes to `work/android/app/BPDF-1.0.0-android-arm64.apk`. The first build creates a private development keystore under `~/.local/share/BPDF/android-dev/`. Keep it private and retain it to sign updates. A locally generated key cannot update a differently signed installation.
 
 To repeat the tests on a Mac, generate the shared synthetic fixtures with [the iOS lab](IOS.md), including its desktop runtime and veraPDF. Start a dedicated ARM64 emulator and run `python3 scripts/check-android.py emulator-5554` with its serial. This installs the signed APK and a separate instrumentation package. The report goes to `work/android/evidence/results.json`. Run `python3 scripts/check-android-lan.py emulator-5554` after that to verify both collaboration roles against the desktop application over emulator loopback.
 
 ## 简体中文
 
-[下载 ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-android-arm64.apk) · [校验值与测试报告](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10)
+[下载 ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk) · [校验值与发布说明](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0)
 
 意外中断后，从首页点“恢复自动保存”找回已经应用的修改。主动放弃会删除恢复文件。
 
-这是简体中文开发预览，面向 Android 10 及以上的 ARM64 设备。下载后比对 SHA256SUMS.txt，再用系统安装器打开。选择“打开文档”进入阅读或编辑，在“全部工具”中按分类或名称查找。离开前请点“导出”保存副本。当前一次打开一份文件，导入上限为 512 MiB，部分操作有更低限制。未应用的输入和待确认的协作操作只在当前会话内保留。
+这是简体中文版，面向 Android 10 及以上的 ARM64 设备。下载后比对 SHA256SUMS.txt，再用系统安装器打开。选择“打开文档”进入阅读或编辑，在“全部工具”中按分类或名称查找。离开前请点“导出”保存副本。当前一次打开一份文件，导入上限为 512 MiB，部分操作有更低限制。未应用的输入和待确认的协作操作只在当前会话内保留。
 
 点首页“＋”新建 Word 文档或表格。在未筛选且完整显示的工作表中可点空格录入。退出协作后，在 PDF 下方选择“编辑 → 编辑文字与图片”。支持 PDF 缩放、查找、按词高亮、批注、文本表单和撤销重做。可编辑 DOCX 段落与格式、PPTX 文字、XLSX 单元格及公式。可修改 PDF 独立横排文字行，支持替代字体、字号、图片移动、缩放、替换和删除。请核对相邻内容。旧版 DOC、XLS、PPT 需桌面版打开。Office 转 PDF 会重排文字和单元格，公式可能显示为表达式，请复核分页、图片和图表。三种 OCR 模型随包提供，局域网协作按需使用网络。
 
-已在 Android 15 ARM64 模拟器上核对安装文件摘要。37 个菜单入口逐一打开选择器后取消，另用生成的样本验证对应处理和结果。真机、Android 10、两小时压力、跨设备协作、安装占用和临时空间峰值仍待验证。构建与复测命令见上方英文部分，签名密钥请留在本机。
+历史 dev.10 版已在 Android 15 ARM64 模拟器上核对安装文件摘要。37 个菜单入口逐一打开选择器后取消，另用生成的样本验证对应处理和结果。真机、Android 10、两小时压力、跨设备协作、安装占用和临时空间峰值仍待验证。构建与复测命令见上方英文部分，签名密钥请留在本机。
