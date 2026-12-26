@@ -4,16 +4,13 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.2/BPDF-dev.7-mac.2-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [All releases](https://github.com/Starry331/BetterPDF/releases)
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-iOS-resign.ipa)**
 
-The [Mac preview](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) adds five output sizes, offline OCR for scanned pages and improved Word layout. Open the DMG and drag BPDF to Applications. This build is signed locally and lacks Apple notarization. The Windows download remains on dev.6 pending installer validation.
+[dev.9 preview and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.9) · [Per-tool verification](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/DEV9.md) · [Source](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.9) · [iOS signing](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/IOS.md) · [Android build](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/ANDROID.md)
 
-[Per-tool checks](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [Development source](https://github.com/Starry331/BetterPDF/tree/codex/dev8-mobile)
+Create Word documents and spreadsheets on mobile, tap empty cells, format paragraphs and tables, and edit individual horizontal PDF lines and images. Search a worksheet with `@A1` or `@A1:C8`. Save a copy before leaving. Use desktop for legacy Office input.
 
-**[Android 10+ · ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.8-android.1/BPDF-dev.8-android-arm64.apk)** · [Android build and checks](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/ANDROID.md)
-
-[iPhone and iPad development](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/IOS.md) · No IPA is available yet.
-
+The Mac image is locally signed and unnotarized. The Windows installer is unsigned. Android uses a development key. The device IPA needs your own valid signing and provisioning before installation. Mobile testing used simulators and emulators.
 
 ## Features and status
 
@@ -21,11 +18,11 @@ Read, edit, annotate, convert, and organize PDFs locally. Built with Tauri 2, Sv
 
 **This is a development preview, not the complete first release.** All 34 tools have processing pipelines and locally verified output samples. This does not establish compatibility with every format, layout, damaged document, or target platform. See [validation status](docs/STATUS.md) for current coverage and limitations.
 
-Both installers include all runtime engines, OCR models and fonts; no additional component download is needed. Installed application size is about **601 MB on macOS / 914 MB on Windows**. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
+Both desktop installers include all runtime engines, OCR models and fonts; no additional component download is needed. Files inside the Mac app total about **593 MB**. Windows used about **910 MB** on the test runner. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
 
 ## Security and reliability
 
-Document workers run separately from the reading window. LAN sharing uses invitation-pinned TLS, bounded messages, connection deadlines and conflict checks. See the [security review](docs/SECURITY_REVIEW.md) for tested protections and remaining platform limits.
+Desktop document workers run separately from the reading window. Mobile engines share the app process. LAN sharing uses invitation-pinned TLS, bounded messages, connection deadlines and conflict checks. See the [security review](docs/SECURITY_REVIEW.md) for tested protections and remaining platform limits.
 
 ## Development
 

@@ -2,25 +2,23 @@
 
 [English](README.md) · **简体中文**
 
-**[macOS 14+ · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.7-mac.2/BPDF-dev.7-mac.2-arm64.dmg)** · **[Windows 11 · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.6/BPDF_0.1.0_x64-setup.exe)** · [所有版本](https://github.com/Starry331/BetterPDF/releases)
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-iOS-resign.ipa)**
 
-本次 [Mac 开发预览](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.7-mac.2) 提供五档压缩、扫描页自动识别和 Word 排版优化。打开 DMG，将 BPDF 拖入“应用程序”。本版本采用本地签名，未经 Apple 公证。Windows 新版仍在验收，下载暂为 dev.6。
+[dev.9 开发预览与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.9) · [逐项验证](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/DEV9.md) · [源码](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.9) · [iOS 签名说明](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/IOS.md) · [Android 构建](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/ANDROID.md)
 
-[逐项检查报告](https://github.com/Starry331/BetterPDF/blob/codex/dev7-hardening/docs/verification/2026-12-18-tools.md) · [开发版源码](https://github.com/Starry331/BetterPDF/tree/codex/dev8-mobile)
+手机端可新建 Word 和 Excel 文件，点按空白单元格录入数据，设置段落与表格格式，修改 PDF 独立横排文字行和图片。表格中可搜索 `@A1` 或 `@A1:C8`。移动端请导出副本后再退出。旧版 Office 文件请用桌面版打开。
 
-**[Android 10+ · ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.8-android.1/BPDF-dev.8-android-arm64.apk)** · [Android 构建与验证](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/ANDROID.md)
-
-[iPhone 和 iPad 开发进度](https://github.com/Starry331/BetterPDF/blob/codex/dev8-mobile/docs/IOS.md) · 暂无可下载的 IPA。
+Mac 镜像采用本地签名，未经 Apple 公证。Windows 安装程序未做发行签名。Android 使用开发签名。iOS 提供真机架构 IPA，须自行完成有效签名后才能安装。移动端仅在模拟器上验证。
 
 本地 PDF 阅读、编辑与转换桌面应用。Tauri 2 / Svelte 5 / TypeScript / Rust，原生 MuPDF 渲染，AGPL-3.0-only。
 
 **当前是开发版本，尚未达到完整首版发布标准。** 34 个工具已接入实际处理流程，并在本机生成和检查输出；这不等于所有格式、排版、损坏文件和平台均已验收。详见 [当前验证状态](docs/STATUS.md)。
 
-两端安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。应用安装占用约 **macOS 601 MB / Windows 914 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
+桌面安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。Mac 镜像中应用文件合计约 **593 MB**，Windows 测试机安装约 **910 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
 
 ## 安全与可靠性
 
-文档处理进程与阅读窗口分离。局域网协作使用邀请证书固定的 TLS、消息大小限制、连接时限与冲突检查。已验证的防护及平台限制见 [安全检查报告](docs/SECURITY_REVIEW.md)。
+桌面版的文档处理进程与阅读窗口分离。移动版原生库与应用共用进程。局域网协作使用邀请证书固定的 TLS、消息大小限制、连接时限与冲突检查。已验证的防护及平台限制见 [安全检查报告](docs/SECURITY_REVIEW.md)。
 
 ## 开发
 
