@@ -1,10 +1,10 @@
-# Better PDF for iOS and iPadOS · 1.0.0
+# Better PDF for iOS and iPadOS · 1.0.1
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-[Download the device IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-iOS-resign.ipa) · [Release scope](V1-PRODUCT.md)
+[Download the device IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-iOS-resign.ipa) · [Release scope](OCR-AND-RECOVERY.md)
 
 **Requires re-signing before installation.** The ARM64 archive targets iOS and iPadOS 18+. It carries a local, ad hoc code signature and contains no provisioning profile. It cannot be installed as downloaded. The development UI is in Simplified Chinese.
 
@@ -24,7 +24,7 @@ python3 scripts/prepare_ocr_models.py
 python3 scripts/ios-ipa.py
 ```
 
-The device build writes `work/mobile-build/BPDF-1.0.0-iOS-resign.ipa` and checks its platform, minimum OS, dynamic libraries, assets, signature structure and ZIP integrity. It contains no test fixtures or simulator test harness. For the following checks, prepare the Mac runtime, install veraPDF in `work/verapdf/install/` and boot a dedicated iPhone 17 Pro simulator named `BPDF · iPhone 17 Pro`.
+The device build writes `work/mobile-build/BPDF-1.0.1-iOS-resign.ipa` and checks its platform, minimum OS, dynamic libraries, assets, signature structure and ZIP integrity. It contains no test fixtures or simulator test harness. For the following checks, prepare the Mac runtime, install veraPDF in `work/verapdf/install/` and boot a dedicated iPhone 17 Pro simulator named `BPDF · iPhone 17 Pro`.
 
 ```sh
 python3 scripts/mobile-engine.py host
@@ -35,7 +35,7 @@ The simulator runs a separate test build. The dev.10 tests covered 109 checks, 3
 
 ## 简体中文
 
-[下载需重签名的 IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-iOS-resign.ipa) · [查看验证范围](V1-PRODUCT.md#简体中文)
+[下载需重签名的 IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-iOS-resign.ipa) · [查看验证范围](OCR-AND-RECOVERY.md#简体中文)
 
 **此包不能直接安装。** 支持的构建目标为 iOS 和 iPadOS 18 及以上的 ARM64 设备。包内仅有临时代码签名，未内置个人描述文件。请先核对下载校验值，再在本机签名工具中选择自己的开发团队、匹配的应用标识和包含目标设备的描述文件，嵌入描述文件并使用自己的 Apple 开发身份重签。通过 Xcode 的“设备与模拟器”窗口安装到获授权的设备。请勿上传证书、私钥和描述文件。
 

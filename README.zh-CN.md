@@ -2,15 +2,15 @@
 
 [English](README.md) · **简体中文**
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-iOS-resign.ipa)**
 
-[1.0.0 下载和校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0) · [产品报告](docs/V1-PRODUCT.md#简体中文) · [提速报告](docs/V1-PERFORMANCE.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
+[1.0.1 下载与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1) · [更新说明与性能目标](docs/OCR-AND-RECOVERY.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
 
-**1.0.0** 支持从 PNG、JPEG 和扫描 PDF 识别文字，在阅读器中模糊查找。局域网协作会在本机加密保存每个房间最近一条待确认操作。使用原来仍有效的邀请重新加入后可重试。遇到冲突请先核对并另存草稿，提交新修改会替换旧草稿。
+**1.0.1** 改进了工具切换、手机翻页和扫描件识别。生成可搜索 PDF 时，符合条件的文字页保留原文字和矢量内容，图片页单独识别。多人编辑断线后，用仍有效的原邀请重新加入，可在协作面板查看待确认修改。
 
-桌面版提供 34 项本地处理工具，包含五档压缩、OCR 和 Office 转换。手机端可新建 Word 和 Excel 文件、编辑段落与单元格、修改 PDF 独立横排文字行和图片。旧版 Office 格式请使用桌面端。离开手机工作区前请导出副本。
+桌面版提供 34 项本地处理工具，包含五档压缩、OCR 和 Office 转换。手机端支持新建 Word 和 Excel 文件、编辑段落与单元格、修改 PDF 独立横排文字行和图片。旧版 Office 格式请使用桌面端。离开手机工作区前请导出副本。
 
-**安装与验收范围**　Mac 包采用本地签名，未经 Apple 公证。Windows 安装程序未签名。Android 使用开发签名。iOS 必须自行签名并嵌入有效描述文件。本版仅核对构建产物与摘要，未重新执行功能、稳定性和性能测试。[历史候选版记录](docs/V1-CANDIDATE.md#简体中文)不代表这些安装包已通过真机验收。相对 dev.10 的整体 10 倍提速目标尚未证实。
+**安装与验证**　Mac 包采用本地签名，未经 Apple 公证。Windows 安装程序未签名。Android 使用开发签名。iOS 需自行签名并嵌入有效描述文件。本次完成构建、静态检查、文件校验及 Mac 首页版本确认，未跑功能与性能测试。相对 1.0.0 的动画 30 倍、OCR 100 倍均为未验证目标。
 
 ## 安全与可靠性
 

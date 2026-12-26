@@ -1,10 +1,10 @@
-# Better PDF for Android · 1.0.0
+# Better PDF for Android · 1.0.1
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-[Download the ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk) · [Checksums and release notes](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0)
+[Download the ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-android-arm64.apk) · [Checksums and release notes](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1)
 
 Build for Android 10+ on 64-bit ARM. The interface is in Simplified Chinese. Compare the APK with SHA256SUMS.txt on the release page, then open it in the system installer. The development signing certificate has SHA-256 fingerprint `e574c221537a35e8125557b8f4ab8532b6267ef634b9e9e4389e1d4e1b57ea57`.
 
@@ -37,13 +37,13 @@ scripts/android-native.sh
 python3 scripts/android-apk.py
 ```
 
-Output goes to `work/android/app/BPDF-1.0.0-android-arm64.apk`. The first build creates a private development keystore under `~/.local/share/BPDF/android-dev/`. Keep it private and retain it to sign updates. A locally generated key cannot update a differently signed installation.
+Output goes to `work/android/app/BPDF-1.0.1-android-arm64.apk`. The first build creates a private development keystore under `~/.local/share/BPDF/android-dev/`. Keep it private and retain it to sign updates. A locally generated key cannot update a differently signed installation.
 
 To repeat the tests on a Mac, generate the shared synthetic fixtures with [the iOS lab](IOS.md), including its desktop runtime and veraPDF. Start a dedicated ARM64 emulator and run `python3 scripts/check-android.py emulator-5554` with its serial. This installs the signed APK and a separate instrumentation package. The report goes to `work/android/evidence/results.json`. Run `python3 scripts/check-android-lan.py emulator-5554` after that to verify both collaboration roles against the desktop application over emulator loopback.
 
 ## 简体中文
 
-[下载 ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk) · [校验值与发布说明](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0)
+[下载 ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-android-arm64.apk) · [校验值与发布说明](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1)
 
 意外中断后，从首页点“恢复自动保存”找回已经应用的修改。主动放弃会删除恢复文件。
 

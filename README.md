@@ -4,15 +4,15 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v1.0.0/BPDF-1.0.0-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-iOS-resign.ipa)**
 
-[1.0.0 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.0) · [Product report](docs/V1-PRODUCT.md) · [Performance report](docs/V1-PERFORMANCE.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
+[1.0.1 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1) · [Update notes and performance goals](docs/OCR-AND-RECOVERY.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
 
-**1.0.0** adds OCR for PNG, JPEG and scanned PDFs, fuzzy search and encrypted local storage for one unconfirmed guest edit per LAN room. Rejoin with the same valid invitation to retry. Review and save a conflicted draft before submitting a replacement.
+**1.0.1** updates tool transitions, mobile page turns and OCR. Searchable PDF export keeps text and vector content on eligible pages and recognizes image pages separately. After an interruption, rejoin with the same valid LAN invitation and review any unconfirmed edits in the collaboration panel.
 
 Desktop includes 34 local tools with five compression levels, OCR and Office conversion. On mobile, create Word documents and spreadsheets, edit paragraphs and cells, and change individual horizontal PDF lines and images. Export a copy before closing. Use desktop for legacy Office formats.
 
-**Installation and verification** · The Mac app is locally signed and unnotarized. Windows is unsigned. Android uses a development key. The iOS package requires your own signature and provisioning profile. This release covers packaging and checksums only. No new runtime, stability or performance tests were run. [Earlier candidate results](docs/V1-CANDIDATE.md) cover different builds. A 10× overall speedup over dev.10 remains unverified.
+**Installation and verification** · The Mac app is locally signed and unnotarized. Windows is unsigned. Android uses a development key. The iOS package requires your own signature and provisioning profile. Build, static and file integrity checks plus a Mac home screen version check. No functional or performance suite was run. The 30× animation and 100× OCR goals versus 1.0.0 are unverified.
 
 ## Security and reliability
 
