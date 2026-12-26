@@ -205,6 +205,50 @@ public class Main extends Activity {
     root.addView(l);
     gap(root, 12);
   }
+  // Share the serial worker with foreground actions, but never display a
+  // progress overlay or close an editor for an automatic refresh.
+  private int syncFailures;
+  private boolean polling;
+  private final Runnable refresh = new Runnable() {
+    public void run() {
+      if (isDestroyed() || isFinishing()) return;
+      frame.postDelayed(this, 650L << syncFailures);
+      if (doc == null || polling || !active.isEmpty() || tools || !hasWindowFocus()
+          || (!doc.optBoolean("guest") && !doc.optBoolean("hosting"))) return;
+      final JSONObject current = doc;
+      final JSONObject q = obj("op",doc.optBoolean("guest")?"sync":"info",
+          "documentId",current.optString("documentId"),"revision",current.optLong("revision"));
+      polling = true;
+      worker.execute(() -> {
+        JSONObject result;
+        try { result=Core.call(Main.this,q); }
+        catch(Exception e){result=obj("error",String.valueOf(e.getMessage()));}
+        final JSONObject next=result;
+        runOnUiThread(() -> {
+          polling=false;
+          if(isDestroyed() || doc!=current) return;
+          if(next.has("error")){
+            if(next.optString("error").contains("COLLAB_CONFLICT"))
+              toast("其他成员已修改此处，请核对后再提交");
+            else if(syncFailures==0) toast("协作暂时中断，保留当前文档并自动重试");
+            syncFailures=Math.min(5,syncFailures+1);
+            return;
+          }
+          if(syncFailures>0) toast("协作已恢复");
+          syncFailures=0;
+          if(active.isEmpty() && !tools && hasWindowFocus() && next.optLong("revision")>doc.optLong("revision")){
+            doc=next;dirty=true;render(Math.min(page,doc.optInt("pages")-1),()->{});
+          }
+        });
+      });
+    }
+  };
+  @Override protected void onResume(){
+    super.onResume();syncFailures=0;frame.removeCallbacks(refresh);frame.postDelayed(refresh,650);
+  }
+  @Override protected void onPause(){
+    frame.removeCallbacks(refresh);super.onPause();
+  }
   protected void onCreate(Bundle b) {
     super.onCreate(b);
     getWindow().setStatusBarColor(BG);
@@ -233,6 +277,46 @@ public class Main extends Activity {
       throw new IllegalStateException(e);
     }
     home();
+  }
+  void recoveryList() {
+    queued = "";
+    pending = null;
+    execute(() -> send(obj("op","recoveries")), r -> {
+      JSONArray rows = r.optJSONArray("entries");
+      if (rows == null || rows.length() == 0) {toast("没有待恢复的本机副本"); return;}
+      String[] labels = new String[rows.length()];
+      for (int i = 0; i < labels.length; i++) {
+        JSONObject item = rows.optJSONObject(i);
+        String key = item.optString("key");
+        labels[i] = key.substring(key.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) + " · "
+            + java.text.DateFormat.getDateTimeInstance().format(new Date(item.optLong("modified")*1000));
+      }
+      options("恢复自动保存", labels, i -> {
+        String key = rows.optJSONObject(i).optString("key");
+        new AlertDialog.Builder(this).setTitle(labels[i])
+          .setPositiveButton("恢复",(d,w) -> recover(key,""))
+          .setNegativeButton("取消",null)
+          .setNeutralButton("删除副本",(d,w) -> new AlertDialog.Builder(this)
+            .setTitle("永久删除本机副本？").setNegativeButton("取消",null)
+            .setPositiveButton("删除",(a,b) -> execute(() -> send(obj("op","forgetRecovery","key",key)),
+              ignored -> recoveryList())).show()).show();
+      });
+    });
+  }
+  String recoveryKey = "";
+  void recover(String key,String password) {
+    recoveryKey = key;
+    execute(() -> send(obj("op","recover","key",key,"password",password)), r -> {
+      recoveryKey = "";
+      title = "已恢复." + r.optString("format");
+      doc = r;
+      dirty = true;
+      page = offset = 0;
+      part = query = search = "";
+      image = null;
+      showDocument();
+      if (doc.has("pages")) render(0, () -> {});
+    });
   }
   void home() {
     tools = false;
@@ -299,6 +383,8 @@ public class Main extends Activity {
     click(hero, () -> pick("", false));
     body.addView(hero);
     gap(body, 23);
+    body.addView(button("恢复自动保存", false, this::recoveryList));
+    gap(body, 12);
     body.addView(text("常用工具", 19, INK, true));
     gap(body, 12);
     LinearLayout quick = stack(true);
@@ -468,7 +554,7 @@ public class Main extends Activity {
             retry.run();
           String s = r.optString("error");
           if (s.equals("PASSWORD_REQUIRED"))
-            ask("打开密码", "密码", "", true, v -> open(v));
+            ask("打开密码", "密码", "", true, v -> { if(pending==null&&!recoveryKey.isEmpty()) recover(recoveryKey,v); else open(v); });
           else if (!s.equals("CANCELLED"))
             toast(s);
         } else
@@ -681,6 +767,19 @@ public class Main extends Activity {
     all[args.length + 1] = kind;
     op("export", this::publish, all);
   }
+  void customOrder() {
+        StringBuilder seq = new StringBuilder();
+        for (int i = 1; i <= doc.optInt("pages"); i++) seq.append(i == 1 ? "" : ",").append(i);
+        ask("按新顺序输入全部页码", "例如 2,1,3", seq.toString(), false, s -> {
+          try {
+            JSONArray a = new JSONArray();
+            for (String v : s.split("[,，]")) a.put(Integer.parseInt(v.trim()));
+            export("reorder", "order", a);
+          } catch (Exception e) {
+            toast("请使用逗号分隔页码");
+          }
+        });
+  }
   void tool(String id) {
     String label = catalog.get(id).optString(1);
     switch (id) {
@@ -733,16 +832,9 @@ public class Main extends Activity {
         });
         return;
       case "reorder":
-        StringBuilder seq = new StringBuilder();
-        for (int i = 1; i <= doc.optInt("pages"); i++) seq.append(i == 1 ? "" : ",").append(i);
-        ask("按新顺序输入全部页码", "例如 2,1,3", seq.toString(), false, s -> {
-          try {
-            JSONArray a = new JSONArray();
-            for (String v : s.split("[,，]")) a.put(Integer.parseInt(v.trim()));
-            export(id, "order", a);
-          } catch (Exception e) {
-            toast("请使用逗号分隔页码");
-          }
+        options("整理页面", new String[]{"手动排序","仅奇数页","仅偶数页","全部倒序","交错合并正面与逆序背面"}, i -> {
+          if(i==0) customOrder();
+          else export(new String[]{"","odd","even","reverse","duplex"}[i]);
         });
         return;
       case "protect":
@@ -1545,7 +1637,7 @@ public class Main extends Activity {
     if (doc != null)
       worker.execute(() -> {
         try {
-          Core.call(this, obj("op", "close", "documentId", doc.optString("documentId")));
+          Core.call(this, obj("op", "suspend", "documentId", doc.optString("documentId")));
         } catch (Exception ignored) {
         }
       });

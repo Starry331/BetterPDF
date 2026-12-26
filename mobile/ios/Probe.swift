@@ -27,10 +27,24 @@
         let blank = try request(["op": "create", "format": ext])
         let typed = try request(next(blank, "edit", ["id": 0, "kind": "text", "text": "新建文档验证"]))
         try save(request(next(typed, "save")), "created." + ext)
+        let recoveryID = (typed["documentId"] as! String) + "." + ext
+        _ = try request(next(typed,"suspend"))
+        let recovered = try request(["op":"recover","key":recoveryID])
+        try check("restore " + ext,(recovered["items"] as! [Payload])[0]["text"] as? String == "新建文档验证")
+        _ = try request(next(recovered,"close"))
+        try check("discard " + ext,(try? request(["op":"recover","key":recoveryID])) == nil)
         let saved = try open("created." + ext)
         try check("create " + ext, (saved["items"] as! [Payload])[0]["text"] as? String == "新建文档验证")
         _ = try request(next(saved, "close"))
       }
+      let originalPDF = try open("sample.pdf")
+      let pending = try request(next(originalPDF,"note",["text":"Recovery note"]))
+      let key = (pending["documentId"] as! String) + ".pdf"
+      _ = try request(next(pending,"suspend"))
+      let resumed = try request(["op":"recover","key":key])
+      try save(request(next(resumed,"save")),"recovered.pdf")
+      try check("restore PDF",resumed["pages"] as? Int == 3)
+      _ = try request(next(resumed,"close"))
       let doc = try open("sample.pdf")
       try check("pages", doc["pages"] as? Int == 3)
       let text = try request(next(doc, "text"))
@@ -40,7 +54,7 @@
       try save(request(next(doc, "png")), "page.png")
       try check("out of range", (try? request(next(doc, "render", ["page": 4]))) == nil)
       for kind in [
-        "extract", "rotate", "delete", "repair", "flatten", "reverse", "split", "gray", "raster",
+        "odd", "even", "duplex", "extract", "rotate", "delete", "repair", "flatten", "reverse", "split", "gray", "raster",
         "crop", "protect", "pdfa", "to_docx",
         "to_pptx", "to_xlsx", "to_txt", "to_md", "to_epub",
       ] {

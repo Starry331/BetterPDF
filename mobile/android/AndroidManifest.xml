@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.bpdf.mobile" android:versionCode="9" android:versionName="0.1.0-dev.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.bpdf.mobile" android:versionCode="10" android:versionName="0.1.0-dev.10">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <application android:label="Better PDF" android:icon="@drawable/brand" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">

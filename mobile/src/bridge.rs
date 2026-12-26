@@ -17,6 +17,7 @@ use tempfile::{TempDir, TempPath};
 type Answer = Result<Value, String>;
 
 struct Workspace {
+    recovery: Option<std::path::PathBuf>,
     pdf: Option<Arc<Document>>,
     host: Option<Host>,
     client: Option<Client>,
@@ -33,6 +34,7 @@ struct Workspace {
 impl Workspace {
     fn new() -> Result<Self, String> {
         Ok(Self {
+            recovery: None,
             pdf: None,
             host: None,
             client: None,
@@ -51,6 +53,9 @@ impl Workspace {
         self.host = None;
         if let Some(client) = self.client.take() {
             client.connections.close()
+        }
+        if let Some(doc) = &self.pdf {
+            doc.detach();
         }
         self.pdf = None;
         self.office = None;
@@ -139,8 +144,55 @@ impl Workspace {
         let file = TempPath::try_from_path(s.path).map_err(|_| "Invalid snapshot")?;
         let pdf = Document::import(&file, "", self.files.path())?;
         bpdf_core::cancelled(cancel)?;
+        if client.revision.is_some() && self.pdf.is_some() && !self.id.is_empty() {
+            self.checkpoint(&**pdf.copy(0)?, "pdf")?;
+        }
         client.accepted(s.revision);
         Ok(Some(Arc::new(pdf)))
+    }
+    fn checkpoint(&self, path: &Path, ext: &str) -> Result<(), String> {
+        if let Some(root) = &self.recovery {
+            crate::recovery::put(root, &format!("{}.{}", self.id, ext), path)?;
+        }
+        Ok(())
+    }
+    fn dispatch(&mut self, q: &Value, cancel: &Cancel) -> Answer {
+        if let Some(root) = q["recoveryRoot"].as_str() {
+            self.recovery = Some(root.into())
+        }
+        let cmd = q["op"].as_str().unwrap_or("");
+        if matches!(cmd, "recoveries" | "recover" | "forgetRecovery") {
+            if self.office.is_some() || self.pdf.is_some() {
+                return Err("请先关闭当前文档".into());
+            }
+            let root = self.recovery.as_ref().ok_or("Recovery unavailable")?;
+            if cmd == "recoveries" {
+                return Ok(json!({"entries":crate::recovery::list(root)?}));
+            }
+            let key = q["key"].as_str().ok_or("Missing key")?;
+            let file = crate::recovery::file(root, key)?;
+            if cmd == "forgetRecovery" {
+                crate::recovery::remove(root, key)?;
+                return Ok(json!({}));
+            }
+            let mut result = self.run(
+                &json!({"op":"open","path":file,"password":q["password"]}),
+                cancel,
+            )?;
+            self.id = key.split('.').next().unwrap().to_string();
+            result["documentId"] = json!(self.id);
+            if let Some(doc) = &self.pdf {
+                doc.journal(self.recovery.as_ref().unwrap(), &self.id)
+            }
+            return Ok(result);
+        }
+        let result = self.run(q, cancel)?;
+        if matches!(cmd, "open" | "join" | "sync" | "note" | "widget") {
+            if let (Some(root), Some(doc)) = (&self.recovery, &self.pdf) {
+                doc.journal(root, &self.id);
+            }
+        }
+        Ok(result)
     }
     fn run(&mut self, q: &Value, cancel: &Cancel) -> Answer {
         let arg = |k: &str| q[k].as_str().ok_or_else(|| format!("Missing {k}"));
@@ -205,7 +257,27 @@ impl Workspace {
         if q["documentId"] != self.id {
             return Err("Document closed".into());
         }
+        if command == "suspend" {
+            self.reset();
+            return Ok(json!({}));
+        }
         if command == "close" {
+            if let Some(root) = &self.recovery {
+                let ext = self
+                    .office
+                    .as_ref()
+                    .map(|p| office::format(p))
+                    .unwrap_or_else(|| "pdf".to_owned());
+                if let Some(doc) = &self.pdf {
+                    doc.detach();
+                }
+                if let Err(e) = crate::recovery::remove(root, &format!("{}.{}", self.id, ext)) {
+                    if let Some(doc) = &self.pdf {
+                        doc.journal(root, &self.id);
+                    }
+                    return Err(e);
+                }
+            }
             self.reset();
             self.share = None;
             let _ = fs::remove_file(self.files.path().join("Preview.png"));
@@ -248,6 +320,9 @@ impl Workspace {
                     let previous = from.last().ok_or("No history")?;
                     let first = office::page(previous, 0, "", "")?;
                     bpdf_core::cancelled(cancel)?;
+                    if let Some(root) = &self.recovery {
+                        crate::recovery::put(root, &format!("{}.{}", self.id, ext), previous)?;
+                    }
                     to.push(self.office.replace(from.pop().unwrap()).unwrap());
                     self.revision += 1;
                     return Ok(self.office_summary(self.office.as_ref().unwrap(), first));
@@ -278,6 +353,7 @@ impl Workspace {
                     let first =
                         office::page(&new, 0, "", "").map_err(|_| "Cannot reopen edited file")?;
                     bpdf_core::cancelled(cancel)?;
+                    self.checkpoint(&new, &ext)?;
                     self.redo.clear();
                     self.undo.push(self.office.replace(new).unwrap());
                     let mut budget = 128u64 * 1024 * 1024;
@@ -377,30 +453,10 @@ impl Workspace {
                 }
                 Ok(json!({"path":path}))
             }
-            "find" => {
-                let query = arg("query")?.trim().to_lowercase();
-                if query.is_empty() || query.len() > 1024 {
-                    return Err("Enter a search term".into());
-                }
-                let count = doc.info().1;
-                if page >= count {
-                    return Err("Page out of range".into());
-                }
-                for delta in 0..count {
-                    let index = if q["backward"] == true {
-                        (page + count - delta) % count
-                    } else {
-                        (page + delta) % count
-                    };
-                    let text = doc.text(local, index, cancel)?;
-                    if let Some(line) = text.lines().find(|s| s.to_lowercase().contains(&query)) {
-                        return Ok(
-                            json!({"page":index,"match":line.chars().take(320).collect::<String>()}),
-                        );
-                    }
-                }
-                Ok(json!({"page":null}))
-            }
+            "find" => match doc.find(local, page, q["backward"] == true, arg("query")?, cancel)? {
+                Some((index, line)) => Ok(json!({"page":index,"match":line})),
+                None => Ok(json!({"page":null})),
+            },
             "text" => Ok(json!({"text":doc.text(local,page,cancel)?})),
             "fields" => Ok(json!({"fields":doc.fields(local,page,cancel)?})),
             "widget" => {
@@ -513,7 +569,7 @@ fn execute(q: Value) -> Answer {
     }
     let cancel = fresh_cancel();
     *CURRENT.lock() = Some((id.into(), cancel.clone()));
-    let result = slot.as_mut().unwrap().run(&q, &cancel);
+    let result = slot.as_mut().unwrap().dispatch(&q, &cancel);
     CURRENT.lock().take();
     result
 }

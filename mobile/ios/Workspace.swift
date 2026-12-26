@@ -18,6 +18,12 @@ struct Share: UIViewControllerRepresentable {
 }
 
 struct Reader: View {
+  @State private var recoveries: [Payload] = []
+  @State private var recoveryKey = ""
+  @State private var removing = ""
+  @Environment(\.scenePhase) var scene
+  @State private var syncFailures = 0
+  @State private var polling = false
   @State private var doc: Payload = [:]
   @State private var page = 0
   @State private var picture: UIImage?
@@ -212,6 +218,54 @@ struct Reader: View {
     } else {
       rows = current["items"] as? [Payload] ?? []
       offset = 0
+    }
+  }
+  // Keep the current page on screen during a LAN interruption. No timer
+  // outside the active room and no refresh while the user is filling a form.
+  func syncIfIdle() {
+    guard scene == .active, guest || hosting, !polling, busy.isEmpty, panel.isEmpty,
+      !closing, !sharing, !choosing, !picking, error.isEmpty,
+      let id = doc["documentId"] as? String else { return }
+    polling = true
+    let input = next(doc, guest ? "sync" : "info")
+    DispatchQueue.global(qos: .utility).async {
+      let result = Result { try request(input) }
+      DispatchQueue.main.async {
+        polling = false
+        guard doc["documentId"] as? String == id, guest || hosting else { return }
+        switch result {
+        case .failure(let issue):
+          if issue.localizedDescription == "Busy" { return }
+          if issue.localizedDescription.contains("COLLAB_CONFLICT") {
+            error = "其他成员已修改此处。请核对最新版本后重新应用修改。"
+          }
+          syncFailures = min(5, syncFailures + 1)
+        case .success(let data):
+          syncFailures = 0
+          guard busy.isEmpty, panel.isEmpty,
+            (data["revision"] as? Int ?? 0) > (doc["revision"] as? Int ?? 0) else { return }
+          dirty = true
+          display(data)
+        }
+      }
+    }
+  }
+  func listRecoveries() {
+    queued = nil
+    pending = nil
+    call(["op":"recoveries"]) { result in
+      recoveries = result["entries"] as? [Payload] ?? []
+      panel = "恢复自动保存"
+    }
+  }
+  func recover(_ key: String) {
+    recoveryKey = key
+    call(["op":"recover","key":key,"password":password]) { data in
+      adopt(data)
+      dirty = true
+      title = "已恢复." + (data["format"] as? String ?? "pdf")
+      password = ""
+      recoveryKey = ""
     }
   }
   func adopt(_ data: Payload) {
@@ -449,6 +503,7 @@ struct Reader: View {
               queued = nil
               panel = "协作"
             },
+            recover: listRecoveries,
             create: { type in
               queued = nil
               call(["op": "create", "format": type]) { data in
@@ -539,7 +594,16 @@ struct Reader: View {
       .transition(.opacity)
 
       .toolbar(doc.isEmpty ? .hidden : .visible, for: .navigationBar)
-      .navigationTitle(doc.isEmpty ? "" : title)
+      .navigationTitle(doc.isEmpty ? "" : ((guest || hosting) && syncFailures > 0 ? "连接中断 · 自动重试" : title))
+      .task(id: (guest || hosting) && scene == .active) {
+        guard (guest || hosting) && scene == .active else { return }
+        syncFailures = 0
+        while !Task.isCancelled {
+          do { try await Task.sleep(for: .milliseconds(650 * (1 << syncFailures))) }
+          catch { return }
+          syncIfIdle()
+        }
+      }
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         if !doc.isEmpty {
@@ -722,6 +786,22 @@ struct Reader: View {
   }
   @ViewBuilder var controls: some View {
     switch panel {
+    case "恢复自动保存":
+      if recoveries.isEmpty { Text("没有待恢复的本机副本") }
+      ForEach(recoveries.indices, id: \.self) { i in
+        let entry = recoveries[i]
+        let key = entry["key"] as? String ?? ""
+        let time = Date(timeIntervalSince1970: entry["modified"] as? Double ?? 0)
+        Button { recover(key) } label: {
+          Label((key as NSString).pathExtension.uppercased() + " · " + time.formatted(),
+            systemImage: "doc.badge.clock")
+        }
+        Button(removing == key ? "确认永久删除" : "删除副本", role: .destructive) {
+          if removing == key {
+            call(["op":"forgetRecovery","key":key]) { _ in removing = ""; listRecoveries() }
+          } else { removing = key }
+        }
+      }
     case "编辑文字与图片":
       ObjectEditor(items: objects) { fields, url in
         var args = fields
@@ -737,6 +817,11 @@ struct Reader: View {
         }
       }.disabled(!(1...max(1, pages)).contains(Int(jump) ?? 0))
     case "整理页面":
+      Menu("快速导出") {
+        Button("仅奇数页") { panel = ""; run("export", ["kind":"odd"], publish) }
+        Button("仅偶数页") { panel = ""; run("export", ["kind":"even"], publish) }.disabled(pages < 2)
+        Button("交错合并正面与逆序背面") { panel = ""; run("export", ["kind":"duplex"], publish) }
+      }
       Button("全部倒序") { order.reverse() }
       ForEach(order, id: \.self) { number in Text("原第 \(number) 页") }.onMove { from, to in
         order.move(fromOffsets: from, toOffset: to)
@@ -823,7 +908,9 @@ struct Reader: View {
     case "打开密码", "加密副本":
       SecureField("密码", text: $password)
       Button("确认") {
-        if panel == "打开密码", let pending {
+        if panel == "打开密码", pending == nil, !recoveryKey.isEmpty {
+          recover(recoveryKey)
+        } else if panel == "打开密码", let pending {
           panel = ""
           open(pending)
         } else {

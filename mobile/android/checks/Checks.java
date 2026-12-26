@@ -80,10 +80,34 @@ public class Checks extends Instrumentation {
     for (String ext : new String[] {"docx", "xlsx"}) {
       doc = request("create", "format", ext);
       doc = request("edit", "id", 0, "text", "新建文档验证", "kind", "text");
-      evidence(output(request("save")), "created." + ext);
-      doc = request("open", "path", output(request("save")).getPath());
+      File saved=new File(dir,"created."+ext);
+      java.nio.file.Files.copy(output(request("save")).toPath(),saved.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      evidence(saved, "created." + ext);
+      String key=doc.getString("documentId")+"."+ext;
+      request("suspend");
+      doc=request("recover","key",key);
+      check(request("list", "query", "新建文档验证").getInt("total")==1);
+      request("close");
+      check(!request("recoveries").toString().contains(key));
+      doc = request("open","path",saved.getPath());
       check(request("list", "query", "新建文档验证").getInt("total") == 1);
       request("close");
+    }
+    stage="PDF autosave";
+    open("sample.pdf",false);
+    doc=request("note","text","Recovery note");
+    String savedKey=doc.getString("documentId")+".pdf";
+    request("suspend");
+    doc=request("recover","key",savedKey);
+    evidence(output(request("save")),"recovered.pdf");
+    request("close");
+    for (String preset : new String[]{"odd","even","reverse","duplex"}){
+      stage=preset;
+      open("sample.pdf",false);
+      int pages=doc.getInt("pages");
+      File output=output(request("export","kind",preset));
+      evidence(output,preset+".pdf");
+      pdf(output,preset.equals("odd")?(pages+1)/2:preset.equals("even")?pages/2:pages,"");
     }
     for (String id : new String[] {"rotate", "extract", "delete", "repair", "flatten", "gray", "raster",
              "crop", "resize", "reorder", "watermark", "protect", "pdfa", "ocr"}) {

@@ -80,6 +80,12 @@ def wait(folder,name,proc):
 
 
 def inspect(folder):
+    for name,expected in [('odd',[1,3]),('even',[2]),('duplex',[1,3,2]),('reverse',[3,2,1])]:
+        path=folder/(name+'.pdf')
+        assert int(run(tools/'qpdf','--show-npages',path))==len(expected)
+        for i,n in enumerate(expected):
+            assert f'Page {n}' in run(tools/'mutool','draw','-F','txt',path,str(i+1))
+    assert 'Recovery note' in run(tools/'mutool','show',folder/'recovered.pdf','grep')
     for name,n in [('sample',3),('extract',1),('delete',2),('repair',3),('flatten',3),
                    ('rotate',3),('unlock',3),('mac-host',3),('mobile-host',3),('note',3)]:
         path=folder/(name+'.pdf')

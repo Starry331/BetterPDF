@@ -45,7 +45,7 @@ os.umask(0o077)
 if not key.exists():
     if not password.exists():password.write_text(secrets.token_hex(28))
     run('keytool','-genkeypair','-alias','preview','-keystore',key,'-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=BPDF Development Preview','-storepass:file',password)
-apk=out/('checks.apk' if qa else 'BPDF-dev.9-android-arm64.apk')
+apk=out/('checks.apk' if qa else 'BPDF-dev.10-android-arm64.apk')
 run(bt/'apksigner','sign','--ks',key,'--ks-pass','file:'+str(password),'--out',apk,out/'aligned.apk')
 run(bt/'apksigner','verify','--verbose',apk)
 print(apk)

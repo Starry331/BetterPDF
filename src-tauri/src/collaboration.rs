@@ -10,6 +10,8 @@ mod wire {
  #[ignore = "requires bundled native runtime"]
  fn lan_roundtrip_conflicts_retry_auth_and_shutdown(){
   let engine=Engine::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"));let temp=tempfile::tempdir().unwrap();let source=temp.path().join("fixture.pdf");engine.request(json!({"action":"fixture","output":source,"pages":2}),&crate::engine::fresh_cancel()).unwrap();let session=Arc::new(Mutex::new(Session::open(&engine,temp.path(),&source,String::new()).unwrap()));
+  let recovery=temp.path().join("recoveries");
+  session.lock().recovery=Some(recovery.clone());
   let host=Host::start(session.clone(),engine.clone(),"127.0.0.1:0".parse().unwrap()).unwrap();let mut a=Client::new(&host.invitation).unwrap();let mut b=Client::new(&host.invitation).unwrap();
   for client in [&mut a,&mut b]{let snap=client.exchange(None,temp.path()).unwrap().unwrap();assert_eq!(engine.info(&snap.path,"").unwrap()["pages"],2);client.accepted(snap.revision);std::fs::remove_file(snap.path).unwrap();}
   assert!(a.exchange(None,temp.path()).unwrap().is_none());
@@ -24,6 +26,17 @@ mod wire {
   let edit=json!({"kind":"text","insert":true,"page":0,"rect":[50,200,500,250],"size":16,"text":"Shared edit","font":"Helvetica"});
   let first=a.exchange(Some((edit.clone(),0)),temp.path()).unwrap().unwrap();assert_eq!(first.revision,1);
   // The same ID must never acknowledge a different edit as successful.
+  // Simulate a broken idle transport immediately after the host has
+  // committed. Retry the unacknowledged operation on a fresh connection.
+  let live=a.link.as_ref().expect("connection reuse negotiated");
+  let original_port=live.stream.sock.socket.local_addr().unwrap();
+  live.stream.sock.socket.shutdown(std::net::Shutdown::Both).unwrap();
+  let same_id=a.pending.as_ref().unwrap().0.clone();
+  let recovered=a.exchange(None,temp.path()).unwrap().unwrap();
+  assert_ne!(a.link.as_ref().unwrap().stream.sock.socket.local_addr().unwrap(),original_port);
+  assert_eq!(a.pending.as_ref().unwrap().0,same_id);
+  assert_eq!(recovered.revision,1);
+  assert_eq!(session.lock().view.revision,1);
   let original_pending=a.pending.clone();a.pending.as_mut().unwrap().1["text"]=json!("Tampered retry");
   assert!(a.exchange(None,temp.path()).err().unwrap().contains("different content"));assert_eq!(session.lock().view.revision,1);a.pending=original_pending;
   // Simulate a lost acknowledgement: replay must not apply twice.
@@ -38,6 +51,18 @@ mod wire {
   let mut invitation=Invitation::decode(&host.invitation).unwrap();invitation.token="0".repeat(64);let mut invalid=Client::new(&invitation.encode().unwrap()).unwrap();assert!(invalid.exchange(None,temp.path()).is_err());
   let unrelated=rcgen::generate_simple_self_signed(vec!["bpdf.local".into()]).unwrap();invitation.certificate=B64.encode(unrelated.cert.der());let mut wrong_cert=Client::new(&invitation.encode().unwrap()).unwrap();assert!(wrong_cert.exchange(None,temp.path()).is_err());
   drop(host);thread::sleep(Duration::from_millis(100));assert!(a.exchange(None,temp.path()).is_err());assert_eq!(session.lock().view.revision,2);
+  let offline=json!({"kind":"note","text":"draft offline","page":0,"rect":[20,20,40,40]});
+  assert!(a.exchange(Some((offline.clone(),2)),temp.path()).is_err());
+  let queued=a.pending.clone().unwrap();
+  assert_eq!(queued.1,offline);assert_eq!(queued.2,2);
+  assert!(a.exchange(None,temp.path()).is_err());assert_eq!(a.pending.as_ref().unwrap(),&queued);
+  let id=session.lock().view.id.clone();
+  drop(session);
+  let key=format!("{id}.pdf");
+  let saved=crate::recovery::file(&recovery,&key).unwrap();
+  assert_eq!(crate::recovery::list(&recovery).unwrap().len(),1);
+  let page=engine.request(json!({"action":"page","input":saved,"page":1}),&crate::engine::fresh_cancel()).unwrap();
+  assert!(page["lines"].as_array().unwrap().iter().any(|l|l["text"]=="Parallel page edit"));
  }
 }
 

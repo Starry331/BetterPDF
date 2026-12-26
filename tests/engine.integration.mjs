@@ -64,6 +64,13 @@ test('merge preview counts all files and rejects unreadable later inputs',()=>{
 test('split',()=>{const r=job('split',[sample],{chunk:2},'');assert.equal(readdirSync(r.output).length,2);});
 test('rotate',()=>{const r=job('rotate',[sample],{pages:'2',angle:90});assert.equal(info(r.output).bounds[1][2],842);});
 test('delete',()=>assert.equal(info(job('delete',[sample],{pages:'2'}).output).pages,2));
+for(const [mode,order] of Object.entries({odd:[1,3],even:[2],duplex:[1,3,2],reverse:[3,2,1]})){
+ for(const tool of ['extract','reorder'])test('scan preset '+tool+' '+mode,()=>{
+  const output=job(tool,[sample],{pages:order.join(',')}).output;
+  assert.equal(info(output).pages,order.length);
+  order.forEach((n,i)=>assert.ok(page(output,i).lines.some(line=>line.text==='Page '+n)));
+ });
+}
 test('extract and descending ranges',()=>assert.equal(info(job('extract',[sample],{pages:'3-1'}).output).pages,3));
 test('reorder with duplicates',()=>assert.equal(info(job('reorder',[sample],{pages:'3,1,1,2'}).output).pages,4));
 for(const tool of ['reorder','extract'])test(tool+' creates independent copies of repeated form pages',()=>{

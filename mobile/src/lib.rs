@@ -23,3 +23,7 @@ pub mod office;
 pub mod pdf;
 #[cfg(feature = "pdf")]
 mod sheets;
+
+#[cfg(feature="pdf")]
+#[path="../../src-tauri/src/recovery.rs"]
+mod recovery;

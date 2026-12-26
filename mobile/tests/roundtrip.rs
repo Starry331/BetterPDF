@@ -309,3 +309,50 @@ fn shared_image_edits_are_local() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn search_scan_order_and_invalidation() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let input = tmp.path().join("input.pdf");
+    assert!(
+        std::process::Command::new(root.join("src-tauri/resources/runtime/bin/mutool"))
+            .arg("run")
+            .arg(root.join("tests/fixtures.js"))
+            .arg(&input)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let doc = Document::import(&input, "", tmp.path())?;
+    let cancel = fresh_cancel();
+    assert_eq!(doc.find(0, 1, false, "pAge 1", &cancel)?.unwrap().0, 0);
+    assert_eq!(doc.find(0, 0, true, "PAGE 3", &cancel)?.unwrap().0, 2);
+    assert!(doc.find(0, 0, false, "missing", &cancel)?.is_none());
+    for (kind, expected) in [
+        ("odd", vec![1, 3]),
+        ("even", vec![2]),
+        ("duplex", vec![1, 3, 2]),
+        ("reverse", vec![3, 2, 1]),
+    ] {
+        let output = doc.configured(0, 0, kind, &json!({}), &cancel)?;
+        let check = Document::import(&output, "", tmp.path())?;
+        assert_eq!(check.info().1, expected.len() as u32);
+        for (i, num) in expected.iter().enumerate() {
+            assert!(check
+                .text(0, i as u32, &cancel)?
+                .contains(&format!("Page {num}")));
+        }
+    }
+    let before = doc.render(0, 0, 1.0, &cancel)?;
+    doc.note(0, 0, "saved note", [40., 70.], &cancel)?;
+    assert!(doc.find(0, 0, false, "page", &cancel).is_err());
+    assert!(doc.render(0, 0, 1.0, &cancel).is_err());
+    assert_ne!(doc.render(1, 0, 1.0, &cancel)?, before);
+    cancel.store(true, Ordering::Release);
+    assert_eq!(
+        doc.find(1, 0, false, "page", &cancel).unwrap_err(),
+        "CANCELLED"
+    );
+    Ok(())
+}

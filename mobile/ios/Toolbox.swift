@@ -139,6 +139,7 @@ extension SectionKind {
 struct Toolbox: View {
   var open: (() -> Void)?
   var join: (() -> Void)?
+  var recover: (() -> Void)?
   var create: ((String) -> Void)?
   let choose: (Tool) -> Void
   @State private var query = ""
@@ -163,6 +164,9 @@ struct Toolbox: View {
             if let create, group == nil {
               Menu {
                 Button("新建 Word 文档",systemImage:"doc.badge.plus") { create("docx") }
+                if let recover {
+                  Button("恢复自动保存", systemImage: "clock.arrow.circlepath", action: recover)
+                }
                 Button("新建 Excel 表格",systemImage:"tablecells") { create("xlsx") }
               } label: {
                 Image(systemName:"plus").font(.headline).frame(width:44,height:44).background(surface,in:Circle())

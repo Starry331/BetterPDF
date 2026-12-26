@@ -76,6 +76,7 @@ public final class Core {
   }
   public static JSONObject call(Context c, JSONObject args) throws Exception {
     init(c);
+    args.put("recoveryRoot", new File(c.getNoBackupFilesDir(),"recovery").getPath());
     if (!args.has("requestId"))
       args.put("requestId", UUID.randomUUID().toString());
     if (args.optString("kind").matches("ocr|to_.*"))
