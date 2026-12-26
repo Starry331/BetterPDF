@@ -15,7 +15,7 @@ if not re.fullmatch(r'emulator-\d+',args.serial):
     sys.exit('Use a dedicated emulator with only synthetic documents')
 base=root/'work/android'
 tools=root/'src-tauri/resources/runtime/bin'
-apk=base/'app/BPDF-1.0.0-rc.1-android-arm64.apk'
+apk=base/'app/BPDF-1.0.0-android-arm64.apk'
 out=base/'evidence'
 out.mkdir(exist_ok=True)
 (out/'results.json').unlink(missing_ok=True)

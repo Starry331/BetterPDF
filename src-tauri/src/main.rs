@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod lan_outbox;
 mod document_search;
 mod recovery;mod printing;use bpdf_core::{scheduler,operations};mod images;mod lan_control;mod office;mod native_icon;mod native_menu;mod collaboration;mod engine;mod documents;mod jobs;mod export;mod caj;
 use engine::{Engine,Cancel,fresh_cancel};
@@ -77,7 +78,7 @@ async fn search_document(
 }
 #[tauri::command]async fn edit_document(state:State<'_,AppState>,id:String,edit:Value,expected_revision:Option<u64>)->Result<SessionView,String>{
  let document=doc(&state,&id)?;let operation=state.operations.begin(&id,None)?;let engine=state.engine.clone();let client=state.clients.lock().get(&id).cloned();let cache=state.cache.clone();
- blocking(move||{if let Some(client)=client{let mut client=client.lock();let base=expected_revision.ok_or("Missing revision")?;let snapshot=client.exchange(Some((edit,base)),&cache)?.ok_or("Missing edited snapshot")?;let result=document.lock().adopt(&engine,&snapshot.path,snapshot.name,snapshot.revision);let _=std::fs::remove_file(&snapshot.path);if result.is_ok(){client.accepted(snapshot.revision);}result}else{documents::apply_edit(&document,&engine,edit,expected_revision,&operation.cancel)}}).await
+ blocking(move||{if let Some(client)=client{let mut client=client.lock();let base=expected_revision.ok_or("Missing revision")?;let snapshot=client.exchange(Some((edit,base)),&cache)?.ok_or("Missing edited snapshot")?;let result=documents::adopt_received(&document,&engine,&snapshot.path,snapshot.name,snapshot.revision,||client.connections.stopped());let _=std::fs::remove_file(&snapshot.path);if result.is_ok(){client.accepted(snapshot.revision);}result}else{documents::apply_edit(&document,&engine,edit,expected_revision,&operation.cancel)}}).await
 }
 #[tauri::command]async fn document_history(state:State<'_,AppState>,id:String,direction:String)->Result<SessionView,String>{if state.hosts.lock().contains_key(&id)||state.clients.lock().contains_key(&id){return Err("Undo is unavailable during collaboration. End the session to edit a local copy.".into())}let d=doc(&state,&id)?;let engine=state.engine.clone();blocking(move||{let mut d=d.lock();let old=d.cursor;match direction.as_str(){"undo" if old>0=>{},"redo" if old+1<d.versions.len()=>{},_=>return Err("No history in that direction".into())};let target=if direction=="undo"{old-1}else{old+1};let info=engine.info(&d.versions[target],&d.password)?;let _=d.history(&direction)?;d.view.pages=info["pages"].as_u64().ok_or("Invalid preview")?as usize;d.view.bounds=info["bounds"].clone();d.view.outline=info["outline"].clone();Ok(d.view.clone())}).await}
 #[tauri::command]async fn save_original_document(state:State<'_,AppState>,id:String)->Result<(),String>{let doc=doc(&state,&id)?;blocking(move||doc.lock().save_original()).await}
@@ -171,10 +172,33 @@ fn clear_task_history(state:State<AppState>,ids:Vec<String>)->Result<(),String>{
  session.lock().recovery=Some(state.recovery.clone());let view=session.lock().view.clone();let invitation=host.invitation.clone();state.operations.open(&view.id);state.docs.lock().insert(view.id.clone(),session);state.hosts.lock().insert(view.id.clone(),host);Ok(json!({"document":view,"invitation":invitation,"role":"host"}))
 }
 #[tauri::command]async fn collaboration_join(state:State<'_,AppState>,invitation:String)->Result<Value,String>{
- let engine=state.engine.clone();let cache=state.cache.clone();let (session,client)=blocking(move||{let mut client=collaboration::Client::new(&invitation)?;let snapshot=client.exchange(None,&cache)?.ok_or("Missing snapshot")?;let result=Session::open(&engine,&cache,&snapshot.path,String::new());let _=std::fs::remove_file(snapshot.path);let mut session=result?;session.view.name=snapshot.name;session.view.revision=snapshot.revision;client.accepted(snapshot.revision);Ok((session,client))}).await?;let mut session=session;session.recovery=Some(state.recovery.clone());let view=session.view.clone();state.operations.open(&view.id);state.docs.lock().insert(view.id.clone(),Arc::new(Mutex::new(session)));state.client_connections.lock().insert(view.id.clone(),client.connections.clone());state.clients.lock().insert(view.id.clone(),Arc::new(Mutex::new(client)));Ok(json!({"document":view,"role":"guest"}))
+ let engine=state.engine.clone();let cache=state.cache.clone();let recovery=state.recovery.clone();let (session,client)=blocking(move||{let mut client=collaboration::Client::new(&invitation)?;let snapshot=client.exchange(None,&cache)?.ok_or("Missing snapshot")?;let result=Session::open(&engine,&cache,&snapshot.path,String::new());let _=std::fs::remove_file(snapshot.path);let mut session=result?;session.view.name=snapshot.name;session.view.revision=snapshot.revision;client.accepted(snapshot.revision);client.resume_at(&recovery)?;Ok((session,client))}).await?;let mut session=session;session.recovery=Some(state.recovery.clone());let view=session.view.clone();state.operations.open(&view.id);state.docs.lock().insert(view.id.clone(),Arc::new(Mutex::new(session)));state.client_connections.lock().insert(view.id.clone(),client.connections.clone());state.clients.lock().insert(view.id.clone(),Arc::new(Mutex::new(client)));Ok(json!({"document":view,"role":"guest"}))
 }
-#[tauri::command]async fn collaboration_sync(state:State<'_,AppState>,id:String)->Result<SessionView,String>{
- let document=doc(&state,&id)?;let client=state.clients.lock().get(&id).cloned();let engine=state.engine.clone();let cache=state.cache.clone();blocking(move||{if let Some(client)=client{let mut client=client.lock();if let Some(snapshot)=client.exchange(None,&cache)?{let result=document.lock().adopt(&engine,&snapshot.path,snapshot.name,snapshot.revision);let _=std::fs::remove_file(snapshot.path);let view=result?;client.accepted(snapshot.revision);return Ok(view)}}Ok(document.lock().view.clone())}).await
+#[tauri::command]
+async fn collaboration_sync(state:State<'_,AppState>,id:String,revision:Option<u64>)->Result<Option<SessionView>,String>{
+ let document=doc(&state,&id)?;
+ let client=state.clients.lock().get(&id).cloned();
+ let engine=state.engine.clone();
+ let cache=state.cache.clone();
+ blocking(move||{
+   if let Some(client)=client {
+     let mut client=client.lock();
+     if let Some(snapshot)=client.exchange(None,&cache)? {
+       let result=documents::adopt_received(&document,&engine,&snapshot.path,snapshot.name,snapshot.revision,||client.connections.stopped());
+       let _=std::fs::remove_file(snapshot.path);
+       let view=result?;
+       client.accepted(snapshot.revision);
+       return Ok(Some(view))
+     }
+   }
+   let session=document.lock();
+   Ok((revision!=Some(session.view.revision)).then(||session.view.clone()))
+ }).await
+}
+#[tauri::command]
+async fn collaboration_draft(state:State<'_,AppState>,id:String)->Result<Option<String>,String>{
+ let client=state.clients.lock().get(&id).cloned().ok_or("Session ended")?;
+ blocking(move||Ok(client.lock().draft_text())).await
 }
 #[tauri::command]fn collaboration_leave(state:State<AppState>,id:String){state.hosts.lock().remove(&id);if let Some(c)=state.client_connections.lock().remove(&id){c.close();}state.clients.lock().remove(&id);}
 #[tauri::command]fn recovery_list(state:State<AppState>)->Result<Vec<Value>,String>{
@@ -234,7 +258,7 @@ fn main(){
  }).on_menu_event(|app,event|{
   if event.id().as_ref()=="quit"{if let Some(window)=app.get_webview_window("main"){let _=window.close();}}
   else{let _=app.emit("menu-action",event.id().as_ref());}
- }).invoke_handler(tauri::generate_handler![recovery_list,recovery_remove,recovery_export,native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,clear_task_history,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,release_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
+ }).invoke_handler(tauri::generate_handler![recovery_list,recovery_remove,recovery_export,native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,clear_task_history,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,release_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_draft,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
  app.run(|handle,event|{match event{
   tauri::RunEvent::Exit=>{let state=handle.state::<AppState>();state.operations.shutdown();for c in state.cancels.lock().values(){c.store(true,Ordering::Relaxed);}state.hosts.lock().clear();for c in state.client_connections.lock().values(){c.close();}state.client_connections.lock().clear();state.clients.lock().clear();state.docs.lock().clear();let _=std::fs::remove_dir_all(&state.cache);},
   #[cfg(target_os="macos")] tauri::RunEvent::Opened{urls}=>{let files:Vec<_>=urls.into_iter().filter_map(|u|u.to_file_path().ok()).map(|p|p.to_string_lossy().to_string()).collect();let _=handle.emit("open-files",files);},_=>{}

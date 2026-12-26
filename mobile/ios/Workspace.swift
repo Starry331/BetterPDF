@@ -24,6 +24,7 @@ struct Reader: View {
   @Environment(\.scenePhase) var scene
   @State private var syncFailures = 0
   @State private var polling = false
+  @State private var rapidUntil = Date.distantPast
   @State private var doc: Payload = [:]
   @State private var page = 0
   @State private var picture: UIImage?
@@ -64,6 +65,7 @@ struct Reader: View {
   @State private var rows: [Payload] = []
   @State private var search = ""
   @State private var fuzzy = false
+  @State private var roomDraft: String?
   @State private var lastMatch: (query: String, fuzzy: Bool, page: Int, line: String)?
   @State private var extracted = ""
   @State private var title = ""
@@ -247,6 +249,7 @@ struct Reader: View {
           syncFailures = 0
           guard busy.isEmpty, panel.isEmpty,
             (data["revision"] as? Int ?? 0) > (doc["revision"] as? Int ?? 0) else { return }
+          rapidUntil = Date().addingTimeInterval(3)
           dirty = true
           display(data)
         }
@@ -280,6 +283,7 @@ struct Reader: View {
     part = ""
     search = ""
     lastMatch = nil
+    roomDraft = nil
     title = pending?.lastPathComponent ?? "BPDF"
     pending = nil
     panel = ""
@@ -608,8 +612,11 @@ struct Reader: View {
       .task(id: (guest || hosting) && scene == .active) {
         guard (guest || hosting) && scene == .active else { return }
         syncFailures = 0
+        rapidUntil = Date().addingTimeInterval(3)
         while !Task.isCancelled {
-          do { try await Task.sleep(for: .milliseconds(650 * (1 << syncFailures))) }
+          let rapid = syncFailures == 0 && Date() < rapidUntil && panel.isEmpty && busy.isEmpty
+          let delay = rapid ? 65 : 650 * (1 << syncFailures)
+          do { try await Task.sleep(for: .milliseconds(delay)) }
           catch { return }
           syncIfIdle()
         }
@@ -868,6 +875,16 @@ struct Reader: View {
         if hosting {
           Text("邀请链接仅分享给信任的成员")
           ShareLink(item: code) { Label("分享邀请", systemImage: "square.and.arrow.up") }
+        }
+        if guest {
+          Text("待确认操作加密保存在本机。使用同一邀请重新加入时会重试，冲突需手动核对。")
+            .font(.footnote).foregroundStyle(.secondary)
+          Button("查看待确认文字或批注") {
+            run("draft") { data in
+              roomDraft = data["text"] as? String ?? "没有待确认的文字或批注"
+            }
+          }
+          if let roomDraft { Text(roomDraft).textSelection(.enabled) }
         }
         Button("同步修订") {
           run(guest ? "sync" : "info") { data in

@@ -158,6 +158,19 @@ impl Document {
         if fs::copy(source, &file).map_err(|_| "Cannot import PDF")? != meta.len() {
             return Err("Source changed".into());
         }
+        Self::from_private_file(file, folder, password, source)
+    }
+    #[cfg(feature = "lan")]
+    pub(crate) fn received(file: TempPath, cache: &Path) -> Result<Self, String> {
+        let folder = tempfile::tempdir_in(cache).map_err(|_| "Cannot open workspace")?;
+        Self::from_private_file(file, folder, "", Path::new("Shared.pdf"))
+    }
+    fn from_private_file(
+        file: TempPath,
+        folder: TempDir,
+        password: &str,
+        source: &Path,
+    ) -> Result<Self, String> {
         let password = CString::new(password).map_err(|_| "Invalid password")?;
         let pages = count(&file, &password)?;
         let name = source

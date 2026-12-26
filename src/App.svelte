@@ -162,7 +162,42 @@
  }
  function joined(v:{document:DocumentSession;role:string;invitation?:string}){docs=[...docs,v.document];activeId=v.document.id;page=0;section='reader';editor=null;rooms[v.document.id]={role:v.role,invitation:v.invitation};}
  async function leaveRoom(){if(!active)return;await invoke('collaboration_leave',{id:active.id});delete rooms[active.id];showCollaboration=false;}
- async function syncRooms(force=false){if(editing||showQuit)return;await Promise.all(Object.keys(rooms).map(async id=>{if(roomSyncs.has(id)||(!force&&(rooms[id].nextRetry||0)>Date.now()))return;roomSyncs.add(id);rooms[id]={...rooms[id],syncing:true};try{const d=await syncQueue.run(()=>invoke<DocumentSession>('collaboration_sync',{id}));if(!rooms[id])return;docs=docs.map(old=>old.id===id&&old.revision<d.revision?d:old);rooms[id]={...rooms[id],error:undefined,failures:0,nextRetry:0,lastSync:Date.now()};}catch(e){if(rooms[id]){const failures=(rooms[id].failures||0)+1;rooms[id]={...rooms[id],error:String(e),failures,nextRetry:Date.now()+Math.min(30000,2000*2**Math.min(failures,4))};}}finally{roomSyncs.delete(id);if(rooms[id])rooms[id]={...rooms[id],syncing:false};}}));}
+ async function syncRooms(force=false) {
+   if (editing || showQuit) return;
+   await Promise.all(Object.keys(rooms).map(async id => {
+     if (roomSyncs.has(id) || (!force && (rooms[id].nextRetry || 0)>Date.now())) return;
+     const revision=docs.find(doc=>doc.id===id)?.revision;
+     if (revision===undefined) return;
+     roomSyncs.add(id);
+     try {
+       const result=await syncQueue.run(()=>invoke<DocumentSession|null>('collaboration_sync',{id,revision}));
+       if (!rooms[id]) return;
+       if (result) docs=docs.map(old=>old.id===id && old.revision<result.revision ? result : old);
+       if (result || rooms[id].error || showCollaboration || force) {
+         rooms[id]={...rooms[id],error:undefined,failures:0,nextRetry:0,lastSync:Date.now()};
+       }
+     } catch(e) {
+       if (rooms[id]) {
+         const failures=(rooms[id].failures||0)+1;
+         rooms[id]={...rooms[id],error:String(e),failures,nextRetry:Date.now()+Math.min(30000,1000*2**Math.min(failures,5))};
+       }
+     } finally { roomSyncs.delete(id); }
+   }));
+ }
+ // Refresh rapidly during active co-editing, then return to the idle cadence.
+ // Depend on IDs and revisions only, so a status update cannot restart polling.
+ const collaborationKey=$derived(docs.filter(d=>rooms[d.id]).map(d=>d.id+'@'+d.revision).join(','));
+ $effect(()=>{
+   if (!native || !collaborationKey) return;
+   const until=performance.now()+3000;
+   let timer:ReturnType<typeof setTimeout>;
+   function poll(){
+     if (!document.hidden) void syncRooms();
+     timer=setTimeout(poll,!document.hidden && performance.now()<until ? 35 : 350);
+   }
+   timer=setTimeout(poll,35);
+   return ()=>clearTimeout(timer);
+ });
  function keepDraft(){if(editor&&active){if(typeof editor.text==='string')drafts[active.id]=editor.text;editor=null;}}
 
  function validGithub(value:string){try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='github.com'&&u.pathname.split('/').filter(Boolean).length>=2&&!u.username&&!u.password;}catch{return false;}}
@@ -222,9 +257,8 @@
   if(!native)return;
   invoke<Recovery[]>('recovery_list').then(rows=>recovered=rows).catch(e=>notify(String(e)));
   const resume=()=>{if(!document.hidden)void syncRooms(true)};
-  const timer=setInterval(()=>{if(!document.hidden&&Object.keys(rooms).length)void syncRooms()},350);
   document.addEventListener('visibilitychange',resume);window.addEventListener('online',resume);
-  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume)};
+  return()=>{document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume)};
  });
  const historyRows=new TaskHistory();
  let clearingHistory=$state(false);

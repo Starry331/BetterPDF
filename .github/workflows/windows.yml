@@ -1,6 +1,11 @@
 name: Windows offline installer
 on:
   workflow_dispatch:
+    inputs:
+      package_only:
+        description: Build an offline installer without running the test suites
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -55,20 +60,26 @@ jobs:
           key: windows-runtime-${{ hashFiles('scripts/prepare-windows.py', 'scripts/prepare_ocr_models.py', 'scripts/ocr-models.json', 'scripts/native-sources.json', 'scripts/runtime-manifest.py', 'native/*.c') }}
       - run: npm ci
       - run: npm run check
+        if: inputs.package_only != true
       - run: npm run test:ui
+        if: inputs.package_only != true
       - run: npm run build
       - name: Check all 34 tool dialogs in Chinese and English
+        if: inputs.package_only != true
         run: python scripts/check-tool-dialogs.py
       - name: Build isolated workers for Windows tool checks
+        if: inputs.package_only != true
         timeout-minutes: 12
         run: |
           cargo build --locked --manifest-path src-tauri/Cargo.toml --bin bpdf-cli --bin bpdf-worker
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item src-tauri/target/debug/bpdf-worker.exe src-tauri/resources/runtime/bin/bpdf-worker.exe -Force
       - name: Check Office on Windows with a fresh task directory
+        if: inputs.package_only != true
         timeout-minutes: 10
         run: python scripts/office-smoke.py
       - name: Check task history and page editing on Windows
+        if: inputs.package_only != true
         run: |
           cargo test --locked --manifest-path src-tauri/Cargo.toml --bin bpdf clearing_history_keeps_live_and_unseen_jobs_and_never_removes_files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -78,20 +89,26 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p bpdf-core
+        if: inputs.package_only != true
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        if: inputs.package_only != true
       - name: Build bundled Rust parser
         run: python scripts/build-worker.py
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml -- --ignored
+        if: inputs.package_only != true
       - name: Check isolated Office conversion before packaging
+        if: inputs.package_only != true
         timeout-minutes: 4
         run: python scripts/office-smoke.py
       - name: Build offline installer
         run: npx tauri build --config src-tauri/tauri.windows.conf.json --bundles nsis
       - run: python -m pip install psutil==7.0.0
+        if: inputs.package_only != true
       - name: Verify installed resources and Unicode paths
+        if: inputs.package_only != true
         run: python scripts/test-windows-install.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && inputs.package_only != true
         with:
           name: windows-x64-evidence
           path: |

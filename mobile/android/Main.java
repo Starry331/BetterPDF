@@ -209,11 +209,21 @@ public class Main extends Activity {
   // Share the serial worker with foreground actions, but never display a
   // progress overlay or close an editor for an automatic refresh.
   private int syncFailures;
+  private long rapidUntil;
+  private long syncRevision = -1;
   private boolean polling;
   private final Runnable refresh = new Runnable() {
     public void run() {
       if (isDestroyed() || isFinishing()) return;
-      frame.postDelayed(this, 650L << syncFailures);
+      boolean room = doc != null && (doc.optBoolean("guest") || doc.optBoolean("hosting"));
+      long now = android.os.SystemClock.elapsedRealtime();
+      long revision = room ? doc.optLong("revision") : -1;
+      if (revision != syncRevision) {
+        syncRevision = revision;
+        rapidUntil = now + 3000;
+      }
+      boolean rapid = room && now < rapidUntil && syncFailures == 0 && hasWindowFocus() && !tools;
+      frame.postDelayed(this, rapid ? 65L : 650L << syncFailures);
       if (doc == null || polling || !active.isEmpty() || tools || !hasWindowFocus()
           || (!doc.optBoolean("guest") && !doc.optBoolean("hosting"))) return;
       final JSONObject current = doc;
@@ -245,7 +255,7 @@ public class Main extends Activity {
     }
   };
   @Override protected void onResume(){
-    super.onResume();syncFailures=0;frame.removeCallbacks(refresh);frame.postDelayed(refresh,650);
+    super.onResume();syncFailures=0;syncRevision=-1;frame.removeCallbacks(refresh);frame.post(refresh);
   }
   @Override protected void onPause(){
     frame.removeCallbacks(refresh);super.onPause();
@@ -423,7 +433,7 @@ public class Main extends Activity {
             -> new AlertDialog.Builder(this)
                    .setTitle("Better PDF")
                    .setMessage("本地文档工具 · Android "
-                       + "开发预览\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n"
+                       + "1.0.0\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n"
                        + "\nA"
                        + "GPL-3.0 · 使用 MuPDF 和 Tesseract。许可证和组件清单随应用内置。\n\n源码  "
                        + "github.com/Starry331/BetterPDF")
@@ -1085,15 +1095,28 @@ public class Main extends Activity {
       return;
     }
     if (doc.optBoolean("guest") || doc.optBoolean("hosting")) {
-      options("本地协作", new String[] {"同步更改", "结束协作"},
-          i
-          -> op(i == 1                      ? "leave"
-                  : doc.optBoolean("guest") ? "sync"
-                                            : "info",
-              r -> {
-                doc = r;
-                render(page, () -> {});
-              }));
+      boolean guest = doc.optBoolean("guest");
+      String[] actions = guest ? new String[] {"同步更改", "结束协作", "查看待确认文字或批注"}
+                               : new String[] {"同步更改", "结束协作"};
+      options("本地协作", actions, i -> {
+        if (i == 2) {
+          op("draft", r -> {
+            TextView draft = text(r.optString("text", "没有待确认的文字或批注"), 16, INK, false);
+            pad(draft, 20, 16);
+            draft.setTextIsSelectable(true);
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(draft);
+            new AlertDialog.Builder(this).setTitle("协作草稿").setView(scroll)
+                .setMessage("待确认操作加密保存在本机。同一邀请重新加入后重试，冲突需手动核对。")
+                .setPositiveButton("完成", null).show();
+          });
+          return;
+        }
+        op(i == 1 ? "leave" : guest ? "sync" : "info", r -> {
+          doc = r;
+          render(page, () -> {});
+        });
+      });
       return;
     }
     ask("创建本地协作", "本机局域网 IPv4 地址", "", false, s -> op("host", r -> {

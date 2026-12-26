@@ -142,7 +142,7 @@ impl Workspace {
             return Ok(None);
         };
         let file = TempPath::try_from_path(s.path).map_err(|_| "Invalid snapshot")?;
-        let pdf = Document::import(&file, "", self.files.path())?;
+        let pdf = Document::received(file, self.files.path())?;
         bpdf_core::cancelled(cancel)?;
         if client.revision.is_some() && self.pdf.is_some() && !self.id.is_empty() {
             self.checkpoint(&**pdf.copy(0)?, "pdf")?;
@@ -249,6 +249,9 @@ impl Workspace {
             let pdf = self
                 .exchange(&mut c, None, cancel)?
                 .ok_or("Missing snapshot")?;
+            if let Some(root) = &self.recovery {
+                c.resume_at(root)?;
+            }
             self.reset();
             self.client = Some(c);
             self.pdf = Some(pdf);
@@ -285,6 +288,10 @@ impl Workspace {
         }
         if command == "info" {
             return self.summary();
+        }
+        if command == "draft" {
+            let text = self.client.as_ref().and_then(Client::draft_text);
+            return Ok(json!({"text":text}));
         }
         if command == "leave" {
             self.host = None;

@@ -13,6 +13,9 @@ pub mod export;
 #[path = "../../src-tauri/src/lan_wire.rs"]
 pub mod lan;
 #[cfg(feature = "lan")]
+#[path = "../../src-tauri/src/lan_outbox.rs"]
+mod lan_outbox;
+#[cfg(feature = "lan")]
 #[path = "../../src-tauri/src/lan_control.rs"]
 mod lan_control;
 #[cfg(all(feature = "lan", feature = "pdf"))]
@@ -24,6 +27,6 @@ pub mod pdf;
 #[cfg(feature = "pdf")]
 mod sheets;
 
-#[cfg(feature="pdf")]
+#[cfg(any(feature="pdf",feature="lan"))]
 #[path="../../src-tauri/src/recovery.rs"]
 mod recovery;

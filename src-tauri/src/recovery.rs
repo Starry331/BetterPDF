@@ -14,7 +14,17 @@ fn valid(key: &str) -> bool {
     matches!(ext, "pdf" | "docx" | "xlsx" | "pptx")
         && uuid::Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id)
 }
-fn directory(root: &Path) -> Result<(), String> {
+pub(crate) fn sync_directory(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    fs::File::open(path)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| ERROR)?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+pub(crate) fn directory(root: &Path) -> Result<(), String> {
     let mut d = fs::DirBuilder::new();
     #[cfg(unix)]
     {

@@ -1,6 +1,6 @@
 [package]
 name = "bpdf"
-version = "0.1.0"
+version = "1.0.0"
 description = "Offline PDF workspace"
 authors = ["BPDF contributors"]
 license = "AGPL-3.0-only"
@@ -9,6 +9,7 @@ default-run = "bpdf"
 [build-dependencies]
 tauri-build = { version = "2.6", features = [] }
 [dependencies]
+ring = "0.17.14"
 bpdf-core = { path = "crates/bpdf-core" }
 tauri = { version = "2.11", features = [] }
 tauri-plugin-dialog = "2.7"

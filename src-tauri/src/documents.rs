@@ -123,12 +123,6 @@ impl Session{
   if self.saved_cursor>self.cursor{self.saved_cursor=usize::MAX;}for old in self.versions.drain(self.cursor+1..){let _=fs::remove_file(old);}self.versions.push(path);self.cursor+=1;
   self.view.bounds=info["bounds"].clone();self.trim_history();self.update();if global{self.revision_floor=self.view.revision;}else{self.page_revisions.insert(edited_page,self.view.revision);}Ok(self.view.clone())
  }
- pub fn adopt(&mut self,engine:&Engine,source:&Path,name:String,revision:u64)->Result<SessionView,String>{
-  let info=engine.info(source,"")?;let target=self.dir.join(format!("remote-{}.pdf",Uuid::new_v4()));fs::copy(source,&target).map_err(|e|e.to_string())?;
-  self.checkpoint(&target)?;self.responses.clear();
-  for old in self.versions.drain(..){let _=fs::remove_file(old);}self.versions.push(target);self.cursor=0;self.saved_cursor=usize::MAX;self.password.clear();self.view.name=name;self.view.pages=info["pages"].as_u64().ok_or("Invalid snapshot")?as usize;self.view.bounds=info["bounds"].clone();self.view.outline=info["outline"].clone();self.view.revision=revision;self.revision_floor=revision;self.page_revisions.clear();self.view.dirty=true;self.view.can_undo=false;self.view.can_redo=false;
-  for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten(){if entry.file_name().to_string_lossy().starts_with("render-"){let _=fs::remove_file(entry.path());}}Ok(self.view.clone())
- }
  fn trim_history(&mut self){let mut bytes:u64=self.versions.iter().filter_map(|p|fs::metadata(p).ok()).map(|m|m.len()).sum();if self.view.format!="pdf"{bytes+=self.versions.iter().filter_map(|p|fs::metadata(p.with_extension(&self.view.format)).ok()).map(|m|m.len()).sum::<u64>();}while self.versions.len()>2&&(self.versions.len()>32||bytes>512*1024*1024){let old=self.versions.remove(1);bytes=bytes.saturating_sub(fs::metadata(&old).map(|m|m.len()).unwrap_or(0));if self.view.format!="pdf"{bytes=bytes.saturating_sub(fs::metadata(old.with_extension(&self.view.format)).map(|m|m.len()).unwrap_or(0));let _=fs::remove_file(old.with_extension(&self.view.format));}let _=fs::remove_file(old);self.cursor-=1;if self.saved_cursor==1{self.saved_cursor=usize::MAX;}else if self.saved_cursor!=usize::MAX&&self.saved_cursor>1{self.saved_cursor-=1;}}}
  pub fn history(&mut self,direction:&str)->Result<SessionView,String>{let next=match direction{"undo" if self.cursor>0=>self.cursor-1,"redo" if self.cursor+1<self.versions.len()=>self.cursor+1,_=>return Err("No history in that direction".into())};
   if next==self.saved_cursor{self.forget()?}else{self.checkpoint(&self.versions[next].with_extension(&self.view.format))?}
@@ -147,9 +141,10 @@ impl Session{
   temp.as_file().sync_all().map_err(|e|e.to_string())?;
   if file_stamp(&output)!=self.original_stamp{return Err("Original file changed during save. Use Save As.".into())}
   temp.persist(&output).map_err(|e|e.to_string())?;
+  crate::recovery::sync_directory(output.parent().ok_or("Invalid output path")?)?;
   self.original_stamp=file_stamp(&output);self.saved_cursor=self.cursor;self.view.dirty=false;self.forget()
  }
- pub fn save(&mut self,output:&Path)->Result<(),String>{if crate::office::format(output)!=self.view.format{return Err(format!("Save this document as .{}",self.view.format))}if output.exists(){return Err("Output already exists. Choose a new name to preserve the original.".into())}let parent=output.parent().ok_or("Invalid output path")?;let temp=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(if self.view.format=="pdf"{self.current().to_path_buf()}else{self.office_source()},temp.path()).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;temp.persist_noclobber(output).map_err(|e|e.to_string())?;self.saved_cursor=self.cursor;self.view.dirty=false;self.forget()}
+ pub fn save(&mut self,output:&Path)->Result<(),String>{if crate::office::format(output)!=self.view.format{return Err(format!("Save this document as .{}",self.view.format))}if output.exists(){return Err("Output already exists. Choose a new name to preserve the original.".into())}let parent=output.parent().ok_or("Invalid output path")?;let temp=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(if self.view.format=="pdf"{self.current().to_path_buf()}else{self.office_source()},temp.path()).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;temp.persist_noclobber(output).map_err(|e|e.to_string())?;crate::recovery::sync_directory(parent)?;self.saved_cursor=self.cursor;self.view.dirty=false;self.forget()}
 }
 impl Drop for Session{fn drop(&mut self){let _=fs::remove_dir_all(&self.dir);}}
 
@@ -291,4 +286,46 @@ pub fn apply_office(document:&Arc<Mutex<Session>>,engine:&Engine,item:usize,text
  let snapshot=document.lock().snapshot(Some(revision))?;
  let prepared=PreparedOffice::new(snapshot,engine,item,text,kind,style,cancel)?;
  prepared.commit(&mut document.lock(),cancel)
+}
+
+/// The source is a private, already flushed file from the collaboration stream.
+/// Parsing and staging are outside the session mutex. On any error both
+/// temporary paths are dropped before the caller sees the failure.
+pub fn adopt_received(
+    session: &Mutex<Session>, engine: &Engine, source: &Path, name: String, revision: u64,
+    stopped: impl Fn() -> bool,
+) -> Result<SessionView,String> {
+    let (dir,base) = {
+        let current=session.lock();
+        (current.dir.clone(),current.view.revision)
+    };
+    if revision < base || stopped() {return Err("Session changed".into())}
+    let info=engine.info(source,"")?;
+    let pages=info["pages"].as_u64().filter(|p|(1..=20000).contains(p)).ok_or("Invalid snapshot")? as usize;
+    let staged=tempfile::Builder::new().suffix(".pdf").tempfile_in(dir).map_err(|_|"Cannot stage snapshot")?.into_temp_path();
+    fs::remove_file(&staged).map_err(|_|"Cannot stage snapshot")?;
+    fs::rename(source,&staged).map_err(|_|"Cannot adopt snapshot")?;
+    let mut doc=session.lock();
+    if doc.view.revision!=base || stopped() {return Err("Session changed".into())}
+    doc.checkpoint(&staged)?;
+    let target=staged.keep().map_err(|_|"Cannot keep snapshot")?;
+    let old=std::mem::replace(&mut doc.versions,vec![target]);
+    doc.responses.clear();
+    doc.cursor=0;
+    doc.saved_cursor=usize::MAX;
+    doc.password.clear();
+    doc.view.name=name;
+    doc.view.pages=pages;
+    doc.view.bounds=info["bounds"].clone();
+    doc.view.outline=info["outline"].clone();
+    doc.view.revision=revision;
+    doc.revision_floor=revision;
+    doc.page_revisions.clear();
+    doc.view.dirty=true;
+    doc.view.can_undo=false;
+    doc.view.can_redo=false;
+    let view=doc.view.clone();
+    drop(doc);
+    for path in old {let _=fs::remove_file(path);}
+    Ok(view)
 }
