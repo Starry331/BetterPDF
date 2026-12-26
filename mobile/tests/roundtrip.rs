@@ -166,6 +166,11 @@ fn scan_export_is_editable() -> Result<(), String> {
     let source = single.export(0, 0, "raster", &cancel)?;
     let scan = Document::import(&source, "", tmp.path())?;
     assert!(scan.text(0, 0, &cancel)?.trim().is_empty());
+    for language in ["eng,compression=none", "not-a-model"] {
+        assert!(scan
+            .configured(0, 0, "ocr", &json!({"language":language}), &cancel)
+            .is_err());
+    }
     let searchable = scan.export(0, 0, "ocr", &cancel)?;
     assert!(Document::import(&searchable, "", tmp.path())?
         .text(0, 0, &cancel)?
@@ -354,5 +359,59 @@ fn search_scan_order_and_invalidation() -> Result<(), String> {
         doc.find(1, 0, false, "page", &cancel).unwrap_err(),
         "CANCELLED"
     );
+    Ok(())
+}
+
+#[test]
+fn parallel_search_visits_wrapped_pages_in_reading_order() -> Result<(), String> {
+    use bpdf_core::search::Query;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let script = tmp.path().join("search.js");
+    let input = tmp.path().join("search.pdf");
+    // Uneven lane lengths; the nearest hit is not always in the fastest lane.
+    fs::write(
+        &script,
+        r#"
+        var d=new PDFDocument(), font=d.addSimpleFont(new Font("Helvetica"));
+        for (var i=0; i<103; i++){
+            var label=(i===2||i===100)?"document":"other";
+            d.insertPage(-1,d.addPage([0,0,500,400],0,{Font:{F:font}},
+                "BT /F 20 Tf 30 300 Td ("+label+" index_"+i+"!) Tj ET"));
+        }
+        d.save(scriptArgs[0],"compress");
+    "#,
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new(root.join("src-tauri/resources/runtime/bin/mutool"))
+            .arg("run")
+            .arg(script)
+            .arg(&input)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let query = Query::new("docum3nt", true)?;
+    let cancel = fresh_cancel();
+    for (start, backward, expected) in [
+        (0, false, 2),
+        (0, true, 100),
+        (3, false, 100),
+        (99, true, 2),
+    ] {
+        let doc = Document::import(&input, "", tmp.path())?;
+        let (page, line) = doc.search(0, start, backward, &query, &cancel)?.unwrap();
+        assert_eq!(page, expected);
+        assert!(line.contains("document"));
+        assert!(doc.find(0, start, backward, "docum3nt", &cancel)?.is_none());
+        for index in 0..103 {
+            let phrase = format!("index_{index}!");
+            assert_eq!(
+                doc.find(0, start, backward, &phrase, &cancel)?.unwrap().0,
+                index
+            );
+        }
+    }
     Ok(())
 }

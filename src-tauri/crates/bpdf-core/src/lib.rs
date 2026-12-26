@@ -2,6 +2,7 @@
 pub mod cache;
 pub mod operations;
 pub mod scheduler;
+pub mod search;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 pub type Cancel = Arc<AtomicBool>;
 pub fn fresh_cancel() -> Cancel { Arc::new(AtomicBool::new(false)) }

@@ -46,19 +46,43 @@ static void recognize(fz_context *ctx,pdf_document *doc,int index,float scale,co
     }
     fz_catch(ctx){fz_rethrow(ctx);}
 }
-static void searchable(fz_context *ctx,pdf_document *doc,int count,const char *dest,const void *stop){
+static void searchable(fz_context *ctx,pdf_document *doc,int count,const char *dest,
+                       const char *models,const void *stop){
+    if(!models || !*models) models="eng+chi_sim+chi_tra";
+    if(strcmp(models,"eng") && strcmp(models,"chi_sim+eng") &&
+       strcmp(models,"chi_tra+eng") && strcmp(models,"eng+chi_sim+chi_tra"))
+        fz_throw(ctx,FZ_ERROR_ARGUMENT,"Unsupported OCR language");
+    char options[96];
+    // The RGB PDF writer and grayscale TSV path resample differently.
+    // Keep the small-stroke Traditional Chinese regression in both probes.
+    int dpi=strstr(models,"chi_tra") ? 210 : 216;
+    // A PDF/OCR writer has a single resolution. Inspect only page boxes so
+    // large photo pages fit the same memory budget without cropping them.
+    for(int i=0;i<count;i++){
+        if(stop_ocr((void*)stop,0))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
+        fz_rect box;
+        fz_matrix transform;
+        pdf_page_obj_transform(ctx,pdf_lookup_page_obj(ctx,doc,i),&box,&transform);
+        box=fz_transform_rect(box,transform);
+        double w=box.x1-box.x0,h=box.y1-box.y0;
+        if(!(w>0 && h>0 && w<=2730 && h<=2730))
+            fz_throw(ctx,FZ_ERROR_LIMIT,"OCR image too large");
+        while(dpi>72 && ceil(w*dpi/72.0)*ceil(h*dpi/72.0)>7990000) dpi--;
+    }
+    double scale=dpi/72.0;
+    snprintf(options,sizeof(options),"resolution=%d,ocr-language=%s,compression=flate",dpi,models);
     fz_document_writer *writer=NULL;
     fz_page *page=NULL;
     fz_var(writer);fz_var(page);
     fz_try(ctx){
-        writer=fz_new_pdfocr_writer(ctx,dest,"resolution=216,ocr-language=eng+chi_sim+chi_tra,compression=flate");
+        writer=fz_new_pdfocr_writer(ctx,dest,options);
         fz_pdfocr_writer_set_progress(ctx,writer,stop_writer,(void*)stop);
         for(int i=0;i<count;i++){
             if(stop_ocr((void*)stop,0))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
             page=fz_load_page(ctx,(fz_document*)doc,i);
             fz_rect b=fz_bound_page(ctx,page);
             double w=b.x1-b.x0,h=b.y1-b.y0;
-            if(!(w>0 && h>0 && w<=2730 && h<=2730 && ceil(3*w)*ceil(3*h)<=8000000))
+            if(!(w>0 && h>0 && w<=2730 && h<=2730 && ceil(scale*w)*ceil(scale*h)<=8000000))
                 fz_throw(ctx,FZ_ERROR_LIMIT,"OCR image too large");
             fz_device *dev=fz_begin_page(ctx,writer,b);
             fz_run_page(ctx,page,dev,fz_identity,NULL);

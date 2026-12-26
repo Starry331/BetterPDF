@@ -29,7 +29,7 @@ export const api = {
  close:(id:string)=>{shared.cancelPrefix(id+':');previews.get(id)?.abort();previews.delete(id);searches.get(id)?.abort();searches.delete(id);pageCache.clearPrefix(id+':');return invoke('close_document',{id});},
  render:renderPage,
  page:pageData,
- search:(id:string,query:string,revision?:number)=>{searches.get(id)?.abort();const controller=new AbortController();searches.set(id,controller);return request<SearchHit[]>('search_document',{id,query,revision},controller.signal).finally(()=>{if(searches.get(id)===controller)searches.delete(id);});},
+ search:(id:string,query:string,revision?:number,fuzzy=false)=>{searches.get(id)?.abort();const controller=new AbortController();searches.set(id,controller);return request<SearchHit[]>('search_document',{id,query,revision,fuzzy},controller.signal).finally(()=>{if(searches.get(id)===controller)searches.delete(id);});},
  cancelSearch:(id:string)=>{searches.get(id)?.abort();searches.delete(id);},
  previewEdit:(id:string,edit:Record<string,unknown>,revision:number)=>{previews.get(id)?.abort();const controller=new AbortController();previews.set(id,controller);return request<string>('preview_edit',{id,edit,revision},controller.signal).then(imageUrl).finally(()=>{if(previews.get(id)===controller)previews.delete(id);});},
  cancelPreview:(id:string)=>{previews.get(id)?.abort();previews.delete(id);},

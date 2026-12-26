@@ -1,0 +1,243 @@
+{
+  "100": {
+    "input_sha256": "31803266701f1f646f7fce5bc3bc41ff7848de5c2360569662d6e047e0cf9eb9",
+    "dev9": {
+      "another_search": {
+        "median_ns": 237489167,
+        "max_ns": 243373458,
+        "samples": 11
+      },
+      "first_search": {
+        "median_ns": 251745333,
+        "max_ns": 255824041,
+        "samples": 11
+      },
+      "miss": {
+        "median_ns": 247407708,
+        "max_ns": 253661958,
+        "samples": 11
+      },
+      "note": {
+        "median_ns": 1707541,
+        "max_ns": 1888500,
+        "samples": 11
+      },
+      "open": {
+        "median_ns": 569833,
+        "max_ns": 616667,
+        "samples": 11
+      },
+      "open_and_search": {
+        "median_ns": 252314375,
+        "max_ns": 256411750,
+        "samples": 11
+      },
+      "render": {
+        "median_ns": 11673458,
+        "max_ns": 12056917,
+        "samples": 11
+      },
+      "repeat_render": {
+        "median_ns": 11634334,
+        "max_ns": 11945541,
+        "samples": 11
+      }
+    },
+    "candidate": {
+      "another_search": {
+        "median_ns": 14792,
+        "max_ns": 22458,
+        "samples": 11
+      },
+      "first_search": {
+        "median_ns": 2208500,
+        "max_ns": 3639125,
+        "samples": 11
+      },
+      "miss": {
+        "median_ns": 16833,
+        "max_ns": 26125,
+        "samples": 11
+      },
+      "note": {
+        "median_ns": 1706667,
+        "max_ns": 2152000,
+        "samples": 11
+      },
+      "open": {
+        "median_ns": 539541,
+        "max_ns": 855709,
+        "samples": 11
+      },
+      "open_and_search": {
+        "median_ns": 2737542,
+        "max_ns": 4497209,
+        "samples": 11
+      },
+      "render": {
+        "median_ns": 11597500,
+        "max_ns": 15852750,
+        "samples": 11
+      },
+      "repeat_render": {
+        "median_ns": 43000,
+        "max_ns": 57791,
+        "samples": 11
+      }
+    }
+  },
+  "1000": {
+    "input_sha256": "835b93a936215d42a9544ba2bc01e3d4fb4855a2acf414f6d368950c70eae162",
+    "dev9": {
+      "another_search": {
+        "median_ns": 4039521750,
+        "max_ns": 4251007416,
+        "samples": 11
+      },
+      "first_search": {
+        "median_ns": 4118734208,
+        "max_ns": 4717372750,
+        "samples": 11
+      },
+      "miss": {
+        "median_ns": 4056597750,
+        "max_ns": 4382015459,
+        "samples": 11
+      },
+      "note": {
+        "median_ns": 8105000,
+        "max_ns": 8403500,
+        "samples": 11
+      },
+      "open": {
+        "median_ns": 709209,
+        "max_ns": 1168833,
+        "samples": 11
+      },
+      "open_and_search": {
+        "median_ns": 4119423584,
+        "max_ns": 4718083042,
+        "samples": 11
+      },
+      "render": {
+        "median_ns": 13322333,
+        "max_ns": 13447917,
+        "samples": 11
+      },
+      "repeat_render": {
+        "median_ns": 13043542,
+        "max_ns": 13347708,
+        "samples": 11
+      }
+    },
+    "candidate": {
+      "another_search": {
+        "median_ns": 105917,
+        "max_ns": 112667,
+        "samples": 11
+      },
+      "first_search": {
+        "median_ns": 14440458,
+        "max_ns": 15329333,
+        "samples": 11
+      },
+      "miss": {
+        "median_ns": 138958,
+        "max_ns": 153625,
+        "samples": 11
+      },
+      "note": {
+        "median_ns": 8296208,
+        "max_ns": 8445833,
+        "samples": 11
+      },
+      "open": {
+        "median_ns": 671208,
+        "max_ns": 816041,
+        "samples": 11
+      },
+      "open_and_search": {
+        "median_ns": 15079791,
+        "max_ns": 16146750,
+        "samples": 11
+      },
+      "render": {
+        "median_ns": 13623875,
+        "max_ns": 14187333,
+        "samples": 11
+      },
+      "repeat_render": {
+        "median_ns": 35500,
+        "max_ns": 42459,
+        "samples": 11
+      }
+    }
+  },
+  "lan": {
+    "input_sha256": "3e3c166cc5bb208bc7e96f9e8a81aa31bf298b59f47969a0f8cb3f230b8e056d",
+    "dev9": {
+      "text-first": {
+        "samples": 3,
+        "median_ns": 6052750,
+        "p95_ns": 6459084
+      },
+      "render-first": {
+        "samples": 3,
+        "median_ns": 23940792,
+        "p95_ns": 23973916
+      },
+      "text-repeat": {
+        "samples": 30,
+        "median_ns": 5643583,
+        "p95_ns": 7624750
+      },
+      "render-repeat": {
+        "samples": 30,
+        "median_ns": 9700917,
+        "p95_ns": 30741708
+      },
+      "sync-unchanged": {
+        "samples": 12,
+        "median_ns": 46687417,
+        "p95_ns": 50024417
+      },
+      "edit-with-snapshot": {
+        "samples": 12,
+        "median_ns": 47952625,
+        "p95_ns": 51156458
+      }
+    },
+    "candidate": {
+      "text-first": {
+        "samples": 3,
+        "median_ns": 2554083,
+        "p95_ns": 3433041
+      },
+      "render-first": {
+        "samples": 3,
+        "median_ns": 9385666,
+        "p95_ns": 10557791
+      },
+      "text-repeat": {
+        "samples": 30,
+        "median_ns": 42,
+        "p95_ns": 875
+      },
+      "render-repeat": {
+        "samples": 30,
+        "median_ns": 333,
+        "p95_ns": 667
+      },
+      "sync-unchanged": {
+        "samples": 12,
+        "median_ns": 66000,
+        "p95_ns": 82333
+      },
+      "edit-with-snapshot": {
+        "samples": 12,
+        "median_ns": 5002917,
+        "p95_ns": 5039125
+      }
+    }
+  }
+}

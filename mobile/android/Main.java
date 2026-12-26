@@ -33,6 +33,7 @@ public class Main extends Activity {
   FrameLayout frame;
   JSONObject doc;
   volatile String active = "";
+  boolean fuzzySearch;
   String group = "", queued = "", title = "", query = "", part = "", invite = "", search = "";
   boolean dirty = false, merging = false, tools = false, savingOriginalFormat = false;
   volatile boolean canceled = false;
@@ -495,8 +496,13 @@ public class Main extends Activity {
     queued = id;
     merging = merge;
     Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
-    i.setType(merge || !id.isEmpty() && !catalog.get(id).optString(2).equals("input") ? "application/pdf"
-                                                                                      : "*/*");
+    if (!merge && id.equals("ocr")) {
+      i.setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,
+          new String[] {"application/pdf", "image/png", "image/jpeg"});
+    } else {
+      boolean pdfOnly = merge || !id.isEmpty() && !catalog.get(id).optString(2).equals("input");
+      i.setType(pdfOnly ? "application/pdf" : "*/*");
+    }
     startActivityForResult(i, 1);
   }
   interface Job {
@@ -553,6 +559,7 @@ public class Main extends Activity {
           if (retry != null)
             retry.run();
           String s = r.optString("error");
+          if (s.equals("FUZZY_QUERY_TOO_LONG")) s = "模糊查找最多支持 63 个字符";
           if (s.equals("PASSWORD_REQUIRED"))
             ask("打开密码", "密码", "", true, v -> { if(pending==null&&!recoveryKey.isEmpty()) recover(recoveryKey,v); else open(v); });
           else if (!s.equals("CANCELLED"))
@@ -635,6 +642,9 @@ public class Main extends Activity {
                 break;
               case "excel_pdf":
                 allowed = ".xlsx";
+                break;
+              case "ocr":
+                allowed = ".pdf .png .jpg .jpeg";
                 break;
               case "images_pdf":
                 allowed = ".png .jpg .jpeg";
@@ -799,6 +809,7 @@ public class Main extends Activity {
       case "png":
         op("png", this::publish);
         return;
+      case "ocr":
       case "to_docx":
       case "to_pptx":
       case "to_xlsx":
@@ -859,14 +870,16 @@ public class Main extends Activity {
         });
         return;
       case "text":
-        options("文档文字", new String[] {"全文查找", "提取本页文字"}, i -> {
-          if (i == 0)
-            ask("全文查找", "查找下一个匹配页", search, false, s -> {
-              boolean next = s.equals(search);
+        options("文档文字", new String[] {"全文查找", "模糊查找", "提取本页文字"}, i -> {
+          boolean fuzzy = i == 1;
+          if (i < 2)
+            ask(fuzzy ? "模糊查找" : "全文查找", fuzzy ? "允许少量错字，最多 63 个字符" : "查找下一个匹配页", search, false, s -> {
+              boolean next = s.equals(search) && fuzzy == fuzzySearch;
+              fuzzySearch = fuzzy;
               search = s;
               int start = (page + (next ? 1 : 0)) % doc.optInt("pages");
               execute(()
-                          -> send(obj("op", "find", "query", s, "page", start, "documentId",
+                          -> send(obj("op", "find", "query", s, "fuzzy", fuzzy, "page", start, "documentId",
                               doc.getString("documentId"), "revision", doc.getLong("revision"))),
                   r -> {
                     if (r.isNull("page"))

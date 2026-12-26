@@ -453,7 +453,13 @@ impl Workspace {
                 }
                 Ok(json!({"path":path}))
             }
-            "find" => match doc.find(local, page, q["backward"] == true, arg("query")?, cancel)? {
+            "find" => match doc.search(
+                local,
+                page,
+                q["backward"] == true,
+                &bpdf_core::search::Query::new(arg("query")?, q["fuzzy"] == true)?,
+                cancel,
+            )? {
                 Some((index, line)) => Ok(json!({"page":index,"match":line})),
                 None => Ok(json!({"page":null})),
             },

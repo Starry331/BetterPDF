@@ -44,6 +44,7 @@ struct Tool: Identifiable, Equatable {
     case "word_pdf": return ["docx"]
     case "ppt_pdf": return ["pptx"]
     case "excel_pdf": return ["xlsx"]
+    case "ocr": return ["pdf", "png", "jpg", "jpeg"]
     case "images_pdf": return ["png", "jpeg", "jpg"]
     case "caj_pdf": return ["caj", "hn", "nh"]
     case "epub_pdf": return ["epub"]
@@ -83,7 +84,7 @@ struct Tool: Identifiable, Equatable {
     Tool("file_pdf", "文件转 PDF", "doc.badge.arrow.up", .input, "支持 TXT、PDF、PNG、JPEG、EPUB、CAJ/HN 和现代 Office 文件。Office 按文字重排，请核对图表。"),
     Tool("file_images", "文件转图片", "photo", .input, "导出当前页 PNG。现代 Office 文件会按文字重排，请核对图表。"),
     Tool("compress", "压缩 PDF", "arrow.down.right.and.arrow.up.left", .optimize, "比较大小后再导出，原文件不变。"),
-    Tool("ocr", "文字识别 OCR", "text.viewfinder", .optimize, "在本机识别中英文，生成可搜索的 PDF。表单和批注将转为图像。"),
+    Tool("ocr", "文字识别 OCR", "text.viewfinder", .optimize, "识别 PDF、PNG 或 JPEG 中的中英文，生成可搜索的 PDF。表单和批注将转为图像。"),
     Tool("repair", "修复 PDF", "wrench.and.screwdriver", .optimize, "整理可恢复的文档结构。"),
     Tool("gray", "转黑白", "circle.lefthalf.filled", .optimize, "导出灰度位图，文字将无法选择。"),
     Tool("watermark", "添加水印", "drop", .protect, "给所有页面添加可单独移除的文字水印。"),
@@ -295,7 +296,7 @@ struct ToolOptions: View {
           ][level] ?? ""
         ).font(.footnote).foregroundStyle(.secondary)
       }
-      if tool.id.hasPrefix("to_") {
+      if tool.id == "ocr" || tool.id.hasPrefix("to_") {
         HStack {
           Text("扫描页识别").font(.subheadline)
           Spacer()

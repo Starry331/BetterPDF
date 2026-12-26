@@ -6,6 +6,8 @@
 
 [dev.10 开发预览与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10) · [逐项验证](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md) · [源码](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.10) · [iOS 签名说明](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/IOS.md) · [Android 构建](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/ANDROID.md)
 
+**开发中** · [图片文字识别、PDF 模糊查找和 dev.9 同机对比](docs/V1-CANDIDATE.md#简体中文)。上方下载链接仍为 dev.10。
+
 **dev.10 新增** · 恢复自动保存的 PDF 和 Office 修改，提取奇偶页，交错整理双面扫描件。手机全文搜索只需打开一次文件。局域网协作支持复用连接和断线重试。[查看实测和限制](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md)。
 
 手机端可新建 Word 和 Excel 文件，点按空白单元格录入数据，设置段落与表格格式，修改 PDF 独立横排文字行和图片。表格中可搜索 `@A1` 或 `@A1:C8`。移动端请导出副本后再退出。旧版 Office 文件请用桌面版打开。

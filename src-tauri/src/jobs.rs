@@ -18,7 +18,7 @@ fn compression_dpi(name:&str)->Option<u32>{
 }
 pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
  if !TOOLS.contains(&tool){return Err("Unknown tool".into())}if inputs.is_empty(){return Err("Choose at least one file".into())}if inputs.len()>20000{return Err("Too many input files".into())}
- let formats:&[&str]=match tool{"word_pdf"=>&["doc","docx"],"ppt_pdf"=>&["ppt","pptx"],"excel_pdf"=>&["xls","xlsx"],"images_pdf"=>&["png","jpg","jpeg","tif","tiff","bmp","webp"],"epub_pdf"=>&["epub"],"caj_pdf"=>&["caj","nh"],"file_pdf"|"file_images"=>&["pdf","doc","docx","ppt","pptx","xls","xlsx","png","jpg","jpeg","tif","tiff","bmp","webp","txt","md","html","htm","epub","caj","nh"],_=>&["pdf"]};
+ let formats:&[&str]=match tool{"ocr"=>&["pdf","png","jpg","jpeg"],"word_pdf"=>&["doc","docx"],"ppt_pdf"=>&["ppt","pptx"],"excel_pdf"=>&["xls","xlsx"],"images_pdf"=>&["png","jpg","jpeg","tif","tiff","bmp","webp"],"epub_pdf"=>&["epub"],"caj_pdf"=>&["caj","nh"],"file_pdf"|"file_images"=>&["pdf","doc","docx","ppt","pptx","xls","xlsx","png","jpg","jpeg","tif","tiff","bmp","webp","txt","md","html","htm","epub","caj","nh"],_=>&["pdf"]};
  for p in inputs{if !p.is_file(){return Err("An input file is missing".into())}if !formats.contains(&ext(p).as_str()){return Err(format!("Unsupported input format for {tool}: {}",ext(p)))}}
  if tool=="merge"&&inputs.len()<2{return Err("Choose at least two PDF files".into())}
  if tool=="delete"&&matches!(str_opt(options,"pages","").trim(),""|"all"){return Err("Select at least one page".into())}
@@ -307,6 +307,15 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
  "to_images"=>{export_images(engine,input,output,options,cancel,progress)?;},
  "file_images"=>{let converted=temp.join("converted.pdf");warnings.extend(convert_pdf(engine,input,&converted,temp,options,cancel)?);export_images(engine,&converted,output,options,cancel,progress)?;},
  "ocr"=>{
+  // Keep decoding inside the isolated image worker. Limit the intermediate
+  // page size exactly as Images to PDF does, even for high-resolution photos.
+  let converted = temp.join("ocr-source.pdf");
+  let (input, password) = if ext(input) == "pdf" {
+      (input, password)
+  } else {
+      engine.request(json!({"action":"images_pdf","inputs":[input],"output":converted}),cancel)?;
+      (&converted, "")
+  };
   let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;
   let lang=str_opt(options,"language","chi_sim+chi_tra+eng");if !["chi_sim+chi_tra+eng","chi_sim+eng","chi_tra+eng","eng"].contains(&lang){return Err("Unsupported OCR language".into())}
   let dpi=options["dpi"].as_f64().unwrap_or(200.);if !(72.0..=288.0).contains(&dpi){return Err("OCR resolution must be 72–288 DPI".into())}

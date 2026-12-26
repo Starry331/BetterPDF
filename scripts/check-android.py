@@ -15,7 +15,7 @@ if not re.fullmatch(r'emulator-\d+',args.serial):
     sys.exit('Use a dedicated emulator with only synthetic documents')
 base=root/'work/android'
 tools=root/'src-tauri/resources/runtime/bin'
-apk=base/'app/BPDF-dev.10-android-arm64.apk'
+apk=base/'app/BPDF-1.0.0-rc.1-android-arm64.apk'
 out=base/'evidence'
 out.mkdir(exist_ok=True)
 (out/'results.json').unlink(missing_ok=True)
@@ -48,8 +48,10 @@ with zipfile.ZipFile(apk) as z:
     expected={i[0] for i in json.loads(z.read('assets/tools.json'))}
     assert len(expected)==37 and expected==set(passed)
 assert 'menu=37' in log and 'verified=37' in log and 'INSTRUMENTATION_CODE: -1' in log
-for name in ['odd.pdf','even.pdf','duplex.pdf','reverse.pdf','recovered.pdf','pdfa.pdf','ocr.pdf','created.docx','created.xlsx']+['scan.'+ext for ext in ('txt','md','docx','pptx','xlsx','epub')]:
+for name in ['png-ocr.pdf','jpg-ocr.pdf','auto-ocr.pdf','Hans-ocr.pdf','Hant-ocr.pdf','Hans.docx','Hant.docx','odd.pdf','even.pdf','duplex.pdf','reverse.pdf','recovered.pdf','pdfa.pdf','ocr.pdf','created.docx','created.xlsx']+['scan.'+ext for ext in ('txt','md','docx','pptx','xlsx','epub')]:
     (out/name).write_bytes(base64.b64decode(''.join(samples[name]),validate=True))
+from ocr_checks import verify_ocr
+verify_ocr(out, tools, run)
 for name,expected in [('odd',[1,3]),('even',[2]),('duplex',[1,3,2]),('reverse',[3,2,1])]:
     path=out/(name+'.pdf')
     assert int(run(tools/'qpdf','--show-npages',path))==len(expected)

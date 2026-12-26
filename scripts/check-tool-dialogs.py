@@ -51,9 +51,11 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
             assert(choices[2].getAttribute('aria-pressed')==='true','default size');
             for(const c of choices){c.click();await wait(30);assert(c.getAttribute('aria-pressed')==='true'&&all('.sizes [aria-pressed=true]').length===1,'choice');}
           }
-          const ocr=all('.tool-options select').find(s=>['Automatic','自动'].includes(s.options[0]?.textContent));
+          const ocr=all('.tool-options select').find(s=>s.options[0]?.value==='chi_sim+chi_tra+eng');
           if(ocr){
-            assert(ocr.options.length===4 && ocr.selectedIndex===0,'OCR default');
+            assert(ocr.selectedIndex===0,'OCR default');
+            assert(Array.from(ocr.options, option=>option.value).join(',')===
+              'chi_sim+chi_tra+eng,chi_sim+eng,chi_tra+eng,eng','OCR models');
             for(const i of [1,2,3,0]){
               ocr.selectedIndex=i;
               ocr.dispatchEvent(new Event('change',{bubbles:true}));
@@ -66,7 +68,7 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
           assert(box.scrollWidth<=box.clientWidth+1,'overflow '+h);
           all('.tool-dialog header button')[0].click();await wait(220);
         }
-        assert(recognized===6,'ocr count '+recognized);
+        assert(recognized===7,'ocr count '+recognized);
         compress.click();await wait(250);
         document.body.dataset.result='ok-'+lang+'-'+cards.length+'-'+recognized;
       }catch(e){document.body.dataset.result='error-'+e.message}
@@ -89,7 +91,7 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
                 f'http://127.0.0.1:{www.server_port}/?{lang}'
             ], capture_output=True, timeout=60, encoding='utf-8', errors='replace')
             msg = p.stdout.partition('data-result="')[2].partition('"')[0][:120]
-            if p.returncode or msg != f'ok-{lang}-34-6':
+            if p.returncode or msg != f'ok-{lang}-34-7':
                 raise SystemExit(f'{lang} dialog test failed ({p.returncode}) {msg or "no result"}')
             print(msg, flush=True)
         www.shutdown()

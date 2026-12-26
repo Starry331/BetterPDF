@@ -21,7 +21,9 @@ if qa:
     src=src/'checks'
     for f in (root/'work/mobile-build/fixtures').glob('bpdf-ui-*'):
         assets(f,out/'assets'/f.name[8:])
-    if not (out/'assets/sample.pdf').exists():sys.exit('Prepare mobile fixtures first')
+    for name in ('sample.pdf', 'sample.jpg', 'sample.png', 'Hans.pdf', 'Hant.pdf'):
+        if not (out / 'assets' / name).is_file():
+            sys.exit(f'Missing QA fixture {name}. Run scripts/ios-simulator.py --ui first.')
 else:
     assets(root/'src-tauri/icons/icon.png',out/'res/drawable-nodpi/brand.png')
     run(bt/'aapt2','compile','--dir',out/'res','-o',out/'res.zip')
@@ -45,7 +47,7 @@ os.umask(0o077)
 if not key.exists():
     if not password.exists():password.write_text(secrets.token_hex(28))
     run('keytool','-genkeypair','-alias','preview','-keystore',key,'-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=BPDF Development Preview','-storepass:file',password)
-apk=out/('checks.apk' if qa else 'BPDF-dev.10-android-arm64.apk')
+apk=out/('checks.apk' if qa else 'BPDF-1.0.0-rc.1-android-arm64.apk')
 run(bt/'apksigner','sign','--ks',key,'--ks-pass','file:'+str(password),'--out',apk,out/'aligned.apk')
 run(bt/'apksigner','verify','--verbose',apk)
 print(apk)

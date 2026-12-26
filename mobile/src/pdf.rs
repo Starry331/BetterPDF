@@ -1,4 +1,5 @@
 //! A document owns private versions. Never write to the selected file.
+mod search;
 use bpdf_core::{cancelled, Cancel};
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -11,16 +12,6 @@ use std::{
 use tempfile::{Builder, TempDir, TempPath};
 
 unsafe extern "C" {
-    fn bpdf_scan_text(
-        path: *const c_char,
-        password: *const c_char,
-        start: i32,
-        direction: i32,
-        limit: i32,
-        stop: *const std::sync::atomic::AtomicBool,
-        data: *mut std::ffi::c_void,
-        visit: unsafe extern "C" fn(*mut std::ffi::c_void, i32, *const u8, usize) -> i32,
-    ) -> i32;
     fn bpdf_page_op(
         input: *const c_char,
         password: *const c_char,
@@ -144,7 +135,7 @@ fn temporary(dir: &Path, suffix: &str) -> Result<TempPath, String> {
 use bpdf_core::cache::Recent;
 struct State {
     journal: Option<(std::path::PathBuf, String)>,
-    text: Recent<u32, String>,
+    text: search::PageText,
     rendered: Recent<(u32, u32), Vec<u8>>,
     file: Arc<TempPath>,
     revision: u64,
@@ -179,7 +170,7 @@ impl Document {
             password,
             state: Mutex::new(State {
                 journal: None,
-                text: Recent::new(4 << 20, 1024),
+                text: search::PageText::default(),
                 rendered: Recent::new(16 << 20, 6),
                 file: Arc::new(file),
                 revision: 0,
@@ -255,80 +246,15 @@ impl Document {
         state.rendered.put(key, data.clone(), data.len());
         Ok(data)
     }
-    /// Search wraps once. A cold scan keeps one document open and feeds the
-    /// same bounded cache used by text selection and subsequent searches.
-    pub fn find(
-        &self,
-        revision: u64,
-        start: u32,
-        backward: bool,
-        query: &str,
-        cancel: &Cancel,
-    ) -> Result<Option<(u32, String)>, String> {
-        cancelled(cancel)?;
-        let file = self.pin(revision, start)?;
-        let count = self.info().1;
-        let query = query.trim().to_lowercase();
-        if query.is_empty() || query.len() > 1024 {
-            return Err("Enter a search term".into());
-        }
-        let mut scan = Search {
-            document: self,
-            revision,
-            query: &query,
-            found: None,
-        };
-        for delta in 0..count {
-            cancelled(cancel)?;
-            let page = if backward {
-                (start + count - delta) % count
-            } else {
-                (start + delta) % count
-            };
-            let cached = {
-                let mut state = self.state.lock();
-                if state.revision != revision {
-                    return Err("Document changed".into());
-                }
-                state.text.get(&page)
-            };
-            if let Some(text) = cached {
-                if scan.match_line(page, &text) {
-                    break;
-                }
-                continue;
-            }
-            let input = path(&file)?;
-            let result = unsafe {
-                bpdf_scan_text(
-                    input.as_ptr(),
-                    self.password.as_ptr(),
-                    page as i32,
-                    if backward { -1 } else { 1 },
-                    (count - delta) as i32,
-                    Arc::as_ptr(cancel),
-                    (&mut scan as *mut Search<'_>).cast(),
-                    visit_text,
-                )
-            };
-            cancelled(cancel)?;
-            if result != 0 {
-                return Err("Cannot read PDF text".into());
-            }
-            break;
-        }
-        self.pin(revision, start)?;
-        Ok(scan.found)
-    }
     pub fn text(&self, revision: u64, page: u32, cancel: &Cancel) -> Result<String, String> {
         cancelled(cancel)?;
         let file = self.pin(revision, page)?;
         let key = page;
         {
-            let mut state = self.state.lock();
+            let state = self.state.lock();
             if state.revision == revision {
                 if let Some(data) = state.text.get(&key) {
-                    return Ok(data);
+                    return Ok(data.to_string());
                 }
             }
         }
@@ -351,7 +277,7 @@ impl Document {
         if state.revision != revision {
             return Err("Document changed".into());
         }
-        state.text.put(key, data.clone(), data.len());
+        state.text.put(key, Arc::from(data.as_str()));
         Ok(data)
     }
     fn transformed(
@@ -464,6 +390,10 @@ impl Document {
         cancelled(cancel)?;
         self.pin(rev, page)?;
         let (op, arg, xy) = match kind {
+            "ocr" if self.password.as_bytes().is_empty() => {
+                let models = crate::export::scan::models(q["language"].as_str().unwrap_or("auto"))?;
+                (Op::Searchable, models.to_owned(), [0.; 2])
+            }
             "resize" => {
                 let size = match q["size"].as_str() {
                     Some("A4") => [595., 842.],
@@ -1002,52 +932,4 @@ pub(crate) fn repair(src: &Path, dest: &Path) -> Result<(), String> {
         None,
     )
     .map(|_| ())
-}
-
-struct Search<'a> {
-    document: &'a Document,
-    revision: u64,
-    query: &'a str,
-    found: Option<(u32, String)>,
-}
-impl Search<'_> {
-    fn match_line(&mut self, page: u32, text: &str) -> bool {
-        // Common negative pages can skip line splitting entirely.
-        if !text.to_lowercase().contains(self.query) {
-            return false;
-        }
-        if let Some(line) = text.lines().find(|s| s.to_lowercase().contains(self.query)) {
-            self.found = Some((page, line.chars().take(320).collect()));
-            return true;
-        }
-        false
-    }
-}
-// Called synchronously and never retained by bpdf_scan_text.
-unsafe extern "C" fn visit_text(
-    data: *mut std::ffi::c_void,
-    index: i32,
-    bytes: *const u8,
-    len: usize,
-) -> i32 {
-    if data.is_null() || index < 0 || len > 4 * 1024 * 1024 || (len != 0 && bytes.is_null()) {
-        return -1;
-    }
-    let scan = &mut *data.cast::<Search<'_>>();
-    let bytes = if len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(bytes, len)
-    };
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return -1;
-    };
-    let page = index as u32;
-    let matched = scan.match_line(page, text);
-    let mut state = scan.document.state.lock();
-    if state.revision != scan.revision {
-        return -1;
-    }
-    state.text.put(page, text.to_owned(), len);
-    matched as i32
 }

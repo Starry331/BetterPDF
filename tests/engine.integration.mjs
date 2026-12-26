@@ -278,6 +278,24 @@ for(const quality of ['light','fine','print','standard','balanced','compact','sc
  assert(result.data[1]?.some(warning=>warning.includes('Lossy'))||result.data.warnings?.some(warning=>warning.includes('Lossy')));
 });
 test('repair',()=>assert.equal(info(job('repair',[sample]).output).pages,3));
+test('OCR accepts a standalone image and preserves the original',()=>{
+ const original=readFileSync(png);
+ const {output}=job('ocr',[png],{dpi:144,language:'eng',autoRotate:false});
+ assert.equal(info(output).pages,1);
+ assert(page(output).lines.some(line=>line.text.includes('Notebook')));
+ assert.deepEqual(readFileSync(png),original);
+ const bad=join(run,'bad-ocr.png');
+ writeFileSync(bad,'not an image');
+ assert.throws(()=>job('ocr',[bad],{language:'eng'}));
+});
+test('OCR reads JPEG text without an existing PDF layer',()=>{
+ const jpeg=join(run,'recognize.jpg');
+ const js=join(run,'jpeg.js');
+ writeFileSync(js,"new Image(scriptArgs[0]).toPixmap().saveAsJPEG(scriptArgs[1],95);");
+ assert.equal(spawnSync(mutool,['run',js,png,jpeg]).status,0);
+ const {output}=job('ocr',[jpeg],{dpi:144,language:'eng',autoRotate:false});
+ assert(page(output).lines.some(line=>line.text.includes('Notebook')));
+});
 test('OCR with bundled English model',()=>{const r=job('ocr',[simple],{dpi:144,language:'eng'});assert.equal(info(r.output).pages,3);assert(page(r.output).lines.some(l=>l.text.toLowerCase().includes('bpdf')));});
 test('OCR corrects a rotated scanned page',()=>{const rotated=join(run,'orientation.pdf');assert.equal(spawnSync(mutool,['run',join(root,'tests/orientation-fixture.js'),rotated]).status,0);assert(info(rotated).bounds[0][2]>info(rotated).bounds[0][3]);const r=job('ocr',[rotated],{dpi:144,language:'eng',autoRotate:true});const b=info(r.output).bounds[0];assert(b[2]<b[3],'Corrected output should be portrait');assert(page(r.output).lines.some(l=>l.text.includes('document')));});
 for(const [label,language,text,phrase] of [['Simplified Chinese','chi_sim+eng','中文文字识别测试\n本地处理保护文档内容\n阅读编辑转换提高工作效率','中文文字识别'],['Traditional Chinese','chi_tra+eng','繁體中文文字識別測試\n本地處理保護文件內容\n閱讀編輯轉換提高工作效率','繁體中文']])test('OCR '+label+' scanned page',()=>{const edited=join(run,language+'-source.pdf');request({action:'edit',input:simple,output:edited,edit:{kind:'text',insert:true,page:0,rect:[50,150,550,320],size:24,font:language.startsWith('chi_tra')?'zh-Hant':'zh-Hans',text}});const scan=job('rasterize',[edited],{pages:'1',dpi:200}).output;assert.equal(page(scan).lines.length,0);const result=job('ocr',[scan],{dpi:200,language,autoRotate:false}).output;const recognized=page(result).lines.map(l=>l.text).join('').replace(/\s/g,'');assert(recognized.includes(phrase),recognized);

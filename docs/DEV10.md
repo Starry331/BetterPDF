@@ -33,7 +33,7 @@ python3 scripts/large-stress-fixture.py
 export BPDF_MUPDF_ROOT="$PWD/work/mobile-build/mupdf-1.28.6-source"
 export BPDF_MUPDF_LIB="$BPDF_MUPDF_ROOT/build/host-ocr"
 export TESSDATA_PREFIX="$PWD/src-tauri/resources/runtime/tessdata"
-cargo test --locked --release --manifest-path mobile/Cargo.toml --test performance -- --ignored --nocapture --test-threads=1
+cargo test --locked --release --manifest-path mobile/Cargo.toml --test performance --test lan_benchmark -- --ignored --nocapture --test-threads=1
 cargo test --locked --manifest-path src-tauri/Cargo.toml --bin bpdf lan_roundtrip -- --ignored
 ```
 

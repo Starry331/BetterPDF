@@ -121,11 +121,8 @@ def inspect(folder):
     run(tools/'qpdf','--check',folder/'ocr.pdf')
     assert 'Notebook' in run(tools/'mutool','draw','-F','txt',folder/'ocr.pdf')
     import xml.etree.ElementTree as ET
-    for script,expected in [('Hans','中文文字识别测试'),('Hant','繁體中文文字識別測試')]:
-        with zipfile.ZipFile(folder/(script+'.docx')) as book:
-            text=''.join(ET.fromstring(book.read('word/document.xml')).itertext())
-            assert expected in text,(script,text)
-        print('Mobile OCR to DOCX passed',script)
+    from ocr_checks import verify_ocr
+    verify_ocr(folder, tools, run)
     for case in ('mixed','photo','scanned'):
         for fmt in ('docx','pptx','xlsx','md','txt','epub'):
             if case=='photo' and fmt in ('xlsx','txt'):continue
@@ -264,9 +261,9 @@ doc.save(scriptArgs[1],'decompress');""")
                 if options.ui:
                     fixtures=out/'fixtures'
                     fixtures.mkdir(exist_ok=True)
-                    for src in ['sample.pdf','sample.caj','to_txt.txt','to_epub.epub','chart.png','to_docx.docx','to_pptx.pptx','to_xlsx.xlsx']:
+                    for src in ['sample.pdf','sample.caj','to_txt.txt','to_epub.epub','chart.png','chart.jpg','to_docx.docx','to_pptx.pptx','to_xlsx.xlsx']:
                         shutil.copyfile(folder/src,fixtures/('bpdf-ui-sample'+Path(src).suffix))
-                    for name in ['scan','watermark','scanned']:
+                    for name in ['scan','watermark','scanned','Hans','Hant']:
                         shutil.copyfile(folder/(name+'.pdf'),fixtures/('bpdf-ui-'+name+'.pdf'))
                 report={'simulator':'iPhone 17 Pro','checks':json.loads((folder/'passed.json').read_text()),
                         'independent_output_checks':True,'original_unchanged':True}

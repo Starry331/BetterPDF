@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod document_search;
 mod recovery;mod printing;use bpdf_core::{scheduler,operations};mod images;mod lan_control;mod office;mod native_icon;mod native_menu;mod collaboration;mod engine;mod documents;mod jobs;mod export;mod caj;
 use engine::{Engine,Cancel,fresh_cancel};
 use documents::{Session,SessionView};
@@ -52,14 +53,23 @@ async fn open_document(state:State<'_,AppState>,path:String,password:String)->Re
  if let Ok(bytes)=serde_json::to_vec(&data){d.lock().remember(s.view.revision,key,bytes);}
  Ok(data)}).await
 }
-#[tauri::command]async fn search_document(state:State<'_,AppState>,id:String,query:String,revision:Option<u64>,request_id:Option<String>)->Result<Value,String>{
- if query.is_empty()||query.len()>1000{return Err("Enter a search phrase".into())}
- let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();
- let scheduler=state.scheduler.clone();blocking(move||{let _permit=scheduler.acquire(scheduler::Lane::Text,false,&operation.cancel)?;let key=json!(["search",query]).to_string();
- if let Some(bytes)=d.lock().cached(revision,&key){operation.check()?;return serde_json::from_slice(&bytes).map_err(|_|"Invalid cached page".into())}
- let s=d.lock().snapshot(revision)?;let data=engine.request(json!({"action":"search","input":s.path,"password":s.password,"query":query}),&operation.cancel)?;operation.check()?;
- if let Ok(bytes)=serde_json::to_vec(&data){d.lock().remember(s.view.revision,key,bytes);}
- Ok(data)}).await
+#[tauri::command]
+async fn search_document(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+    fuzzy: Option<bool>,
+    revision: Option<u64>,
+    request_id: Option<String>,
+) -> Result<Value, String> {
+    let session = doc(&state, &id)?;
+    let operation = state.operations.begin(&id, request_id)?;
+    let engine = state.engine.clone();
+    let scheduler = state.scheduler.clone();
+    blocking(move || {
+        let _permit = scheduler.acquire(scheduler::Lane::Text, false, &operation.cancel)?;
+        document_search::run(&engine, &session, &operation, revision, &query, fuzzy.unwrap_or(false))
+    }).await
 }
 #[tauri::command]async fn preview_edit(state:State<'_,AppState>,id:String,edit:Value,revision:u64,request_id:Option<String>)->Result<String,String>{
  let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();

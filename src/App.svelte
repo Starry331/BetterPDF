@@ -6,23 +6,24 @@
  import {motion,surfaceTransition} from './lib/motion';
  import {pinchZoom,sidebarWidth} from './lib/reader-interactions';
  import {shortcut} from './lib/shortcuts';
+ import SearchPanel from './lib/SearchPanel.svelte';
  import Bookmarks from './lib/Bookmarks.svelte';
  import {visit,retrace,type Navigation} from './lib/reading-state';
  import OfficeEditor from './lib/OfficeEditor.svelte';
  import {TaskHistory,terminal} from './lib/task-state';
  import {WorkQueue} from './lib/work-queue';
- import {api,native} from './lib/api';import {tools,groups,toolById} from './lib/catalog';import type {DocumentSession,Task,Tool,Language,Outline} from './lib/types';import ThumbnailPages from './lib/ThumbnailPages.svelte';import ReaderPages from './lib/ReaderPages.svelte';import ToolDialog from './lib/ToolDialog.svelte';import CollaborationDialog from './lib/CollaborationDialog.svelte';
+ import {api,native} from './lib/api';import {tools,groups,toolById} from './lib/catalog';import type {DocumentSession,Task,Tool,Language,Outline,SearchHit} from './lib/types';import ThumbnailPages from './lib/ThumbnailPages.svelte';import ReaderPages from './lib/ReaderPages.svelte';import ToolDialog from './lib/ToolDialog.svelte';import CollaborationDialog from './lib/CollaborationDialog.svelte';
  const isMac=/Mac/.test(navigator.platform);
  const readSetting=(key:string,fallback:string)=>{try{return localStorage.getItem(key)||fallback;}catch{return fallback;}};
  let lang=$state<Language>(readSetting('bpdf-language','zh')as Language);let theme=$state(readSetting('bpdf-theme','system'));const t=(zh:string,en:string)=>lang==='zh'?zh:en;
  function officePending(d:any){return !!d&&(d.text!==d.item.text||Object.keys(d.style||{}).length>0||d.kind!==(['number','formula'].includes(d.item.kind)?d.item.kind:'text'));}
  let navigation=$state<Record<string,Navigation>>({});
- let searchGeneration=0;let searched=$state(false);
+ let fuzzy=$state(false);let searchGeneration=0;let searched=$state(false);
  let showShortcuts=$state(false);let searchIndex=$state(-1);
  let officeDrafts=$state<Record<string,any>>({});
  let collaborationDraft=$state({address:'',code:'',initialized:false});let showCollaboration=$state(false);let rooms=$state<Record<string,{role:string;invitation?:string;error?:string;lastSync?:number;failures?:number;nextRetry?:number;syncing?:boolean}>>({});const syncQueue=new WorkQueue(2);const roomSyncs=new Set<string>();let drafts=$state<Record<string,string>>({});let githubUrl=$state((readSetting('bpdf-github','')||'https://github.com/Starry331/BetterPDF'));let section=$state('home');let docs=$state<DocumentSession[]>([]);let activeId=$state('');const active=$derived(docs.find(d=>d.id===activeId));
  let taskList=$state<Task[]>([]);let selectedTool=$state<Tool|null>(null);let toolDialog=$state<ReturnType<typeof ToolDialog>>();let toolInputs=$state<string[]>([]);let toolPages=$state('');let query=$state('');let category=$state('all');let showSettings=$state(false);let toast=$state('');let opening=$state(false);let caps=$state<Record<string,boolean>>({});let dropActive=$state(false);
- let editTools=$state(false);let sidebar=$state(true);let sideTab=$state('pages');let page=$state(0);let scale=$state(.9);let view=$state('continuous');let mode=$state('read');let searchQuery=$state('');let hits=$state<{page:number;quads:number[][]}[]>([]);let searching=$state(false);let editor=$state<Record<string,any>|null>(null);let editing=$state(false);let passwordPath=$state('');let password=$state('');let passwordError=$state('');
+ let editTools=$state(false);let sidebar=$state(true);let sideTab=$state('pages');let page=$state(0);let scale=$state(.9);let view=$state('continuous');let mode=$state('read');let searchQuery=$state('');let hits=$state<SearchHit[]>([]);let searching=$state(false);let editor=$state<Record<string,any>|null>(null);let editing=$state(false);let passwordPath=$state('');let password=$state('');let passwordError=$state('');
  let fullscreen=$state(false),fullscreenBusy=$state(false),sidebarBeforeFullscreen=true;
  let paneWidth=$state(sidebarWidth(Number(readSetting('bpdf-pane-width','185')),window.innerWidth));
  function resizedWidth(n:number){paneWidth=sidebarWidth(n,window.innerWidth);try{localStorage.setItem('bpdf-pane-width',String(paneWidth));}catch{}}
@@ -38,7 +39,7 @@
  const toolIcon=(id:string)=>({merge:Merge,split:Scissors,rotate:RotateCw,compress:Minimize2,ocr:ScanText,to_docx:FileText,images_pdf:Image}[id]||FileText);
  const toolColor=(id:string)=>groups.find(g=>g.id===toolById(id)?.group)?.color||'blue';
  $effect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('bpdf-theme',theme);localStorage.setItem('bpdf-language',lang);}catch{}document.documentElement.lang=lang==='zh'?'zh-CN':'en';});
- $effect(()=>{const identity=active?.id,revision=active?.revision,query=searchQuery;untrack(()=>{searchGeneration++;searched=false;searching=false;hits=[];searchIndex=-1;});return()=>{if(identity)api.cancelSearch(identity);};});
+ $effect(()=>{const identity=active?.id,revision=active?.revision,query=searchQuery,mode=fuzzy;untrack(()=>{searchGeneration++;searched=false;searching=false;hits=[];searchIndex=-1;});return()=>{if(identity)api.cancelSearch(identity);};});
  function notify(s:string){toast=s;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast='',6500);}
  function remember(d:DocumentSession){recent=[{path:d.path,name:d.name,date:new Date().toISOString()},...recent.filter(r=>r.path!==d.path)].slice(0,12);try{localStorage.setItem('bpdf-recent',JSON.stringify(recent));}catch{}}
  async function openPaths(paths:string[],pw=''){opening=true;for(const path of paths){try{const existing=docs.find(d=>d.path===path);if(existing){switchDoc(existing.id);continue;}const d=await api.open(path,pw);flushPosition();docs=[...docs,d];activeId=d.id;editor=null;hits=[];searchIndex=-1;mode='read';page=Number(readSetting('bpdf-page:'+d.path,'0'));page=Math.min(Math.max(page,0),d.pages-1);section='reader';remember(d);passwordPath='';password='';await tick();if(page)go(page);}catch(e){if(String(e).includes('PASSWORD_REQUIRED')){passwordPath=path;passwordError=pw?t('密码不正确，请重试。','Incorrect password. Try again.'):'';password='';}else notify(String(e));}}opening=false;}
@@ -114,7 +115,37 @@
   go(hits[searchIndex].page);
   tick().then(()=>document.querySelector('.search-result[aria-current="true"]')?.scrollIntoView({block:'nearest'}));
  }
- async function doSearch(){if(!active||!searchQuery.trim()||searching)return;if(searched&&hits.length){selectHit(searchIndex+1);return;}const id=active.id,revision=active.revision,query=searchQuery,generation=++searchGeneration;searching=true;const current=()=>generation===searchGeneration&&active?.id===id&&active?.revision===revision&&searchQuery===query;try{const result=await api.search(id,query,revision);if(!current())return;hits=result;searched=true;selectHit(0);}catch(e){if(current())notify(String(e));}finally{if(generation===searchGeneration)searching=false;}}
+ function stopSearch() {
+   searchGeneration++;
+   searching=false;
+   if(active) void api.cancelSearch(active.id);
+ }
+
+ async function doSearch() {
+   if (!active || !searchQuery.trim() || searching) return;
+   if (searched && hits.length) {
+     selectHit(searchIndex + 1);
+     return;
+   }
+   const {id, revision}=active;
+   const query=searchQuery, approximate=fuzzy, generation=++searchGeneration;
+   const current=()=>generation===searchGeneration && active?.id===id &&
+     active?.revision===revision && searchQuery===query && approximate===fuzzy;
+   searching=true;
+   try {
+     const result=await api.search(id, query, revision, approximate);
+     if (!current()) return;
+     hits=result;
+     searched=true;
+     selectHit(0);
+   } catch(e) {
+     if (current()) notify(String(e).includes('FUZZY_QUERY_TOO_LONG')
+       ? t('模糊查找最多支持 63 个字符','Fuzzy search supports up to 63 characters')
+       : String(e));
+   } finally {
+     if (generation===searchGeneration) searching=false;
+   }
+ }
  function flattenOutline(items:any[],depth=0):{title:string;page:number;depth:number}[]{return items.flatMap(x=>[{title:x.title,page:typeof x.page==='number'?x.page:typeof x.page?.page==='number'?x.page.page:0,depth},...flattenOutline(x.down||x.children||[],depth+1)]);}
  async function print(){if(!active)return;try{await api.print(active.id);notify(t('已打开系统 PDF 预览，请在预览中选择打印。','Opened the system PDF preview. Choose Print there.'));}catch(e){notify(String(e));}}
  let editPreview=$state(''),previewing=$state(false);
@@ -279,7 +310,10 @@
    {:else if section==='reader'&&active}
     <div class="reader-shell"><div class="document-tabs" data-tauri-drag-region>{#each docs as doc}<div class:current={doc.id===activeId} class="document-tab"><button onclick={()=>switchDoc(doc.id)}><FileText size={15}/><span>{doc.name}</span>{#if doc.dirty}<b class="dirty-dot"></b>{/if}</button><button title={t('关闭文档','Close document')} onclick={()=>closeDoc(doc.id)}><X size={13}/></button></div>{/each}<button class="icon-button" title={t('打开文档','Open document')} onclick={choosePDF}><Plus size={17}/></button></div>
      <div class="reader-content">
-      {#if sidebar}<aside class="document-sidebar" style:width="{paneWidth}px" style:min-width="{paneWidth}px" in:surfaceTransition={{kind:'panel'}} out:surfaceTransition={{kind:'panel',exit:true}}><div class="side-tabs"><button class:chosen={sideTab==='pages'} title={t('页面','Pages')} onclick={()=>sideTab='pages'}><Layers size={17}/></button><button class:chosen={sideTab==='outline'} title={t('目录','Outline')} onclick={()=>sideTab='outline'}><List size={17}/></button><button class:chosen={sideTab==='bookmarks'} title={t('本地书签','Local bookmarks')} onclick={()=>sideTab='bookmarks'}><Bookmark size={17}/></button><button class:chosen={sideTab==='search'} title={t('搜索','Search')} onclick={()=>sideTab='search'}><Search size={17}/></button></div><div class="side-scroll" use:motion={{key:sideTab,kind:'panel'}}>{#if sideTab==='pages'}{#key active.id}<ThumbnailPages doc={active} width={paneWidth-42} {page} onselect={go}/>{/key}{:else if sideTab==='outline'}{#each flattenOutline(active.outline) as item}<button class="outline-item" style:padding-left="{14+item.depth*12}px" onclick={()=>go(item.page)}>{item.title}</button>{:else}<p class="side-empty">{t('文档没有目录','No document outline')}</p>{/each}{:else if sideTab==='bookmarks'}{#key active.id}<Bookmarks path={active.path} pages={active.pages} {page} {lang} onselect={go} onerror={notify}/>{/key}{:else}<form class="doc-search" onsubmit={e=>{e.preventDefault();doSearch();}}><input type="search" aria-label={t('查找文字','Find text')} onkeydown={e=>{if(e.key==='Escape'&&searchQuery){e.preventDefault();e.stopPropagation();searchQuery='';return;}if(e.key==='Enter'&&e.shiftKey&&!e.isComposing&&hits.length){e.preventDefault();selectHit(searchIndex-1);}}} bind:value={searchQuery} placeholder={t('查找文字…','Find text…')}/>{#if searching}<button type="button" class="icon-button" aria-label={t('停止搜索','Stop searching')} onclick={()=>{searchGeneration++;searching=false;if(active)void api.cancelSearch(active.id);}}><X size={16}/></button>{:else}<button class="icon-button" aria-label={t('查找','Find')} type="submit"><Search size={16}/></button>{/if}</form>{#if searching}<div class="side-empty"><span class="spinner"></span></div>{/if}{#if searched}<div class="search-summary"><span aria-live="polite">{hits.length ? (searchIndex+1)+' / '+hits.length : t('未找到匹配文字','No matches')}</span>{#if hits.length>1}<button class="icon-button" aria-label={t('上一个结果','Previous match')} onclick={()=>selectHit(searchIndex-1)}><ChevronLeft size={16}/></button><button class="icon-button" aria-label={t('下一个结果','Next match')} onclick={()=>selectHit(searchIndex+1)}><ChevronRight size={16}/></button>{/if}</div>{/if}{#each hits as hit,i}<button class="search-result" aria-current={i===searchIndex?'true':undefined} onclick={()=>selectHit(i)}><strong>{t('第','Page')} {hit.page+1} {t('页','')}</strong><span>{searchQuery}</span></button>{/each}{/if}</div><!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions --><div role="separator" tabindex="0" aria-label={t('调整分页栏宽度','Resize page pane')} aria-orientation="vertical" aria-valuemin="150" aria-valuemax="420" aria-valuenow={Math.round(paneWidth)} class="pane-resizer" onpointerdown={resizePane} onkeydown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resizedWidth(paneWidth+(e.key==='ArrowRight'?10:-10));}}}></div></aside>{/if}
+      {#if sidebar}<aside class="document-sidebar" style:width="{paneWidth}px" style:min-width="{paneWidth}px" in:surfaceTransition={{kind:'panel'}} out:surfaceTransition={{kind:'panel',exit:true}}><div class="side-tabs"><button class:chosen={sideTab==='pages'} title={t('页面','Pages')} onclick={()=>sideTab='pages'}><Layers size={17}/></button><button class:chosen={sideTab==='outline'} title={t('目录','Outline')} onclick={()=>sideTab='outline'}><List size={17}/></button><button class:chosen={sideTab==='bookmarks'} title={t('本地书签','Local bookmarks')} onclick={()=>sideTab='bookmarks'}><Bookmark size={17}/></button><button class:chosen={sideTab==='search'} title={t('搜索','Search')} onclick={()=>sideTab='search'}><Search size={17}/></button></div><div class="side-scroll" use:motion={{key:sideTab,kind:'panel'}}>{#if sideTab==='pages'}{#key active.id}<ThumbnailPages doc={active} width={paneWidth-42} {page} onselect={go}/>{/key}{:else if sideTab==='outline'}{#each flattenOutline(active.outline) as item}<button class="outline-item" style:padding-left="{14+item.depth*12}px" onclick={()=>go(item.page)}>{item.title}</button>{:else}<p class="side-empty">{t('文档没有目录','No document outline')}</p>{/each}{:else if sideTab==='bookmarks'}{#key active.id}<Bookmarks path={active.path} pages={active.pages} {page} {lang} onselect={go} onerror={notify}/>{/key}{:else}
+       <SearchPanel {lang} bind:query={searchQuery} bind:fuzzy {hits} {searching} {searched}
+        index={searchIndex} onfind={doSearch} onstop={stopSearch} onselect={selectHit}/>
+      {/if}</div><!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions --><div role="separator" tabindex="0" aria-label={t('调整分页栏宽度','Resize page pane')} aria-orientation="vertical" aria-valuemin="150" aria-valuemax="420" aria-valuenow={Math.round(paneWidth)} class="pane-resizer" onpointerdown={resizePane} onkeydown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resizedWidth(paneWidth+(e.key==='ArrowRight'?10:-10));}}}></div></aside>{/if}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="page-viewport" tabindex="0" role="region" aria-label={t('文档工作区','Document workspace')} use:pinchZoom={zoomAt} bind:this={viewport} use:motion={{key:active.id+':'+view+':'+fullscreen,kind:'document'}}>{#key active.id}<ReaderPages bind:this={pageView} doc={active} {scale} mode={active.format&&active.format!=='pdf'?'read':mode} {view} {page} {viewport} onselect={selection} onvisible={visible} onerror={notify}/>{/key}</div>
       {#if active.format&&active.format!=='pdf'}{#key active.id}<OfficeEditor doc={active} {lang} drafts={officeDrafts} onchange={d=>{docs=docs.map(old=>old.id===d.id?d:old);page=Math.min(page,d.pages-1);}} onbusy={v=>editing=v} onerror={notify}/>{/key}{/if}

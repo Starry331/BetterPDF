@@ -186,6 +186,16 @@ function run(r){
  if(r.action==='page')return data(d,r.page,r.assetDir,r.includeChars!==false);
  if(r.action==='layout'){if(r.formAppearance)d.bake(false,true);var layout=[];for(i=0;i<d.countPages();i++)layout.push(data(d,i,r.assetDir));return {pages:layout};}
  if(r.action==='render'){var sc=number(r.scale,1,0.1,4);checkedPixmap(d.loadPage(r.page),sc,false).saveAsPNG(r.output);return {};}
+ if(r.action==='search_text'){
+  var batch=[], length=0, total=d.countPages();
+  for(i=number(r.start,0,0,total-1);i<total && batch.length<256;i++){
+   var text=d.loadPage(i).toStructuredText().asText();
+   if(text.length>4194304)fail('Page text too large');
+   if(batch.length && length+text.length>1048576)break;
+   batch.push(text);length+=text.length;
+  }
+  return batch;
+ }
  if(r.action==='search'){var hits=[];for(i=0;i<d.countPages();i++){var q=d.loadPage(i).toStructuredText().search(r.query);if(q.length)hits.push({page:i,quads:q});}return hits;}
  if(r.action==='edit'){edit(d,r.edit);save(d,r.output);return info(d);}
  if(r.action==='convert'){if(d.layout)d.layout(595,842,12);var writer=new DocumentWriter(r.output,'pdf','compress');for(i=0;i<d.countPages();i++){p=d.loadPage(i);var dev=writer.beginPage(p.getBounds());p.run(dev,[1,0,0,1,0,0]);writer.endPage();}writer.close();return {};}

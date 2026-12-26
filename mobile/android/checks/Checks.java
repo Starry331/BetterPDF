@@ -93,6 +93,29 @@ public class Checks extends Instrumentation {
       check(request("list", "query", "新建文档验证").getInt("total") == 1);
       request("close");
     }
+    for (String ext : new String[] {"png", "jpg"}) {
+      stage = "standalone " + ext + " OCR";
+      open("sample." + ext, false);
+      String language = ext.equals("png") ? "eng" : "auto";
+      File imageResult = output(request("export", "kind", "ocr", "language", language));
+      evidence(imageResult, ext + "-ocr.pdf");
+      pdf(imageResult, 1, "");
+      check(request("find", "query", "Notebook").getInt("page") == 0);
+    }
+    for (String script : new String[] {"Hans", "Hant"}) {
+      stage = script + " OCR";
+      open(script + ".pdf", false);
+      boolean simplified = script.equals("Hans");
+      String model = simplified ? "chi_sim+eng" : "chi_tra+eng";
+      evidence(output(request("export", "kind", "to_docx", "language", model)), script + ".docx");
+      if (!simplified)
+        evidence(output(request("export", "kind", "ocr", "language", "auto")), "auto-ocr.pdf");
+      File searchable = output(request("export", "kind", "ocr", "language", model));
+      evidence(searchable, script + "-ocr.pdf");
+      pdf(searchable, 1, "");
+      String term = simplified ? "识别测试" : "識別測試";
+      check(request("find", "query", term, "fuzzy", true).getInt("page") == 0);
+    }
     stage="PDF autosave";
     open("sample.pdf",false);
     doc=request("note","text","Recovery note");
@@ -193,6 +216,8 @@ public class Checks extends Instrumentation {
     stage = "text";
     open("sample.pdf", false);
     check(request("find", "query", "Notebook").getInt("page") == 0);
+    check(request("find", "query", "Noteb0ok").isNull("page"));
+    check(request("find", "query", "Noteb0ok", "fuzzy", true).getInt("page") == 0);
     pass(stage);
     stage = "highlight";
     byte[] before = Files.readAllBytes(new File(request("render").getString("path")).toPath());

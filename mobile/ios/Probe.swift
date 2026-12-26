@@ -129,12 +129,29 @@
           }
         }
       }
+      for (ext, language) in [("png", "eng"), ("jpg", "auto")] {
+        stage = "standalone " + ext + " OCR"
+        let imageSource = try open("chart." + ext)
+        let output = ext + "-ocr.pdf"
+        try save(request(next(imageSource, "export", ["kind": "ocr", "language": language])), output)
+        let imageResult = try open(output)
+        try check(stage, try request(next(imageResult, "find", ["query": "Notebook"]))["page"] as? Int == 0)
+      }
       for (script, model) in [("Hans", "chi_sim+eng"), ("Hant", "chi_tra+eng")] {
         stage = script + " OCR to Word"
         let doc = try open(script + ".pdf")
         try save(
           request(next(doc, "export", ["kind": "to_docx", "language": model])), script + ".docx")
         checks.append(stage)
+        stage = script + " searchable PDF"
+        if script == "Hant" {
+          try save(request(next(doc, "export", ["kind": "ocr", "language": "auto"])), "auto-ocr.pdf")
+        }
+        let target = script + "-ocr.pdf"
+        try save(request(next(doc, "export", ["kind": "ocr", "language": model])), target)
+        let recognized = try open(target)
+        let term = script == "Hans" ? "识别测试" : "識別測試"
+        try check(stage, try request(next(recognized, "find", ["query": term, "fuzzy": true]))["page"] as? Int == 0)
       }
       stage = "verify watermark"
       let marked = try open("watermark.pdf")
@@ -183,6 +200,8 @@
       try check(
         "full PDF search",
         try request(next(fresh, "find", ["query": "notebook"]))["page"] as? Int == 0)
+      try check("exact rejects typo", try request(next(fresh, "find", ["query": "Noteb0ok"]))["page"] is NSNull)
+      try check("fuzzy accepts typo", try request(next(fresh, "find", ["query": "Noteb0ok", "fuzzy": true]))["page"] as? Int == 0)
       let highlighted = try request(next(fresh, "highlight", ["query": "Notebook"]))
       try check(
         "repeat highlight",

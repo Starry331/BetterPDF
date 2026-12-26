@@ -63,6 +63,8 @@ struct Reader: View {
   @State private var originalDraft = ""
   @State private var rows: [Payload] = []
   @State private var search = ""
+  @State private var fuzzy = false
+  @State private var lastMatch: (query: String, fuzzy: Bool, page: Int, line: String)?
   @State private var extracted = ""
   @State private var title = ""
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -197,7 +199,8 @@ struct Reader: View {
           if problem.localizedDescription == "PASSWORD_REQUIRED" {
             panel = "打开密码"
           } else if problem.localizedDescription != "CANCELLED" {
-            error = problem.localizedDescription
+            error = problem.localizedDescription.contains("FUZZY_QUERY_TOO_LONG")
+              ? "模糊查找最多支持 63 个字符" : problem.localizedDescription
           }
         }
       }
@@ -276,6 +279,7 @@ struct Reader: View {
     query = ""
     part = ""
     search = ""
+    lastMatch = nil
     title = pending?.lastPathComponent ?? "BPDF"
     pending = nil
     panel = ""
@@ -456,12 +460,18 @@ struct Reader: View {
     }
   }
   func findText(_ backward: Bool) {
-    let start = (page + (backward ? pages - 1 : 1)) % pages
-    call(next(doc, "find", ["page": start, "query": search, "backward": backward])) { answer in
+    let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard pages > 0, !query.isEmpty else { return }
+    let mode = fuzzy
+    let repeated = lastMatch?.query == query && lastMatch?.fuzzy == mode && lastMatch?.page == page
+    let start = repeated ? (page + (backward ? pages - 1 : 1)) % pages : page
+    let parameters: Payload = ["page": start, "query": query, "backward": backward, "fuzzy": mode]
+    call(next(doc, "find", parameters)) { answer in
       guard let target = answer["page"] as? Int else {
         error = "未找到匹配文字"
         return
       }
+      lastMatch = (query, mode, target, answer["match"] as? String ?? "")
       panel = ""
       turn(target - page)
     }
@@ -932,6 +942,10 @@ struct Reader: View {
       Text("已有高亮的区域会跳过，扫描页需先识别文字。").foregroundStyle(.secondary)
     case "本页文字":
       Section("全文查找") {
+        Toggle("模糊查找", isOn: $fuzzy)
+        if fuzzy {
+          Text("忽略空格和连字符，允许少量错字，最多 63 个字符。").font(.footnote).foregroundStyle(.secondary)
+        }
         TextField("查找文字", text: $search).submitLabel(.search).onSubmit {
           if !search.isEmpty { findText(false) }
         }
@@ -942,9 +956,12 @@ struct Reader: View {
         }.buttonStyle(.borderless).disabled(search.trimmingCharacters(in: .whitespaces).isEmpty)
       }
       Section("第 \(page+1) 页") {
+        if let hit = lastMatch, hit.page == page, hit.query == search, hit.fuzzy == fuzzy {
+          Text(hit.line).foregroundStyle(Color.accentColor).textSelection(.enabled)
+        }
         Text(
           extracted.components(separatedBy: "\n").filter {
-            search.isEmpty || $0.localizedCaseInsensitiveContains(search)
+            fuzzy || search.isEmpty || $0.localizedCaseInsensitiveContains(search)
           }.joined(separator: "\n")
         ).textSelection(.enabled)
       }

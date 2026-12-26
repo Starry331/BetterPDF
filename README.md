@@ -8,6 +8,8 @@ Make PDF better. A lightweight, local-first PDF workspace.
 
 [dev.10 preview and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10) · [Per-tool verification](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md) · [Source](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.10) · [iOS signing](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/IOS.md) · [Android build](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/ANDROID.md)
 
+**In development** · [Image OCR, fuzzy PDF search and dev.9 benchmarks](docs/V1-CANDIDATE.md#english). The links above still point to dev.10.
+
 **New in dev.10** · Recover applied PDF and Office edits after an interruption. Split odd and even pages or interleave duplex scans. Mobile PDF search reads the document in one pass. LAN peers reuse a secured connection and retry interrupted submissions. [See measured timings and limits](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md).
 
 Create Word documents and spreadsheets on mobile, tap empty cells, format paragraphs and tables, and edit individual horizontal PDF lines and images. Search a worksheet with `@A1` or `@A1:C8`. Save a copy before leaving. Use desktop for legacy Office input.
