@@ -51,3 +51,10 @@
 .search-summary {display:flex;align-items:center;margin:0 10px 6px;color:var(--secondary);font-size:12px;font-variant-numeric:tabular-nums}
 .search-summary span {flex:1}
 .search-result[aria-current="true"] {background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+/* Keep hover/press feedback local. Grid entry is driven by one surface. */
+@media (prefers-reduced-motion:no-preference) {
+ .tool-card .tool-icon,.quick-card .tool-icon{transition:transform 140ms cubic-bezier(.18,.78,.22,1)}
+ .tool-card:hover .tool-icon,.quick-card:hover .tool-icon{transform:translateY(-1px) scale(1.035)}
+ .tool-card:active,.quick-card:active{transform:scale(.985);transition-duration:72ms}
+ .tool-card:active .tool-icon,.quick-card:active .tool-icon{transform:scale(.96);transition-duration:72ms}
+}

@@ -608,7 +608,6 @@ struct Reader: View {
           officeView
         }
       }
-      .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: page)
       .transition(.opacity)
 
       .toolbar(doc.isEmpty ? .hidden : .visible, for: .navigationBar)

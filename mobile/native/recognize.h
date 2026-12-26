@@ -110,8 +110,73 @@ const char *bpdf_ocr_read(bpdf_ocr *s, int index, float scale, const void *stop)
     fz_catch(ctx) { fz_ignore_error(ctx); return NULL; }
     return s->text;
 }
+// A heading over an image is not a searchable page. Retain only ordinary
+// text pages without images, annotations, optional content or page groups.
+static int native_text_page(fz_context *ctx,pdf_document *doc,int i) {
+    pdf_obj *obj=pdf_lookup_page_obj(ctx,doc,i);
+    if(pdf_dict_gets(ctx,obj,"Annots") || pdf_dict_gets(ctx,obj,"Group") ||
+       pdf_dict_gets(ctx,obj,"UserUnit")) return 0;
+    fz_stext_options opts={0};
+    opts.flags=FZ_STEXT_PRESERVE_IMAGES;
+    fz_stext_page *layout=NULL;
+    int letters=0,unsafe=0;
+    fz_var(layout);fz_var(letters);fz_var(unsafe);
+    fz_try(ctx) {
+        layout=fz_new_stext_page_from_page_number(ctx,(fz_document*)doc,i,&opts);
+        for(fz_stext_block *b=layout->first_block;b && !unsafe;b=b->next) {
+            if(b->type!=FZ_STEXT_BLOCK_TEXT) {unsafe=1;break;}
+            for(fz_stext_line *l=b->u.t.first_line;l;l=l->next) {
+                for(fz_stext_char *ch=l->first_char;ch;ch=ch->next) {
+                    int c=ch->c;
+                    if(!c || c==0xfffd)unsafe=1;
+                    if(letters<12 && ((c>='a'&&c<='z') || (c>='A'&&c<='Z') ||
+                        (c>='0'&&c<='9') || (c>=0x3400&&c<=0x9fff))) letters++;
+                }
+            }
+        }
+    }
+    fz_always(ctx){fz_drop_stext_page(ctx,layout);}
+    fz_catch(ctx){fz_ignore_error(ctx);return 0;}
+    return !unsafe && letters>=12;
+}
+
+// Write only the scanned subset with MuPDF's streaming writer. The scratch
+// file belongs to the Rust TempPath; every error/cancellation drops it.
+static void combine_ocr(fz_context *ctx,pdf_document *doc,const char *scratch,
+                        const char *dest,const unsigned char *keep,int pages,int scans,
+                        const void *stop) {
+    pdf_document *output=NULL,*recognized=NULL;
+    pdf_graft_map *originals=NULL,*layers=NULL;
+    fz_var(output);fz_var(recognized);fz_var(originals);fz_var(layers);
+    fz_try(ctx) {
+        output=pdf_create_document(ctx);
+        originals=pdf_new_graft_map(ctx,output);
+        if(scans) {
+            recognized=pdf_open_document(ctx,scratch);
+            if(pdf_count_pages(ctx,recognized)!=scans)
+                fz_throw(ctx,FZ_ERROR_FORMAT,"Incomplete OCR subset");
+            layers=pdf_new_graft_map(ctx,output);
+        }
+        int j=0;
+        for(int i=0;i<pages;i++) {
+            if(stop_ocr((void*)stop,0))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
+            if(keep[i])pdf_graft_mapped_page(ctx,originals,-1,doc,i);
+            else pdf_graft_mapped_page(ctx,layers,-1,recognized,j++);
+        }
+        if(j!=scans || pdf_count_pages(ctx,output)!=pages)
+            fz_throw(ctx,FZ_ERROR_FORMAT,"Incomplete OCR document");
+        pdf_write_options opts=pdf_default_write_options;
+        opts.do_garbage=1;
+        pdf_save_document(ctx,output,dest,&opts);
+    }
+    fz_always(ctx){
+        pdf_drop_graft_map(ctx,layers);pdf_drop_graft_map(ctx,originals);
+        pdf_drop_document(ctx,recognized);pdf_drop_document(ctx,output);
+    }
+    fz_catch(ctx){fz_rethrow(ctx);}
+}
 static void searchable(fz_context *ctx,pdf_document *doc,int count,const char *dest,
-                       const char *models,const void *stop){
+                       const char *scratch,const char *models,const void *stop){
     if(!models || !*models) models="eng+chi_sim+chi_tra";
     if(strcmp(models,"eng") && strcmp(models,"chi_sim+eng") &&
        strcmp(models,"chi_tra+eng") && strcmp(models,"eng+chi_sim+chi_tra"))
@@ -120,42 +185,55 @@ static void searchable(fz_context *ctx,pdf_document *doc,int count,const char *d
     // The RGB PDF writer and grayscale TSV path resample differently.
     // Keep the small-stroke Traditional Chinese regression in both probes.
     int dpi=strstr(models,"chi_tra") ? 210 : 216;
-    // A PDF/OCR writer has a single resolution. Inspect only page boxes so
-    // large photo pages fit the same memory budget without cropping them.
-    for(int i=0;i<count;i++){
-        if(stop_ocr((void*)stop,0))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
-        fz_rect box;
-        fz_matrix transform;
-        pdf_page_obj_transform(ctx,pdf_lookup_page_obj(ctx,doc,i),&box,&transform);
-        box=fz_transform_rect(box,transform);
-        double w=box.x1-box.x0,h=box.y1-box.y0;
-        if(!(w>0 && h>0 && w<=2730 && h<=2730))
-            fz_throw(ctx,FZ_ERROR_LIMIT,"OCR image too large");
-        while(dpi>72 && ceil(w*dpi/72.0)*ceil(h*dpi/72.0)>7990000) dpi--;
-    }
-    double scale=dpi/72.0;
-    snprintf(options,sizeof(options),"resolution=%d,ocr-language=%s,compression=flate",dpi,models);
+    unsigned char *keep=NULL;
     fz_document_writer *writer=NULL;
     fz_page *page=NULL;
-    fz_var(writer);fz_var(page);
+    fz_var(keep);fz_var(writer);fz_var(page);fz_var(dpi);
     fz_try(ctx){
-        writer=fz_new_pdfocr_writer(ctx,dest,options);
-        fz_pdfocr_writer_set_progress(ctx,writer,stop_writer,(void*)stop);
+        int scans=0;
+        keep=fz_calloc(ctx,count,1);
+        pdf_obj *root=pdf_dict_gets(ctx,pdf_trailer(ctx,doc),"Root");
+        int optional=pdf_dict_gets(ctx,root,"OCProperties")!=NULL;
+        // Only scanned pages constrain the raster resolution of the writer.
         for(int i=0;i<count;i++){
             if(stop_ocr((void*)stop,0))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
-            page=fz_load_page(ctx,(fz_document*)doc,i);
-            fz_rect b=fz_bound_page(ctx,page);
-            double w=b.x1-b.x0,h=b.y1-b.y0;
-            if(!(w>0 && h>0 && w<=2730 && h<=2730 && ceil(scale*w)*ceil(scale*h)<=8000000))
+            if(!optional && native_text_page(ctx,doc,i)){keep[i]=1;continue;}
+            scans++;
+            fz_rect box;
+            fz_matrix transform;
+            pdf_page_obj_transform(ctx,pdf_lookup_page_obj(ctx,doc,i),&box,&transform);
+            box=fz_transform_rect(box,transform);
+            double w=box.x1-box.x0,h=box.y1-box.y0;
+            if(!(w>0 && h>0 && w<=2730 && h<=2730))
                 fz_throw(ctx,FZ_ERROR_LIMIT,"OCR image too large");
-            fz_device *dev=fz_begin_page(ctx,writer,b);
-            fz_run_page(ctx,page,dev,fz_identity,NULL);
-            fz_end_page(ctx,writer);
-            fz_drop_page(ctx,page);page=NULL;
+            while(dpi>72 && ceil(w*dpi/72.0)*ceil(h*dpi/72.0)>7990000) dpi--;
         }
-        fz_close_document_writer(ctx,writer);
+        if(scans){
+            double scale=dpi/72.0;
+            snprintf(options,sizeof(options),"resolution=%d,ocr-language=%s,compression=flate",dpi,models);
+            writer=fz_new_pdfocr_writer(ctx,scans==count?dest:scratch,options);
+            fz_pdfocr_writer_set_progress(ctx,writer,stop_writer,(void*)stop);
+            for(int i=0;i<count;i++){
+                if(stop_ocr((void*)stop,0))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
+                if(keep[i]) continue;
+                page=fz_load_page(ctx,(fz_document*)doc,i);
+                fz_rect b=fz_bound_page(ctx,page);
+                double w=b.x1-b.x0,h=b.y1-b.y0;
+                if(!(w>0 && h>0 && w<=2730 && h<=2730 && ceil(scale*w)*ceil(scale*h)<=8000000))
+                    fz_throw(ctx,FZ_ERROR_LIMIT,"OCR image too large");
+                fz_device *dev=fz_begin_page(ctx,writer,b);
+                fz_run_page(ctx,page,dev,fz_identity,NULL);
+                fz_end_page(ctx,writer);
+                fz_drop_page(ctx,page);page=NULL;
+            }
+            fz_close_document_writer(ctx,writer);
+            fz_drop_document_writer(ctx,writer);writer=NULL;
+        }
+        if(scans<count)combine_ocr(ctx,doc,scratch,dest,keep,count,scans,stop);
     }
-    fz_always(ctx){fz_drop_page(ctx,page);fz_drop_document_writer(ctx,writer);}
+    fz_always(ctx){
+        fz_drop_page(ctx,page);fz_drop_document_writer(ctx,writer);fz_free(ctx,keep);
+    }
     fz_catch(ctx){fz_rethrow(ctx);}
 }
 

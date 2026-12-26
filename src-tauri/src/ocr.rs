@@ -63,7 +63,7 @@ impl Batch {
         })
     }
     fn full(&self) -> bool {
-        self.order.len() >= self.limit || self.bytes >= MAX_IMAGES
+        self.images.len() >= self.limit || self.order.len() >= 128 || self.bytes >= MAX_IMAGES
     }
     fn fingerprint(path: &Path, cancel: &Cancel) -> Result<[u8; 32], String> {
         let metadata = fs::symlink_metadata(path).map_err(|_| IO_ERROR)?;
@@ -324,7 +324,36 @@ pub(super) fn searchable(
             .map(|n| n as usize)
             .ok_or_else(|| "Invalid OCR page count".into())
     };
-    let total = count(input, password)?;
+    let workspace = tempfile::tempdir_in(temp).map_err(|_| IO_ERROR)?;
+    let temp = workspace.path();
+    // Only exchange page numbers with the parser, never document text.
+    let plan = engine.request(
+        json!({"action":"ocr_plan","input":input,"password":password,"assetDir":temp}),
+        cancel,
+    )?;
+    let total = plan["pages"]
+        .as_u64()
+        .filter(|n| (1..=20000).contains(n))
+        .ok_or("Invalid OCR page count")? as usize;
+    let keep = plan["keep"].as_array().ok_or("Missing OCR page plan")?;
+    let mut native = vec![None; total];
+    for (slot, index) in keep.iter().enumerate() {
+        let i = index
+            .as_u64()
+            .filter(|v| *v < total as u64)
+            .ok_or("Invalid OCR page plan")? as usize;
+        if native[i].replace(slot + 1).is_some() {
+            return Err("Duplicate OCR page".into());
+        }
+    }
+    let preserved = temp.join("native.pdf");
+    if !keep.is_empty()
+        && (!fs::symlink_metadata(&preserved).is_ok_and(|m| m.is_file())
+            || count(&preserved, "")? != keep.len())
+    {
+        return Err("Incomplete native text pages".into());
+    }
+    cancelled(cancel)?;
     let models = str_opt(options, "language", "chi_sim+chi_tra+eng");
     if !matches!(
         models,
@@ -341,27 +370,51 @@ pub(super) fn searchable(
     let mut uncertain = false;
     let mut cursor = 0;
     while cursor < total {
+        // A mixed batch can have native text between two scans. Keep a
+        // source slot per original page and merge adjacent runs at the end.
         let mut batch = Batch::new(temp, dpi.round() as u32)?;
+        let start = cursor;
         while cursor < total && !batch.full() {
             cancelled(cancel)?;
-            uncertain |= batch.render(&source, cursor, dpi / 72., rotate)?;
+            if native[cursor].is_none() {
+                uncertain |= batch.render(&source, cursor, dpi / 72., rotate)?;
+            }
             cursor += 1;
         }
-        let pdf = batch.recognize(&source, models, true)?;
-        let part = temp.join(format!("ocr-{}.pdf", parts.len()));
-        fs::rename(pdf, &part).map_err(|_| IO_ERROR)?;
-        // Reconstruct the original order, including repeated pages. Explicit
-        // page numbers also reject missing intermediate pages at merge time.
-        let range = batch
-            .order
-            .iter()
-            .map(|i| (i + 1).to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        parts.push(json!({"file":part,"range":range}));
+        let part = temp.join(format!("ocr-{start}.pdf"));
+        if !batch.images.is_empty() {
+            let pdf = batch.recognize(&source, models, true)?;
+            fs::rename(pdf, &part).map_err(|_| IO_ERROR)?;
+        }
+        let mut slots = batch.order.iter();
+        let mut sequence = &native[start..cursor];
+        while let Some(first) = sequence.first() {
+            let is_text = first.is_some();
+            let len = sequence
+                .iter()
+                .take_while(|v| v.is_some() == is_text)
+                .count();
+            let (run, rest) = sequence.split_at(len);
+            let file = if is_text { &preserved } else { &part };
+            let mut indices = Vec::with_capacity(len);
+            for index in run {
+                let slot = match index {
+                    Some(n) => *n,
+                    None => *slots.next().ok_or("Missing recognized page")? + 1,
+                };
+                indices.push(slot.to_string());
+            }
+            parts.push(json!({"file":file,"range":indices.join(",")}));
+            sequence = rest;
+        }
         progress(0.9 * cursor as f64 / total as f64, "Recognizing text");
     }
-    merge_page_ranges(engine, parts, output, temp, cancel)?;
+    if keep.len() == total {
+        // The parser already checked page count. Avoid rewriting a native-only file.
+        fs::rename(&preserved, output).map_err(|_| IO_ERROR)?;
+    } else {
+        merge_page_ranges(engine, parts, output, temp, cancel)?;
+    }
     if count(output, "")? != total {
         return Err("Incomplete OCR document. Original retained.".into());
     }

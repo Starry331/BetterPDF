@@ -1,24 +1,97 @@
-/** Short, interruptible UI motion. No timers, scroll interception or permanent layers. */
+/** Compositor-only movement. Share one preference observer across all surfaces. */
 export type MotionKind = 'page' | 'document' | 'panel' | 'dialog' | 'item' | 'feedback' | 'backdrop';
-export type MotionOptions = {key?:unknown;kind?:MotionKind};
-const presets:Record<MotionKind,{duration:number;x:number;y:number;opacity:number}>={
- page:{duration:160,x:0,y:6,opacity:.6},document:{duration:140,x:4,y:0,opacity:.7},
- panel:{duration:150,x:8,y:0,opacity:.5},dialog:{duration:160,x:0,y:8,opacity:0},
- item:{duration:120,x:0,y:4,opacity:.5},feedback:{duration:140,x:0,y:2,opacity:.4},
- backdrop:{duration:120,x:0,y:0,opacity:0}
-};
-export function motionSpec(kind:MotionKind='page',reduced=false){return {...presets[kind],duration:reduced?0:presets[kind].duration};}
-export function motion(node:HTMLElement,options:MotionOptions={}){
- const preference=matchMedia('(prefers-reduced-motion: reduce)');let animation:Animation|undefined;let current=options;
- const stop=()=>{animation?.cancel();animation=undefined;};
- const play=()=>{stop();if(preference.matches||!node.animate)return;const s=motionSpec(current.kind);animation=node.animate([{opacity:s.opacity,transform:`translate3d(${s.x}px,${s.y}px,0)`},{opacity:1,transform:'translate3d(0,0,0)'}],{duration:s.duration,easing:'cubic-bezier(.2,.7,.2,1)'});};
- const change=()=>{if(preference.matches)stop();};preference.addEventListener('change',change);play();
- return {update(next:MotionOptions){if(next.key===current.key&&next.kind===current.kind)return;current=next;play();},destroy(){stop();preference.removeEventListener('change',change);}};
+export type MotionOptions = { key?: unknown; kind?: MotionKind; initial?: boolean };
+const presets = {
+  page:     {duration: 148, x: 0, y: 5, opacity: .76},
+  document: {duration: 128, x: 6, y: 0, opacity: .84},
+  panel:    {duration: 144, x: 7, y: 0, opacity: .62},
+  dialog:   {duration: 156, x: 0, y: 7, opacity: .42},
+  item:     {duration: 116, x: 0, y: 3, opacity: .78},
+  feedback: {duration: 128, x: 0, y: 3, opacity: .58},
+  backdrop: {duration: 108, x: 0, y: 0, opacity: 0},
+} as const;
+const curve = 'cubic-bezier(.18,.78,.22,1)';
+const query = '(prefers-reduced-motion: reduce)';
+const playing = new Set<Animation>();
+let preference: MediaQueryList | undefined;
+let users = 0;
+
+export function motionSpec(kind: MotionKind='page', reduced=false) {
+  const preset = presets[kind];
+  return {...preset, duration: reduced ? 0 : preset.duration};
 }
-/** Svelte retains a closing surface just long enough for its exit transition. */
-export function surfaceTransition(_node:HTMLElement,options:{kind?:MotionKind;exit?:boolean}={}){
- const base=getComputedStyle(_node).transform;
- const transform=base==='none'?'':base+' ';
- const s=motionSpec(options.kind||'dialog',matchMedia('(prefers-reduced-motion: reduce)').matches);
- return {duration:options.exit?Math.min(110,s.duration):s.duration,easing:(t:number)=>1-Math.pow(1-t,3),css:(t:number)=>`opacity:${t};transform:${transform}translate3d(${(1-t)*s.x}px,${(1-t)*s.y}px,0)`};
+
+function reduce() {
+  if (!preference?.matches) return;
+  for (const animation of playing) animation.cancel();
+  playing.clear();
+}
+
+function frames(kind: MotionKind, direction: number): Keyframe[] {
+  const {x,y,opacity} = presets[kind];
+  if (!x && !y) return [{opacity}, {opacity:1}];
+  return [
+    {opacity, transform:`translate3d(${direction*x}px,${y}px,0)`},
+    {opacity:1, transform:'translate3d(0,0,0)'}
+  ];
+}
+
+export function motion(node: HTMLElement, options: MotionOptions={}) {
+  if (!users++) {
+    preference = matchMedia(query);
+    preference.addEventListener('change', reduce);
+  }
+  let running: Animation | undefined;
+  let current = options;
+  function stop() {
+    if (!running) return;
+    playing.delete(running);
+    running.cancel();
+    running = undefined;
+  }
+  function play(direction=1) {
+    stop();
+    if (preference?.matches || !node.animate) return;
+    const kind = current.kind ?? 'page';
+    const animation = node.animate(frames(kind,direction), {duration:presets[kind].duration,easing:curve});
+    playing.add(animation);
+    running = animation;
+    animation.onfinish = animation.oncancel = () => {
+      playing.delete(animation);
+      if (running === animation) running = undefined;
+    };
+  }
+  if (options.initial !== false) play();
+  return {
+    update(next: MotionOptions) {
+      if (next.key === current.key && next.kind === current.kind) return;
+      const reverse = typeof next.key === 'number' && typeof current.key === 'number' && next.key < current.key;
+      current = next;
+      play(reverse ? -1 : 1);
+    },
+    destroy() {
+      stop();
+      if (!--users) {
+        preference?.removeEventListener('change', reduce);
+        preference = undefined;
+      }
+    }
+  };
+}
+
+/** Individual translate preserves CSS centering without a synchronous layout read. */
+export function surfaceTransition(node: HTMLElement, options: {kind?: MotionKind; exit?: boolean}={}) {
+  const s = motionSpec(options.kind ?? 'dialog', (preference ?? matchMedia(query)).matches);
+  const individual = typeof CSS !== 'undefined' && CSS.supports('translate','1px 1px');
+  const base = !individual && s.duration && (s.x || s.y) ? getComputedStyle(node).transform : 'none';
+  return {
+    duration: options.exit ? Math.min(96,s.duration) : s.duration,
+    easing: options.exit ? (t:number)=>t*t : (t:number)=>1-(1-t)**3,
+    css(t:number) {
+      if (!s.duration || (!s.x && !s.y)) return `opacity:${t}`;
+      const x=(1-t)*s.x, y=(1-t)*s.y;
+      return individual ? `opacity:${t};translate:${x}px ${y}px`
+        : `opacity:${t};transform:${base==='none'?'':base+' '}translate3d(${x}px,${y}px,0)`;
+    }
+  };
 }

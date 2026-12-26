@@ -38,6 +38,7 @@ struct PageCanvas: UIViewRepresentable {
     }
     required init?(coder: NSCoder) { nil }
     @objc func doubleTap(_ tap: UITapGestureRecognizer) {
+      paper.layer.removeAnimation(forKey: "page-turn")
       let animate = !UIAccessibility.isReduceMotionEnabled
       if zoomScale > 1.01 {
         setZoomScale(1, animated: animate)
@@ -51,6 +52,9 @@ struct PageCanvas: UIViewRepresentable {
     @objc func swipe(_ gesture: UISwipeGestureRecognizer) {
       if zoomScale <= 1.01 { turn?(gesture.direction == .left ? 1 : -1) }
     }
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+      paper.layer.removeAnimation(forKey: "page-turn")
+    }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { paper }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPaper() }
     func centerPaper() {
@@ -61,16 +65,32 @@ struct PageCanvas: UIViewRepresentable {
     }
     func show(_ image: UIImage, on number: Int) {
       guard paper.image !== image else { return }
-      if page != nil && !UIAccessibility.isReduceMotionEnabled {
-        UIView.transition(
-          with: paper, duration: 0.13, options: [.transitionCrossDissolve, .allowUserInteraction]
-        ) { self.paper.image = image }
-      } else {
-        paper.image = image
-      }
+      let previous = page
+      let refit = number != previous || paper.image?.size != image.size
+      paper.layer.removeAnimation(forKey: "page-turn")
+      paper.image = image
       page = number
-      fitted = .zero
-      setNeedsLayout()
+      if refit {
+        fitted = .zero
+        setNeedsLayout()
+      }
+      guard let previous, previous != number, !UIAccessibility.isReduceMotionEnabled else { return }
+      // Animate only the new layer. Avoid a full-page snapshot and never change the
+      // actual zoom transform or the scroll view's gesture coordinates.
+      let shift = CABasicAnimation(keyPath: "position.x")
+      shift.isAdditive = true
+      shift.fromValue = previous < number ? 9 : -9
+      shift.toValue = 0
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 0.82
+      fade.toValue = 1
+      let group = CAAnimationGroup()
+      group.duration = 0.135
+      shift.duration = group.duration
+      fade.duration = group.duration
+      group.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.78, 0.22, 1)
+      group.animations = [shift, fade]
+      paper.layer.add(group, forKey: "page-turn")
     }
     override func layoutSubviews() {
       super.layoutSubviews()

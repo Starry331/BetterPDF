@@ -23,6 +23,7 @@ unsafe extern "C" {
         x: f32,
         y: f32,
         stop: *const std::sync::atomic::AtomicBool,
+        scratch: *const c_char,
     ) -> i32;
     fn bpdf_render(
         input: *const c_char,
@@ -100,6 +101,15 @@ fn run(
     if let Some(stop) = stop {
         cancelled(stop)?;
     }
+    let scratch = if matches!(op, Op::Searchable) {
+        Some(temporary(
+            output.parent().ok_or("Missing OCR workspace")?,
+            ".pdf",
+        )?)
+    } else {
+        None
+    };
+    let scratch_name = scratch.as_deref().map(path).transpose()?;
     let n = unsafe {
         bpdf_page_op(
             input.as_ptr(),
@@ -111,6 +121,9 @@ fn run(
             position[0],
             position[1],
             stop.map_or(std::ptr::null(), Arc::as_ptr),
+            scratch_name
+                .as_ref()
+                .map_or(std::ptr::null(), |s| s.as_ptr()),
         )
     };
     match n {

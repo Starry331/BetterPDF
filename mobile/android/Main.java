@@ -42,6 +42,24 @@ public class Main extends Activity {
   File output, pending;
   String pendingName;
   Bitmap image;
+  private ImageView readerPaper;
+  private TextView readerCounter;
+  private String readerId;
+  private static final android.view.animation.Interpolator ARRIVE =
+      new android.view.animation.PathInterpolator(.18f, .78f, .22f, 1f);
+
+  private void enter(View view, int direction) {
+    view.animate().cancel();
+    view.setAlpha(1);
+    view.setTranslationX(0);
+    view.setTranslationY(0);
+    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+    view.setAlpha(direction == 0 ? .76f : .84f);
+    if (direction == 0) view.setTranslationY(dp(5));
+    else view.setTranslationX(direction * dp(9));
+    view.animate().alpha(1).translationX(0).translationY(0)
+        .setInterpolator(ARRIVE).setDuration(direction == 0 ? 148 : 132).start();
+  }
   int dp(float n) {
     return Math.round(n * getResources().getDisplayMetrics().density);
   }
@@ -179,11 +197,13 @@ public class Main extends Activity {
     Toast.makeText(this, s, Toast.LENGTH_LONG).show();
   }
   void screen() {
+    readerPaper = null;
+    readerCounter = null;
+    readerId = null;
     root.removeAllViews();
     root.setBackgroundColor(BG);
     pad(root, 16, 10);
-    root.setAlpha(.7f);
-    root.animate().alpha(1).setDuration(140).start();
+    enter(root, 0);
   }
   void scroll() {
     ScrollView sv = new ScrollView(this);
@@ -436,7 +456,7 @@ public class Main extends Activity {
             -> new AlertDialog.Builder(this)
                    .setTitle("Better PDF")
                    .setMessage("本地文档工具 · Android "
-                       + "1.0.0\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n"
+                       + "1.0.1\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n"
                        + "\nA"
                        + "GPL-3.0 · 使用 MuPDF 和 Tesseract。许可证和组件清单随应用内置。\n\n源码  "
                        + "github.com/Starry331/BetterPDF")
@@ -528,30 +548,40 @@ public class Main extends Activity {
     execute(work, callback, true);
   }
   void execute(Job work, Result callback, boolean canCancel) {
+    execute(work, callback, canCancel, false);
+  }
+  void execute(Job work, Result callback, boolean canCancel, boolean deferOverlay) {
     if (!active.isEmpty())
       return;
     String key = UUID.randomUUID().toString();
     active = key;
     canceled = false;
     allowCancel = canCancel;
-    LinearLayout banner = stack(true);
-    banner.setBackground(shape(WHITE, 20));
-    pad(banner, 20, 15);
-    banner.addView(new ProgressBar(this), dp(30), dp(30));
-    gap(banner, 12);
-    flex(banner, text(canCancel ? "正在处理…" : "正在保存…", 16, INK, true));
-    if (canCancel)
-      banner.addView(button("取消", false, () -> {
-        canceled = true;
-        Core.cancel(key);
-      }));
-    FrameLayout shade = new FrameLayout(this);
-    shade.setClickable(true);
-    shade.setBackgroundColor(0x40172436);
-    FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
-    params.setMargins(dp(26), 0, dp(26), 0);
-    shade.addView(banner, params);
-    frame.addView(shade);
+    final View[] overlay = new View[1];
+    Runnable show = () -> {
+      if (!key.equals(active) || isDestroyed()) return;
+      LinearLayout banner = stack(true);
+      banner.setBackground(shape(WHITE, 20));
+      pad(banner, 20, 15);
+      banner.addView(new ProgressBar(this), dp(30), dp(30));
+      gap(banner, 12);
+      flex(banner, text(canCancel ? "正在处理…" : "正在保存…", 16, INK, true));
+      if (canCancel)
+        banner.addView(button("取消", false, () -> {
+          canceled = true;
+          Core.cancel(key);
+        }));
+      FrameLayout shade = new FrameLayout(this);
+      shade.setClickable(true);
+      shade.setBackgroundColor(0x40172436);
+      FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+      params.setMargins(dp(26), 0, dp(26), 0);
+      shade.addView(banner, params);
+      overlay[0] = shade;
+      frame.addView(shade);
+    };
+    if (deferOverlay) frame.postDelayed(show, 165);
+    else show.run();
     worker.execute(() -> {
       JSONObject data;
       try {
@@ -562,7 +592,8 @@ public class Main extends Activity {
       }
       JSONObject r = data;
       runOnUiThread(() -> {
-        frame.removeView(shade);
+        frame.removeCallbacks(show);
+        if (overlay[0] != null) frame.removeView(overlay[0]);
         active = "";
         if (isDestroyed())
           return;
@@ -951,22 +982,32 @@ public class Main extends Activity {
       toast("页码超出范围");
       return;
     }
-    execute(
-        ()
-            -> {
-          JSONObject r = send(obj("op", "render", "page", n, "documentId", doc.getString("documentId"),
-              "revision", doc.getLong("revision")));
-          Bitmap b = BitmapFactory.decodeFile(r.getString("path"));
-          if (b == null)
-            throw new IOException("无法显示页面");
-          image = b;
-          return r;
-        },
-        r -> {
-          page = n;
-          showDocument();
-          ready.run();
-        });
+    final JSONObject current = doc;
+    final String id = current.optString("documentId");
+    final long revision = current.optLong("revision");
+    final ImageView target = readerPaper;
+    final Bitmap[] decoded = new Bitmap[1];
+    execute(() -> {
+      JSONObject result = send(obj("op","render","page",n,"documentId",id,"revision",revision));
+      decoded[0] = BitmapFactory.decodeFile(result.getString("path"));
+      if (decoded[0] == null) throw new IOException("无法显示页面");
+      return result;
+    }, r -> {
+      if (doc != current || target != readerPaper || revision != current.optLong("revision") || canceled) return;
+      int old = page;
+      page = n;
+      image = decoded[0];
+      if (readerPaper != null && id.equals(readerId)) {
+        readerPaper.setImageBitmap(image);
+        readerCounter.setText((page + 1) + " / " + doc.optInt("pages"));
+        if (old != page) {
+          readerPaper.setScaleX(1);
+          readerPaper.setScaleY(1);
+          enter(readerPaper, Integer.compare(page, old));
+        }
+      } else showDocument();
+      ready.run();
+    }, true, readerPaper != null && id.equals(readerId));
   }
   void showDocument() {
     group = "";
@@ -983,12 +1024,19 @@ public class Main extends Activity {
     }
     FrameLayout viewport = new FrameLayout(this);
     ImageView paper = new ImageView(this);
+    readerPaper = paper;
+    readerId = doc.optString("documentId");
     paper.setImageBitmap(image);
     paper.setScaleType(ImageView.ScaleType.FIT_CENTER);
     viewport.addView(paper);
     root.addView(viewport, new LinearLayout.LayoutParams(-1, 0, 1));
     ScaleGestureDetector scale =
         new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+          public boolean onScaleBegin(ScaleGestureDetector d) {
+            paper.animate().cancel();
+            paper.setAlpha(1);
+            return true;
+          }
           public boolean onScale(ScaleGestureDetector d) {
             float s = Math.min(5, Math.max(1, paper.getScaleX() * d.getScaleFactor()));
             paper.setScaleX(s);
@@ -1006,7 +1054,10 @@ public class Main extends Activity {
       }
       public boolean onDoubleTap(MotionEvent e) {
         float z = paper.getScaleX() > 1 ? 1 : 2;
-        paper.animate().scaleX(z).scaleY(z).translationX(0).translationY(0).setDuration(150);
+        paper.animate().cancel();
+        paper.setAlpha(1);
+        paper.animate().scaleX(z).scaleY(z).translationX(0).translationY(0)
+            .setInterpolator(ARRIVE).setDuration(android.animation.ValueAnimator.areAnimatorsEnabled() ? 148 : 0).start();
         return true;
       }
       public boolean onScroll(MotionEvent a, MotionEvent b, float x, float y) {
@@ -1032,15 +1083,15 @@ public class Main extends Activity {
     LinearLayout nav = stack(true);
     gap(root, 8);
     nav.addView(button("   ‹   ", false, () -> render(page - 1, () -> {})));
-    flex(nav,
-        button((page + 1) + " / " + doc.optInt("pages"), false,
+    readerCounter = button((page + 1) + " / " + doc.optInt("pages"), false,
             () -> ask("跳转到页面", "页码", "", false, s -> {
               try {
                 render(Integer.parseInt(s) - 1, () -> {});
               } catch (Exception e) {
                 toast("请输入有效页码");
               }
-            })));
+            }));
+    flex(nav, readerCounter);
     nav.addView(button("   ›   ", false, () -> render(page + 1, () -> {})));
     root.addView(nav);
     gap(root, 9);

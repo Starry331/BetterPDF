@@ -21,7 +21,7 @@
  export function jump(index:number){const i=Math.floor(index/(view==='spread'?2:1)),row=base.rows[i];if(viewport&&row)viewport.scrollTop=view==='single'?0:row.y*scale+i*16;}
 </script>
 {#if view==='single'}
- <div class="reader-page-wrap" data-reader-page={page} use:motion={{key:page,kind:'document'}}><PdfPage {doc} {page} {scale} {mode} {onselect} {onerror}/></div>
+ <div class="reader-page-wrap" data-reader-page={page} use:motion={{key:page,kind:'document',initial:false}}><PdfPage {doc} {page} {scale} {mode} {onselect} {onerror}/></div>
 {:else}
  <div class="virtual-pages" style:height="{layout.height}px" style:width="{layout.width}px">
  {#each visibleRows as row (row.start)}<div class="virtual-row" style:top="{row.y}px" style:height="{row.height}px">

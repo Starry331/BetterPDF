@@ -25,6 +25,35 @@ function cleanActions(d) {
 }
 function save(d,path,options){cleanActions(d);d.save(path,options||'garbage=4,compress,compress-fonts,compress-images');}
 function info(d){if(d.countPages()>20000)fail('Document exceeds the 20,000-page safety limit');var bounds=[];for(var i=0;i<d.countPages();i++)bounds.push(d.loadPage(i).getBounds());return {pages:d.countPages(),bounds:bounds,outline:d.loadOutline()||[]};}
+// Only preserve unambiguous, already-searchable pages. Never classify a
+// scanned page by its header/footer alone. Graft into a fresh PDF so catalog
+// actions, attachments, and unrelated document data are not copied.
+function nativeTextPage(d, index) {
+ var obj=d.findPage(index);
+ if(obj.get('Annots')||obj.get('Group')||obj.get('UserUnit'))return false;
+ var letters=0, image=false, invalid=false;
+ d.loadPage(index).toStructuredText('preserve-images').walk({
+  onImageBlock:function(){image=true;},
+  onChar:function(c){
+   if(c==='\ufffd'||c==='\u0000')invalid=true;
+   if(/[0-9a-zA-Z\u3400-\u9fff]/.test(c))letters++;
+  }
+ });
+ return !invalid&&!image&&letters>=12;
+}
+function ocrPlan(d, folder) {
+ var count=d.countPages(), keep=[], out=new PDFDocument(), map=out.newGraftMap();
+ if(count<1||count>20000)fail('Invalid OCR page count');
+ if(!d.getTrailer().get('Root').get('OCProperties')){
+  for(var i=0;i<count;i++){
+   var eligible=false;
+   try {eligible=nativeTextPage(d,i);} catch(e) {eligible=false;}
+   if(eligible){map.graftPage(-1,d,i);keep.push(i);}
+  }
+ }
+ if(keep.length)save(out,folder+'/native.pdf','garbage=1,compress');
+ return {pages:count,keep:keep};
+}
 function data(d,p,assetDir,includeChars){
  var page=d.loadPage(p), lines=[], images=[], current=null, block=0;
  page.toStructuredText('preserve-spans,preserve-images').walk({
@@ -180,6 +209,7 @@ function run(r){
  }
  d=open(r.input||r.inputs[0],r.password||o.password);
  if(r.action==='info')return info(d);
+ if(r.action==='ocr_plan')return ocrPlan(d,r.assetDir);
  if(r.action==='watermark_suggestions')return watermarkSuggestions(d);
  if(r.action==='watermark_candidates'){var index=number(r.page,0,0,d.countPages()-1);return {bounds:d.loadPage(index).getBounds(),candidates:imageCandidates(d,index)};}
  if(r.action==='watermark_matches')return watermarkMatches(d,o);
