@@ -239,8 +239,11 @@ public class Main extends Activity {
           polling=false;
           if(isDestroyed() || doc!=current) return;
           if(next.has("error")){
-            if(next.optString("error").contains("COLLAB_CONFLICT"))
-              toast("其他成员已修改此处，请核对后再提交");
+            if(next.optString("error").contains("COLLAB_CONFLICT")) {
+              syncFailures=0;
+              toast("请在协作面板查看待确认修改，核对最新文档后再提交");
+              return;
+            }
             else if(syncFailures==0) toast("协作暂时中断，保留当前文档并自动重试");
             syncFailures=Math.min(5,syncFailures+1);
             return;
@@ -1096,12 +1099,19 @@ public class Main extends Activity {
     }
     if (doc.optBoolean("guest") || doc.optBoolean("hosting")) {
       boolean guest = doc.optBoolean("guest");
-      String[] actions = guest ? new String[] {"同步更改", "结束协作", "查看待确认文字或批注"}
+      String[] actions = guest ? new String[] {"同步更改", "结束协作", "查看待确认修改"}
                                : new String[] {"同步更改", "结束协作"};
       options("本地协作", actions, i -> {
         if (i == 2) {
           op("draft", r -> {
-            TextView draft = text(r.optString("text", "没有待确认的文字或批注"), 16, INK, false);
+            String status;
+            switch (r.optString("status")) {
+              case "pending": status = "等待主持端确认。重新连接后会用原操作编号重试。"; break;
+              case "conflict": status = "请先核对并保存草稿内容，再提交新修改。"; break;
+              case "cleanup": status = "修改已确认，请检查本机存储空间以便清理草稿。"; break;
+              default: status = "没有待确认的修改";
+            }
+            TextView draft = text(r.isNull("text") ? status : status + "\n\n" + r.optString("text"), 16, INK, false);
             pad(draft, 20, 16);
             draft.setTextIsSelectable(true);
             ScrollView scroll = new ScrollView(this);
@@ -1113,6 +1123,8 @@ public class Main extends Activity {
           return;
         }
         op(i == 1 ? "leave" : guest ? "sync" : "info", r -> {
+          syncFailures = 0;
+          if (r.optLong("revision") > doc.optLong("revision")) dirty = true;
           doc = r;
           render(page, () -> {});
         });

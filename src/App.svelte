@@ -161,25 +161,41 @@
   const action=shortcut(e,input);if(action){e.preventDefault();menuAction(action);}
  }
  function joined(v:{document:DocumentSession;role:string;invitation?:string}){docs=[...docs,v.document];activeId=v.document.id;page=0;section='reader';editor=null;rooms[v.document.id]={role:v.role,invitation:v.invitation};}
- async function leaveRoom(){if(!active)return;await invoke('collaboration_leave',{id:active.id});delete rooms[active.id];showCollaboration=false;}
+ async function leaveRoom(){
+   const id=active?.id;
+   if(!id)return;
+   await invoke('collaboration_leave',{id});
+   delete rooms[id];
+   if(active?.id===id)showCollaboration=false;
+ }
  async function syncRooms(force=false) {
    if (editing || showQuit) return;
    await Promise.all(Object.keys(rooms).map(async id => {
-     if (roomSyncs.has(id) || (!force && (rooms[id].nextRetry || 0)>Date.now())) return;
+     if (roomSyncs.has(id) || (!force && (rooms[id].nextRetry || 0)>performance.now())) return;
      const revision=docs.find(doc=>doc.id===id)?.revision;
      if (revision===undefined) return;
      roomSyncs.add(id);
      try {
-       const result=await syncQueue.run(()=>invoke<DocumentSession|null>('collaboration_sync',{id,revision}));
+       const result=await syncQueue.run(()=>{
+         if(!rooms[id] || showQuit)return Promise.resolve(null);
+         return invoke<DocumentSession|null>('collaboration_sync',{id,revision});
+       });
        if (!rooms[id]) return;
        if (result) docs=docs.map(old=>old.id===id && old.revision<result.revision ? result : old);
+       if (rooms[id].failures && id===activeId) notify(t('协作连接已恢复','Collaboration reconnected'));
        if (result || rooms[id].error || showCollaboration || force) {
          rooms[id]={...rooms[id],error:undefined,failures:0,nextRetry:0,lastSync:Date.now()};
        }
      } catch(e) {
        if (rooms[id]) {
-         const failures=(rooms[id].failures||0)+1;
-         rooms[id]={...rooms[id],error:String(e),failures,nextRetry:Date.now()+Math.min(30000,1000*2**Math.min(failures,5))};
+         const conflict=String(e).includes('COLLAB_CONFLICT');
+         const failures=conflict?0:Math.min(6,(rooms[id].failures||0)+1);
+         const message=conflict
+           ? t('草稿需要核对。请在协作面板查看待确认修改。','Review unconfirmed edits in the collaboration panel.')
+           : t('同步未完成，保留本地文档并自动重试。','Sync interrupted. Keeping the local copy and retrying.');
+         if(id===activeId && (conflict || failures===1))notify(message);
+         const delay=conflict?0:Math.min(30000,1000*2**(failures-1));
+         rooms[id]={...rooms[id],error:conflict?message:String(e),failures,nextRetry:performance.now()+delay};
        }
      } finally { roomSyncs.delete(id); }
    }));

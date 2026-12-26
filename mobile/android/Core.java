@@ -5,6 +5,9 @@ import android.system.Os;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.security.MessageDigest;
 import org.json.*;
 
 public final class Core {
@@ -33,19 +36,61 @@ public final class Core {
     }
     f.delete();
   }
-  static void models(Context c) throws Exception {
+  // Verify local models once per process against the signed APK manifest.
+  // Restore missing, outdated or interrupted copies without any network access.
+  private static final Set<String> verified = new HashSet<>();
+  private static JSONObject expected;
+  private static boolean validModel(File file, String digest) throws Exception {
+    if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+        || file.length() <= 0 || file.length() > 16000000) return false;
+    MessageDigest hash = MessageDigest.getInstance("SHA-256");
+    try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
+      byte[] buffer = new byte[65536];
+      for (int n; (n = in.read(buffer)) != -1;) hash.update(buffer, 0, n);
+    }
+    StringBuilder hex = new StringBuilder(64);
+    for (byte b : hash.digest()) {
+      hex.append(Character.forDigit((b >>> 4) & 15, 16));
+      hex.append(Character.forDigit(b & 15, 16));
+    }
+    return digest.equals(hex.toString());
+  }
+  static synchronized void models(Context c, String language) throws Exception {
     File dir = new File(c.getFilesDir(), "ocr");
-    dir.mkdirs();
-    for (String name : c.getAssets().list("tessdata")) {
-      File target = new File(dir, name);
-      if (target.exists())
-        continue;
-      File tmp = File.createTempFile("ocr", ".tmp", dir);
-      try (InputStream in = c.getAssets().open("tessdata/" + name);
-          OutputStream out = new FileOutputStream(tmp)) {
-        copy(in, out, 16000000);
+    if (!dir.exists() && !dir.mkdir()) throw new IOException("无法准备识别模型目录");
+    if (!Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS))
+      throw new IOException("无效的识别模型目录");
+    if (expected == null) {
+      try (InputStream in = c.getAssets().open("ocr-models.json");
+           ByteArrayOutputStream raw = new ByteArrayOutputStream()) {
+        copy(in, raw, 4096);
+        expected = new JSONObject(raw.toString("UTF-8"));
       }
-      Os.rename(tmp.getPath(), target.getPath());
+    }
+    boolean auto = !"eng".equals(language) && !"chi_sim+eng".equals(language)
+        && !"chi_tra+eng".equals(language);
+    for (String model : new String[] {"eng","chi_sim","chi_tra"}) {
+      if (!auto && !model.equals("eng") && !language.startsWith(model + "+")) continue;
+      String name = model + ".traineddata";
+      File target = new File(dir, name);
+      if (verified.contains(name) && Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS))
+        continue;
+      String digest = expected.getString(name);
+      if (!validModel(target, digest)) {
+        File tmp = File.createTempFile("ocr", ".tmp", dir);
+        try {
+          try (InputStream in = c.getAssets().open("tessdata/" + name);
+               FileOutputStream out = new FileOutputStream(tmp)) {
+            copy(in, out, 16000000);
+            out.getFD().sync();
+          }
+          if (!validModel(tmp, digest)) throw new IOException("本地识别模型校验失败");
+          Os.rename(tmp.getPath(), target.getPath());
+        } finally {
+          tmp.delete();
+        }
+      }
+      verified.add(name);
     }
   }
   static void copy(InputStream in, OutputStream out, long limit) throws IOException {
@@ -80,7 +125,7 @@ public final class Core {
     if (!args.has("requestId"))
       args.put("requestId", UUID.randomUUID().toString());
     if (args.optString("kind").matches("ocr|to_.*"))
-      models(c);
+      models(c, args.optString("language", "auto"));
     byte[] result = dispatch(args.toString().getBytes(StandardCharsets.UTF_8), false);
     if (result == null)
       throw new IOException("内容过长，请缩小操作范围");

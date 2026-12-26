@@ -11,11 +11,15 @@ def assets(path,target):
     shutil.copyfile(path,target)
 
 def bundle_assets(root, destination, target):
+    models={}
     for lang,digest in [('eng','7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'),('chi_sim','a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730'),('chi_tra','529c5b5797d64b126065cd55f2bb4c7fd7b15790798091b1ff259941a829330b')]:
         name=lang+'.traineddata'
         f=root/'src-tauri/resources/runtime/tessdata'/name
         if hashlib.sha256(f.read_bytes()).hexdigest()!=digest:sys.exit('Unexpected OCR model')
         assets(f,destination/'tessdata'/name)
+        models[name]=digest
+    if target=='aarch64-linux-android':
+        (destination/'ocr-models.json').write_text(json.dumps(models,sort_keys=True))
     notices=destination/'licenses'
     assets(root/'LICENSE',notices/'AGPL-3.0.txt')
     assets(root/'licenses/tessdata-fast/LICENSE',notices/'tessdata-fast.txt')

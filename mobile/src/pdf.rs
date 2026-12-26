@@ -1,4 +1,5 @@
 //! A document owns private versions. Never write to the selected file.
+mod ocr;
 mod search;
 use bpdf_core::{cancelled, Cancel};
 use parking_lot::Mutex;
@@ -60,8 +61,7 @@ enum Op {
     Stamp,
     Unstamp,
     Marks,
-    Recognize,
-    Searchable,
+    Searchable = 25, // 24 was the old one-page TSV interface.
     Archive,
     Highlight,
     Objects,
@@ -94,8 +94,9 @@ fn run(
     }
     let note = CString::new(note).map_err(|_| "Invalid note")?;
     let index = i32::try_from(page).map_err(|_| "Invalid page")?;
-    static OCR: Mutex<()> = Mutex::new(());
-    let _guard = matches!(op, Op::Recognize | Op::Searchable).then(|| OCR.lock());
+    let _guard = matches!(op, Op::Searchable)
+        .then(|| ocr::acquire(stop))
+        .transpose()?;
     if let Some(stop) = stop {
         cancelled(stop)?;
     }
@@ -137,6 +138,8 @@ struct State {
     journal: Option<(std::path::PathBuf, String)>,
     text: search::PageText,
     rendered: Recent<(u32, u32), Vec<u8>>,
+    // Only this document and revision. Store validated TSV, never pixels or files.
+    recognized: Recent<(u32, &'static str, u64), Arc<str>>,
     file: Arc<TempPath>,
     revision: u64,
     pages: u32,
@@ -185,6 +188,7 @@ impl Document {
                 journal: None,
                 text: search::PageText::default(),
                 rendered: Recent::new(16 << 20, 6),
+                recognized: Recent::new(2 << 20, 128),
                 file: Arc::new(file),
                 revision: 0,
                 pages,
@@ -604,6 +608,7 @@ impl Document {
         let assets = tempfile::tempdir_in(self.folder.path())
             .map_err(|_| "Cannot create temporary folder")?;
         let mut image_bytes = 0u64;
+        let mut session = None;
         let file = self.pin(rev, 0)?;
         for index in 0..self.info().1 {
             cancelled(cancel)?;
@@ -659,30 +664,43 @@ impl Document {
                 serde_json::json!({"bounds":[0,0,v[0],v[1]],"lines":lines,"images":images});
             if crate::export::scan::needed(&page) {
                 cancelled(cancel)?;
-                let scale = crate::export::scan::scale(&page)?.min(if models == "chi_tra+eng" {
-                    200. / 72.
+                let scale = crate::export::scan::scale(&page, models)?;
+                let key = (index, models, scale.to_bits());
+                let cached = {
+                    let mut state = self.state.lock();
+                    if state.revision != rev {
+                        return Err("文档已更新，请重新导出".into());
+                    }
+                    state.recognized.get(&key)
+                };
+                let tsv = if let Some(text) = cached.as_deref() {
+                    text
                 } else {
-                    3.
-                });
-                let result = assets.path().join("ocr.tsv");
-                let recognized = run(
-                    &file,
-                    &self.password,
-                    Op::Recognize,
-                    index,
-                    &result,
-                    models,
-                    [scale as f32, 0.],
-                    Some(cancel),
-                );
-                cancelled(cancel)?;
-                recognized?;
-                let tsv = fs::read_to_string(&result).map_err(|_| "Missing OCR result")?;
+                    let reader = match &mut session {
+                        Some(reader) => reader,
+                        None => session.insert(ocr::Session::open(
+                            &file,
+                            &self.password,
+                            models,
+                            cancel,
+                        )?),
+                    };
+                    reader.read(index, scale, cancel)?
+                };
                 bytes += tsv.len();
                 if bytes > 8 * 1024 * 1024 {
                     return Err("请拆分后分批转换".into());
                 }
-                crate::export::scan::apply(&mut page, &tsv, scale)?;
+                crate::export::scan::apply(&mut page, tsv, scale)?;
+                cancelled(cancel)?;
+                if cached.is_none() && tsv.len() <= 2 << 20 {
+                    let text = Arc::<str>::from(tsv);
+                    let mut state = self.state.lock();
+                    if state.revision != rev {
+                        return Err("文档已更新，请重新导出".into());
+                    }
+                    state.recognized.put(key, text, tsv.len());
+                }
                 if page["images"].as_array().is_some_and(Vec::is_empty) {
                     for j in 0..256 {
                         let file = assets.path().join(format!("page-{index}.json-{j}.png"));
@@ -695,6 +713,7 @@ impl Document {
             pages.push(page);
         }
         cancelled(cancel)?;
+        drop(session);
         let out = temporary(self.folder.path(), suffix)?;
         let warnings = crate::export::export(&serde_json::json!({"pages":pages}), kind, &out)?;
         cancelled(cancel)?;
@@ -835,6 +854,7 @@ impl Document {
         s.file = file;
         s.revision += 1;
         s.rendered.clear();
+        s.recognized.clear();
         s.text.clear();
         Ok(())
     }
@@ -870,6 +890,7 @@ impl Document {
         s.file = Arc::new(out);
         s.revision += 1;
         s.rendered.clear();
+        s.recognized.clear();
         s.text.clear();
         s.pages = pages;
         Ok(s.revision)

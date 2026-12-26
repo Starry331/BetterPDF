@@ -1,3 +1,4 @@
+#[path="ocr.rs"] mod ocr;
 use crate::{engine::{Engine,Cancel,cancelled,selected_pages},export};
 use serde::{Serialize,Deserialize};
 use serde_json::{Value,json};
@@ -208,8 +209,12 @@ fn gs(engine:&Engine,input:&Path,output:&Path,args:&[String],cancel:&Cancel)->Re
 // Keep page annotations and reconcile AcroForm fields (including name
 // collisions). Grafting individual pages loses both. Also used for OCR.
 fn merge_page_files(engine:&Engine,pages:&[PathBuf],range:&str,output:&Path,temp:&Path,cancel:&Cancel)->Result<(),String>{
+ let ranges=pages.iter().map(|p|json!({"file":p,"range":range})).collect();
+ merge_page_ranges(engine,ranges,output,temp,cancel)
+}
+fn merge_page_ranges(engine:&Engine,ranges:Vec<Value>,output:&Path,temp:&Path,cancel:&Cancel)->Result<(),String>{
  cancelled(cancel)?;let config=temp.join("page-merge.json");
- let job=json!({"empty":"","outputFile":output,"keepFilesOpen":"n","pages":pages.iter().map(|p|json!({"file":p,"range":range})).collect::<Vec<_>>()});
+ let job=json!({"empty":"","outputFile":output,"keepFilesOpen":"n","pages":ranges});
  fs::write(&config,serde_json::to_vec(&job).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
  let mut cmd=engine.command("qpdf",&[temp],&[output])?;cmd.arg(format!("--job-json-file={}",config.display()));engine.execute(cmd,cancel,900)?;Ok(())
 }
@@ -278,28 +283,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
     if !matches!(tool,"to_txt"|"to_xlsx"){request["assetDir"]=json!(assets);}
     let mut layout=engine.request(request,cancel)?;
     let pages=layout["pages"].as_array_mut().ok_or("Invalid page layout")?;
-    let count=pages.len();
-    let mut used=0;
-    for (i,page) in pages.iter_mut().enumerate(){
-        cancelled(cancel)?;
-        if !export::scan::needed(page){continue;}
-        progress(0.1+0.7*i as f64/count as f64,"Recognizing text");
-        let scale=export::scan::scale(page)?.min(if models=="chi_tra+eng" {200./72.}else{3.});
-        let image=temp.join("recognize.png");
-        let base=temp.join("recognize");
-        let result=base.with_extension("tsv");
-        engine.request(json!({"action":"render","input":input,"password":password,"page":i,"scale":scale,"output":image}),cancel)?;
-        let mut cmd=engine.command("tesseract",&[&image],&[temp])?;
-        cmd.arg(&image).arg(&base).args(["-l",models,"--dpi",&(72.*scale).round().to_string(),"--psm","3","-c","tessedit_create_tsv=1"]);
-        engine.execute(cmd,cancel,300)?;
-        let size=fs::metadata(&result).map_err(|_|"Missing OCR result")?.len();
-        used+=size;
-        if size>4_194_304||used>64*1024*1024{return Err("OCR output too large. Split the document first.".into())}
-        let tsv=fs::read_to_string(&result).map_err(|_|"Invalid OCR result")?;
-        export::scan::apply(page,&tsv,scale)?;
-        fs::remove_file(result).map_err(|_|"Cannot clear temporary OCR result")?;
-        fs::remove_file(image).map_err(|_|"Cannot clear temporary image")?;
-    }
+    ocr::editable(engine,input,password,temp,models,pages,cancel,progress)?;
     progress(0.85,"Rebuilding editable content");cancelled(cancel)?;
     warnings.extend(export::export(&layout,tool,output)?);
  },
@@ -316,17 +300,9 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
       engine.request(json!({"action":"images_pdf","inputs":[input],"output":converted}),cancel)?;
       (&converted, "")
   };
-  let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;
-  let lang=str_opt(options,"language","chi_sim+chi_tra+eng");if !["chi_sim+chi_tra+eng","chi_sim+eng","chi_tra+eng","eng"].contains(&lang){return Err("Unsupported OCR language".into())}
-  let dpi=options["dpi"].as_f64().unwrap_or(200.);if !(72.0..=288.0).contains(&dpi){return Err("OCR resolution must be 72–288 DPI".into())}
-  let auto_rotate=options["autoRotate"].as_bool().unwrap_or(true);let mut orientation_uncertain=false;
-  let mut pages=Vec::new();for i in 0..count{cancelled(cancel)?;let image=temp.join(format!("ocr-{i}.png"));let base=temp.join(format!("ocr-{i}"));engine.request(json!({"action":"render","input":input,"password":password,"page":i,"scale":dpi/72.,"output":image}),cancel)?;
-   if auto_rotate{let mut detect=engine.command("tesseract",&[&image],&[temp])?;detect.arg(&image).args(["stdout","-l","osd","--dpi",&dpi.round().to_string(),"--psm","0"]);
-    match engine.execute(detect,cancel,90){Ok(result)=>{let value=|key:&str|result.lines().find_map(|line|line.strip_prefix(key)).and_then(|v|v.trim().parse::<f64>().ok());let confidence=value("Orientation confidence:").unwrap_or(0.);let angle=value("Rotate:").unwrap_or(0.);if confidence>=5.&&[90.,180.,270.].contains(&angle){let source=temp.join("orientation-source.pdf");let rotated=temp.join("orientation-rotated.pdf");engine.request(json!({"action":"extract","input":input,"password":password,"output":source,"options":{"pages":(i+1).to_string()}}),cancel)?;engine.request(json!({"action":"rotate","input":source,"output":rotated,"options":{"angle":angle}}),cancel)?;engine.request(json!({"action":"render","input":rotated,"page":0,"scale":dpi/72.,"output":image}),cancel)?;let _=fs::remove_file(source);let _=fs::remove_file(rotated);}else if confidence<5.{orientation_uncertain=true;}},Err(e)=>{cancelled(cancel)?;if e=="Operation timed out"{return Err(e)}orientation_uncertain=true;}}
-   }
-   let mut cmd=engine.command("tesseract",&[&image],&[temp])?;cmd.arg(&image).arg(&base).args(["-l",lang,"--dpi",&dpi.round().to_string(),"--psm","3","pdf"]);engine.execute(cmd,cancel,300)?;pages.push(base.with_extension("pdf"));let _=fs::remove_file(image);progress((i+1)as f64/count as f64*0.9,"Recognizing text");}
+  let orientation_uncertain=ocr::searchable(engine,input,password,output,temp,options,cancel,progress)?;
   if orientation_uncertain{warnings.push("Orientation could not be determined confidently on some pages; their original direction was preserved. Review those pages.".into());}
-  merge_page_files(engine,&pages,"1-z",output,temp,cancel)?;warnings.push("OCR rebuilds pages as images with searchable text. Review recognition accuracy; existing interactive forms are not retained.".into());
+  warnings.push("OCR rebuilds pages as images with searchable text. Review recognition accuracy; existing interactive forms are not retained.".into());
  },
  "to_pdfa"=>{let decrypted=temp.join("input.pdf");engine.request(json!({"action":"unlock","input":input,"password":password,"output":decrypted}),cancel)?;
   let icc=engine.resources.join("runtime/ghostscript/iccprofiles/srgb.icc");if !icc.exists(){return Err("Missing bundled PDF/A color profile".into())}let profile=temp.join("PDFA.ps");let iccstr=icc.to_string_lossy().replace('\\',"\\\\").replace('(',"\\(").replace(')',"\\)");

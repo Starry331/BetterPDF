@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
-const ERROR: &str = "Cannot autosave. Check available storage. Your previous version is safe.";
+const ERROR: &str = "Cannot confirm autosave. Keep the document open and save a copy.";
 fn valid(key: &str) -> bool {
     let Some((id, ext)) = key.split_once('.') else {
         return false;
@@ -24,6 +24,18 @@ pub(crate) fn sync_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+// Reject Windows junctions and other reparse points as well as symlinks.
+pub(crate) fn plain(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 {
+            return false;
+        }
+    }
+    !meta.file_type().is_symlink()
+}
+
 pub(crate) fn directory(root: &Path) -> Result<(), String> {
     let mut d = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -32,23 +44,36 @@ pub(crate) fn directory(root: &Path) -> Result<(), String> {
         d.mode(0o700);
     }
     d.recursive(true).create(root).map_err(|_| ERROR)?;
-    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir() && plain(&m)) {
         return Err(ERROR.into());
     }
     Ok(())
 }
 pub fn file(root: &Path, key: &str) -> Result<PathBuf, String> {
     directory(root)?;
-    if !valid(key) || !fs::symlink_metadata(root.join(key)).is_ok_and(|m| m.is_file()) {
+    if !valid(key) || !fs::symlink_metadata(root.join(key)).is_ok_and(|m| m.is_file() && plain(&m))
+    {
         return Err("Recovery unavailable".into());
     }
     Ok(root.join(key))
 }
 pub fn put(root: &Path, key: &str, source: &Path) -> Result<(), String> {
-    if !valid(key) || !fs::symlink_metadata(source).is_ok_and(|m| m.is_file()) {
+    if !valid(key) || !fs::symlink_metadata(source).is_ok_and(|m| m.is_file() && plain(&m)) {
         return Err(ERROR.into());
     }
     directory(root)?;
+    // A POSIX rename between hard links to the same file is a no-op. Avoid
+    // leaving a hidden staging link, or re-syncing the same immutable data.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(saved) = fs::symlink_metadata(root.join(key)) {
+            let current = fs::symlink_metadata(source).map_err(|_| ERROR)?;
+            if saved.is_file() && saved.dev() == current.dev() && saved.ino() == current.ino() {
+                return sync_directory(root);
+            }
+        }
+    }
     // Stage a link to a private immutable version. Fall back to copying on
     // filesystems without hard links. TempPath::persist replaces atomically.
     let stage = tempfile::Builder::new()
@@ -59,7 +84,14 @@ pub fn put(root: &Path, key: &str, source: &Path) -> Result<(), String> {
     fs::remove_file(&stage).map_err(|_| ERROR)?;
     if fs::hard_link(source, &stage).is_err() {
         let mut input = fs::File::open(source).map_err(|_| ERROR)?;
-        let mut out = fs::File::create_new(&stage).map_err(|_| ERROR)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut out = options.open(&stage).map_err(|_| ERROR)?;
         if std::io::copy(&mut input, &mut out).map_err(|_| ERROR)?
             != input.metadata().map_err(|_| ERROR)?.len()
         {
@@ -72,11 +104,7 @@ pub fn put(root: &Path, key: &str, source: &Path) -> Result<(), String> {
         .and_then(|f| f.sync_all())
         .map_err(|_| ERROR)?;
     stage.persist(root.join(key)).map_err(|_| ERROR)?;
-    #[cfg(unix)]
-    {
-        let _ = fs::File::open(root).and_then(|f| f.sync_all());
-    }
-    Ok(())
+    sync_directory(root)
 }
 pub fn remove(root: &Path, key: &str) -> Result<(), String> {
     if !valid(key) {
@@ -84,7 +112,7 @@ pub fn remove(root: &Path, key: &str) -> Result<(), String> {
     }
     directory(root)?;
     match fs::remove_file(root.join(key)) {
-        Ok(()) => Ok(()),
+        Ok(()) => sync_directory(root),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         _ => Err("Cannot delete recovery".into()),
     }
@@ -100,7 +128,7 @@ pub fn list(root: &Path) -> Result<Vec<Value>, String> {
         let Ok(meta) = fs::symlink_metadata(node.path()) else {
             continue;
         };
-        if !meta.is_file() {
+        if !meta.is_file() || !plain(&meta) {
             continue;
         }
         let time = meta

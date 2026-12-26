@@ -313,7 +313,9 @@ impl Host {
                                                     .lock()
                                                     .failed_auth(peer.ip(), Instant::now());
                                             }
-                                            let _ = send(&mut stream, &public_error(&e));
+                                            // Only serve() may answer a complete request.
+                                            // Never append JSON to a partial PDF or send an
+                                            // unsolicited rejection on an idle timeout.
                                         }
                                         stream.conn.send_close_notify();
                                         let _ = stream.flush();
@@ -336,7 +338,8 @@ impl Host {
         })
     }
 }
-const CAPS: [&str; 4] = [
+const CAPS: [&str; 5] = [
+    "operation-ack-v1",
     "digest-trailer-v1",
     "errors-v1",
     "snapshot-sha256",
@@ -347,12 +350,15 @@ fn has(q: &Value, key: &str) -> bool {
         .as_array()
         .is_some_and(|a| a.iter().any(|x| x == key))
 }
-fn serve(room: &Room, s: &mut impl ProtocolStream, q: Value) -> Result<(), String> {
+// Only this phase can reject an edit. After commit, transport or snapshot
+// errors must leave the client's encrypted operation available for replay.
+fn commit_request<'a>(room: &Room, q: &'a Value) -> Result<Option<&'a str>, String> {
     if !authorized(q["token"].as_str(), &room.token) || room.stop.load(Ordering::Acquire) {
         return Err("Invitation expired or unauthorized".into());
     }
     // No client-supplied paths reach the engine. Images must use the transfer workflow.
     let op = q["op"].as_str().unwrap_or("");
+    let mut ack = None;
     if op == "edit" {
         let id = q["operationId"].as_str().ok_or("Missing operation ID")?;
         if uuid::Uuid::parse_str(id).is_err() {
@@ -373,6 +379,9 @@ fn serve(room: &Room, s: &mut impl ProtocolStream, q: Value) -> Result<(), Strin
         if previous.is_some_and(|hash| hash != fingerprint) {
             return Err("Operation ID reused with different content".into());
         }
+        if has(q, "operation-ack-v1") {
+            ack = Some(id);
+        }
         if previous.is_none() {
             let base = q["revision"].as_u64().ok_or("Invalid revision")?;
             let edit = q["edit"].clone();
@@ -386,6 +395,27 @@ fn serve(room: &Room, s: &mut impl ProtocolStream, q: Value) -> Result<(), Strin
     } else if op != "sync" {
         return Err("Unsupported collaboration operation".into());
     }
+    Ok(ack)
+}
+
+fn serve(room: &Room, s: &mut impl ProtocolStream, q: Value) -> Result<(), String> {
+    let ack = match commit_request(room, &q) {
+        Ok(ack) => ack,
+        Err(error) => {
+            let mut reply = public_error(&error);
+            if has(&q, "operation-ack-v1") {
+                if let Some(id) = q["operationId"]
+                    .as_str()
+                    .filter(|v| uuid::Uuid::parse_str(v).is_ok())
+                {
+                    reply["rejectedOperationId"] = json!(id);
+                }
+            }
+            let _ = send(s, &reply);
+            return Err(error);
+        }
+    };
+    let op = q["op"].as_str().unwrap_or("");
     let known = if op == "sync" {
         q["revision"].as_u64()
     } else {
@@ -423,7 +453,7 @@ fn serve(room: &Room, s: &mut impl ProtocolStream, q: Value) -> Result<(), Strin
     send(
         s,
         &json!({"ok":true,"revision":revision,"name":snapshot.name,"bytes":size,
-                 "sha256":digest,"digestTrailer":trailer,"capabilities":CAPS}),
+                 "sha256":digest,"digestTrailer":trailer,"capabilities":CAPS,"acceptedOperationId":ack}),
     )?;
     let streamed = stream_file(&mut file, s, size, room, trailer)?;
     if let Some(hash) = &streamed {
@@ -501,6 +531,9 @@ pub struct Client {
     pub pending: Option<Pending>,
     outbox: Option<Outbox>,
     restored_conflict: bool,
+    cleanup_due: bool,
+    require_ack: bool,
+    require_digest: bool,
 }
 pub struct Snapshot {
     pub path: PathBuf,
@@ -520,6 +553,9 @@ impl Client {
             link: None,
             outbox: None,
             restored_conflict: false,
+            cleanup_due: false,
+            require_ack: false,
+            require_digest: false,
             connections: Connections::default(),
             draft: None,
             compatible: true,
@@ -529,7 +565,17 @@ impl Client {
             pending: None,
         })
     }
-    // Called only after TLS authentication and adoption of the first snapshot.
+    pub fn draft_status(&self) -> &'static str {
+        if self.pending.is_some() {
+            "pending"
+        } else if self.draft.is_some() {
+            "conflict"
+        } else if self.cleanup_due {
+            "cleanup"
+        } else {
+            "none"
+        }
+    }
     pub fn draft_text(&self) -> Option<String> {
         let edit = self
             .draft
@@ -542,6 +588,7 @@ impl Client {
         }
         edit["text"].as_str().map(str::to_owned)
     }
+    // Called only after TLS authentication and adoption of the first snapshot.
     pub fn resume_at(&mut self, root: &Path) -> Result<(), String> {
         let journal = Outbox::open(root, &self.invite.token, &self.invite.certificate)?;
         if let Some((pending, rejected)) = journal.load()? {
@@ -564,7 +611,17 @@ impl Client {
         if self.connections.stopped() {
             return Err("Session ended".into());
         }
-        if self.restored_conflict && edit.is_none() {
+        // Never send a completed operation again to retry a local deletion.
+        // Finish that deletion before another draft can replace the file.
+        if self.cleanup_due {
+            if let Some(outbox) = &self.outbox {
+                outbox.clear().map_err(|_| {
+                    "Edit confirmed. Cannot clear the saved operation. Check local storage."
+                })?;
+            }
+            self.cleanup_due = false;
+        }
+        if self.restored_conflict {
             self.restored_conflict = false;
             return Err("COLLAB_CONFLICT: previous draft needs review".into());
         }
@@ -597,6 +654,11 @@ impl Client {
         }
         // Only replay a failed transport, never a protocol rejection. The exact same
         // operation ID and base revision survive a lost acknowledgement.
+        // Legacy hosts may have already sent an unsolicited idle-timeout
+        // reply. Use a fresh link for edits unless the peer binds replies to IDs.
+        if self.pending.is_some() && !self.require_ack {
+            self.link = None;
+        }
         let (mut link, result) = match self.link.take() {
             Some(link) => {
                 Self::ask(link, &query).or_else(|_| Self::ask(self.connect()?, &query))?
@@ -607,9 +669,34 @@ impl Client {
         self.compatible = !result["capabilities"]
             .as_array()
             .is_some_and(|values| values.iter().any(|v| v == "errors-v1"));
-        if result["ok"] != true {
+        if !result["ok"].is_boolean() {
+            return Err("Invalid collaboration response. Local changes retained.".into());
+        }
+        // Capabilities are optional for older hosts, but once negotiated they
+        // must not disappear after a transport retry within the same room.
+        let supports_ack = has(&result, "operation-ack-v1");
+        let hashes = has(&result, "snapshot-sha256");
+        if (self.require_ack && !supports_ack) || (self.require_digest && !hashes) {
+            return Err("Collaboration capabilities changed. Local changes retained.".into());
+        }
+        if result["ok"] == false {
+            if supports_ack
+                && self.pending.as_ref().is_some_and(|(id, _, _)| {
+                    result["rejectedOperationId"].as_str() != Some(id.as_str())
+                })
+            {
+                return Err("Unrelated collaboration rejection. Draft retained.".into());
+            }
             return Err(self.rejected(&result));
         }
+        if supports_ack {
+            let expected = self.pending.as_ref().map(|(id, _, _)| id.as_str());
+            if result["acceptedOperationId"].as_str() != expected {
+                return Err("Unexpected collaboration acknowledgement. Draft retained.".into());
+            }
+        }
+        self.require_ack |= supports_ack;
+        self.require_digest |= hashes;
         if result["unchanged"] == true {
             if self.pending.is_some()
                 || self.revision.is_none()
@@ -624,16 +711,20 @@ impl Client {
         }
         let size = result["bytes"]
             .as_u64()
-            .filter(|n| *n <= MAX_PDF)
+            .filter(|n| (1..=MAX_PDF).contains(n))
             .ok_or("Invalid snapshot size")?;
         let revision = result["revision"].as_u64().ok_or("Invalid revision")?;
         if self.revision.is_some_and(|current| revision < current) {
             return Err("Older snapshot rejected".into());
         }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, _, base)| revision <= *base)
+        {
+            return Err("Unconfirmed edit revision. Draft retained.".into());
+        }
         let expected = result["sha256"].as_str();
-        let hashes = result["capabilities"]
-            .as_array()
-            .is_some_and(|values| values.iter().any(|v| v == "snapshot-sha256"));
         let trailer = result["digestTrailer"] == true;
         if trailer && (!hashes || !has(&result, "digest-trailer-v1") || expected.is_some()) {
             return Err("Invalid snapshot framing".into());
@@ -651,7 +742,12 @@ impl Client {
             .phase(Duration::from_secs(120), Duration::from_secs(15));
         let mut temp = tempfile::NamedTempFile::new_in(cache).map_err(err)?;
         receive_body(stream, &mut temp, size, expected, trailer)?;
-        temp.as_file_mut().sync_all().map_err(err)?;
+        if self.connections.stopped() {
+            return Err("Session ended".into());
+        }
+        temp.as_file_mut()
+            .sync_all()
+            .map_err(|_| "Cannot save the shared document. Check local storage.")?;
         let path = cache.join(format!("shared-{}.pdf", uuid::Uuid::new_v4()));
         temp.persist_noclobber(&path).map_err(err)?;
         if has(&result, "persistent-v1") {
@@ -753,7 +849,7 @@ impl Client {
         self.revision = Some(revision);
         if self.pending.take().is_some() {
             if let Some(outbox) = &self.outbox {
-                let _ = outbox.clear();
+                self.cleanup_due = outbox.clear().is_err();
             }
         }
     }

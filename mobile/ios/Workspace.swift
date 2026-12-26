@@ -163,6 +163,7 @@ struct Reader: View {
   }
   func close() {
     run("close") { _ in
+      roomDraft = nil
       doc = [:]
       rows = []
       fields = []
@@ -214,6 +215,7 @@ struct Reader: View {
     call(next(doc, op, args), then: done)
   }
   func display(_ current: Payload) {
+    roomDraft = nil
     doc = current
     if pages > 0 {
       page = min(page, pages - 1)
@@ -242,7 +244,9 @@ struct Reader: View {
         case .failure(let issue):
           if issue.localizedDescription == "Busy" { return }
           if issue.localizedDescription.contains("COLLAB_CONFLICT") {
-            error = "其他成员已修改此处。请核对最新版本后重新应用修改。"
+            error = "请在协作面板查看待确认修改，核对最新文档后再提交。"
+            syncFailures = 0
+            return
           }
           syncFailures = min(5, syncFailures + 1)
         case .success(let data):
@@ -879,15 +883,24 @@ struct Reader: View {
         if guest {
           Text("待确认操作加密保存在本机。使用同一邀请重新加入时会重试，冲突需手动核对。")
             .font(.footnote).foregroundStyle(.secondary)
-          Button("查看待确认文字或批注") {
+          Button("查看待确认修改") {
             run("draft") { data in
-              roomDraft = data["text"] as? String ?? "没有待确认的文字或批注"
+              let status: String
+              switch data["status"] as? String {
+              case "pending": status = "等待主持端确认。重新连接后会用原操作编号重试。"
+              case "conflict": status = "请先核对并保存草稿内容，再提交新修改。"
+              case "cleanup": status = "修改已确认，请检查本机存储空间以便清理草稿。"
+              default: status = "没有待确认的修改"
+              }
+              roomDraft = status + ((data["text"] as? String).map { "\n\n" + $0 } ?? "")
             }
           }
           if let roomDraft { Text(roomDraft).textSelection(.enabled) }
         }
         Button("同步修订") {
           run(guest ? "sync" : "info") { data in
+            syncFailures = 0
+            if (data["revision"] as? Int ?? 0) > (doc["revision"] as? Int ?? 0) { dirty = true }
             panel = ""
             display(data)
           }

@@ -196,9 +196,12 @@ async fn collaboration_sync(state:State<'_,AppState>,id:String,revision:Option<u
  }).await
 }
 #[tauri::command]
-async fn collaboration_draft(state:State<'_,AppState>,id:String)->Result<Option<String>,String>{
+async fn collaboration_draft(state:State<'_,AppState>,id:String)->Result<Value,String>{
  let client=state.clients.lock().get(&id).cloned().ok_or("Session ended")?;
- blocking(move||Ok(client.lock().draft_text())).await
+ blocking(move||{
+    let client=client.lock();
+    Ok(json!({"text":client.draft_text(),"status":client.draft_status()}))
+ }).await
 }
 #[tauri::command]fn collaboration_leave(state:State<AppState>,id:String){state.hosts.lock().remove(&id);if let Some(c)=state.client_connections.lock().remove(&id){c.close();}state.clients.lock().remove(&id);}
 #[tauri::command]fn recovery_list(state:State<AppState>)->Result<Vec<Value>,String>{

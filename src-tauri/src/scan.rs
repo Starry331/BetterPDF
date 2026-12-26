@@ -24,15 +24,50 @@ pub fn needed(page: &Value) -> bool {
         .iter()
         .any(|l| !s(l, "text").trim().is_empty())
 }
-pub fn scale(page: &Value) -> Result<f64, String> {
+pub fn scale(page: &Value, models: &str) -> Result<f64, String> {
     let b = &page["bounds"];
     let (w, h) = (n(&b[2]) - n(&b[0]), n(&b[3]) - n(&b[1]));
     if !(1.0..=14400.).contains(&w) || !(1.0..=14400.).contains(&h) {
         return Err("Page dimensions exceed OCR limits".into());
     }
-    Ok(3_f64
+    let target: f64 = if models == "chi_tra+eng" {
+        200. / 72.
+    } else {
+        3.
+    };
+    Ok(target
         .min((8_000_000. / (w * h)).sqrt())
         .min(8192. / w.max(h)))
+}
+
+pub const MAX_TSV: usize = 4 * 1024 * 1024;
+
+// Tesseract emits one level-1 row per page (including blank pages). Never
+// shift text to the next page if a worker returned a truncated batch.
+pub fn sections(tsv: &str, count: usize) -> Result<Vec<&str>, String> {
+    let mut starts = Vec::with_capacity(count + 1);
+    let mut offset = 0;
+    for row in tsv.split_inclusive('\n') {
+        if offset == 0 && row.starts_with("level\tpage_num\t") {
+            offset += row.len();
+            continue;
+        }
+        let mut fields = row.splitn(3, '\t');
+        match fields.next() {
+            Some("1") if starts.len() < count => starts.push(offset),
+            Some("2" | "3" | "4" | "5") if !starts.is_empty() => (),
+            _ => return Err("Invalid OCR page structure".into()),
+        }
+        if fields.next().and_then(|n| n.parse::<usize>().ok()) != Some(starts.len()) {
+            return Err("Invalid OCR page sequence".into());
+        }
+        offset += row.len();
+    }
+    if starts.len() != count || !tsv.ends_with('\n') {
+        return Err("Incomplete OCR output".into());
+    }
+    starts.push(offset);
+    Ok(starts.windows(2).map(|w| &tsv[w[0]..w[1]]).collect())
 }
 
 pub fn apply(page: &mut Value, tsv: &str, scale: f64) -> Result<(), String> {
@@ -41,16 +76,20 @@ pub fn apply(page: &mut Value, tsv: &str, scale: f64) -> Result<(), String> {
     let mut runs: Vec<Value> = vec![];
     let mut last = None;
     let mut line_box = None;
-    if tsv.len() > 4_194_304 {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("Invalid OCR scale".into());
+    }
+    if tsv.len() > MAX_TSV {
         return Err("OCR page too large".into());
     }
     for row in tsv
         .lines()
         .filter(|r| r.starts_with("5\t") || r.starts_with("4\t"))
     {
-        let c: Vec<_> = row.splitn(12, '\t').collect();
-        if c.len() != 12 {
-            return Err("Invalid OCR row".into());
+        let mut fields = row.splitn(12, '\t');
+        let mut c = [""; 12];
+        for field in &mut c {
+            *field = fields.next().ok_or("Invalid OCR row")?;
         }
 
         let num = |i: usize| c[i].parse::<u32>().map_err(|_| "Invalid OCR coordinate");
@@ -108,9 +147,10 @@ pub fn apply(page: &mut Value, tsv: &str, scale: f64) -> Result<(), String> {
     if !runs.is_empty() {
         // Normalise body text from short cells whose ink boxes (1 vs g) differ.
         let mut sizes: Vec<_> = runs.iter().map(|l| n(&l["size"])).collect();
-        sizes.sort_by(f64::total_cmp);
+
         if sizes.len() >= 6 {
-            let typical = sizes[sizes.len() / 2];
+            let mid = sizes.len() / 2;
+            let typical = *sizes.select_nth_unstable_by(mid, f64::total_cmp).1;
             for l in &mut runs {
                 if (0.78..=1.27).contains(&(n(&l["size"]) / typical)) {
                     l["size"] = json!(typical);

@@ -9,42 +9,106 @@ static int stop_writer(fz_context *ctx,void *stop,int page,int percent) {
     (void)ctx;(void)page;(void)percent;
     return stop_ocr(stop,0);
 }
-static void recognize(fz_context *ctx,pdf_document *doc,int index,float scale,const char *language,const char *output,const void *stop) {
+// One handle per export, used only under the Rust OCR guard. The context
+// must outlive TessBaseAPI because MuPDF owns the Leptonica allocator.
+typedef struct {
+    fz_context *ctx;
+    pdf_document *doc;
+    TessBaseAPI *api;
+    int pages;
+    char *text;
+    unsigned char digest[32];
+    int width, height, dpi;
+} bpdf_ocr;
+
+void bpdf_ocr_drop(bpdf_ocr *s) {
+    if (!s) return;
+    if (s->text) TessDeleteText(s->text);
+    if (s->api) ocr_fin(s->ctx, s->api);
+    if (s->doc) pdf_drop_document(s->ctx, s->doc);
+    fz_drop_context(s->ctx);
+    free(s);
+}
+
+bpdf_ocr *bpdf_ocr_open(const char *path, const char *password, const char *models) {
+    bpdf_ocr *s = calloc(1, sizeof(*s));
+    if (!s) return NULL;
+    fz_context *ctx = s->ctx = fz_new_context(NULL, NULL, 32*1024*1024);
+    if (!ctx) { free(s); return NULL; }
+    fz_try(ctx) {
+        s->doc = pdf_open_document(ctx, path);
+        if (pdf_needs_password(ctx,s->doc) && !pdf_authenticate_password(ctx,s->doc,password))
+            fz_throw(ctx,FZ_ERROR_ARGUMENT,"Password required");
+        s->pages = pdf_count_pages(ctx,s->doc);
+        if (s->pages < 1 || s->pages > 20000)
+            fz_throw(ctx,FZ_ERROR_LIMIT,"Bad page count");
+        s->api = ocr_init(ctx,models,getenv("TESSDATA_PREFIX"),NULL);
+        if (!s->api) fz_throw(ctx,FZ_ERROR_ARGUMENT,"Missing models");
+    }
+    fz_catch(ctx) {
+        fz_ignore_error(ctx);
+        bpdf_ocr_drop(s);
+        return NULL;
+    }
+    return s;
+}
+
+// The returned TSV is owned by the handle until the next page or drop.
+// No OCR text files are written into the mobile workspace.
+const char *bpdf_ocr_read(bpdf_ocr *s, int index, float scale, const void *stop) {
+    if (!s || index<0 || index>=s->pages || !isfinite(scale) || scale<=0 || scale>3)
+        return NULL;
+    fz_context *ctx=s->ctx;
     fz_pixmap *pix=NULL;
-    TessBaseAPI *api=NULL;
+    fz_page *page=NULL;
     ETEXT_DESC *monitor=NULL;
-    char *tsv=NULL;
-    fz_output *out=NULL;
-    fz_var(pix);fz_var(api);fz_var(monitor);fz_var(tsv);fz_var(out);
-    fz_try(ctx){
-        pix=fz_new_pixmap_from_page_number(ctx,(fz_document*)doc,index,fz_scale(scale,scale),fz_device_gray(ctx),0);
-        // MuPDF owns the Leptonica allocator. Enter and leave it as a pair.
-        api=ocr_init(ctx,language,getenv("TESSDATA_PREFIX"),NULL);
-        monitor=TessMonitorCreate();
-        if(!api||!monitor)
-            fz_throw(ctx,FZ_ERROR_ARGUMENT,"Missing recognition models");
-        TessMonitorSetCancelThis(monitor,(void*)stop);
-        TessMonitorSetCancelFunc(monitor,stop_ocr);
-        TessMonitorSetDeadlineMSecs(monitor,120000);
-        TessBaseAPISetImage(api,pix->samples,pix->w,pix->h,1,(int)pix->stride);
-        TessBaseAPISetSourceResolution(api,(int)roundf(72*scale));
-        TessBaseAPISetPageSegMode(api,PSM_AUTO);
-        if(stop_ocr((void*)stop,0)||TessBaseAPIRecognize(api,monitor)!=0)
-            fz_throw(ctx,FZ_ERROR_ABORT,"Recognition stopped");
-        tsv=TessBaseAPIGetTsvText(api,0);
-        if(!tsv||strlen(tsv)>4194304)fz_throw(ctx,FZ_ERROR_LIMIT,"OCR page too large");
-        out=fz_new_output_with_path(ctx,output,0);
-        fz_write_string(ctx,out,tsv);
-        fz_close_output(ctx,out);
+    fz_var(pix); fz_var(page); fz_var(monitor);
+    fz_try(ctx) {
+        if (stop_ocr((void*)stop,0)) fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
+        page=fz_load_page(ctx,(fz_document*)s->doc,index);
+        fz_matrix matrix=fz_scale(scale,scale);
+        fz_irect box=fz_round_rect(fz_transform_rect(fz_bound_page(ctx,page),matrix));
+        double w=(double)box.x1-box.x0, h=(double)box.y1-box.y0;
+        // Allow rounding to an outward pixel boundary.
+        if (!(w>0 && h>0 && w<=8194 && h<=8194 && w*h<=8020000))
+            fz_throw(ctx,FZ_ERROR_LIMIT,"OCR page too large");
+        pix=fz_new_pixmap_from_page(ctx,page,matrix,fz_device_gray(ctx),0);
+        int dpi=(int)roundf(72*scale);
+        unsigned char digest[32];
+        fz_sha256 hash;
+        fz_sha256_init(&hash);
+        for (int y=0;y<pix->h;y++)
+            fz_sha256_update(&hash,pix->samples+(ptrdiff_t)y*pix->stride,pix->w);
+        fz_sha256_final(&hash,digest);
+        // Only reuse an exact raster from this immutable document and model.
+        if (!s->text || s->width!=pix->w || s->height!=pix->h || s->dpi!=dpi ||
+            memcmp(digest,s->digest,sizeof(digest))!=0) {
+            if (s->text) { TessDeleteText(s->text); s->text=NULL; }
+            monitor=TessMonitorCreate();
+            if (!monitor) fz_throw(ctx,FZ_ERROR_LIMIT,"Missing OCR monitor");
+            TessMonitorSetCancelThis(monitor,(void*)stop);
+            TessMonitorSetCancelFunc(monitor,stop_ocr);
+            TessMonitorSetDeadlineMSecs(monitor,120000);
+            TessBaseAPISetImage(s->api,pix->samples,pix->w,pix->h,1,(int)pix->stride);
+            TessBaseAPISetSourceResolution(s->api,dpi);
+            TessBaseAPISetPageSegMode(s->api,PSM_AUTO);
+            if (stop_ocr((void*)stop,0) || TessBaseAPIRecognize(s->api,monitor)!=0)
+                fz_throw(ctx,FZ_ERROR_ABORT,"Recognition stopped");
+            s->text=TessBaseAPIGetTsvText(s->api,0);
+            if (!s->text || strlen(s->text)>4194304)
+                fz_throw(ctx,FZ_ERROR_LIMIT,"OCR page too large");
+            memcpy(s->digest,digest,sizeof(digest));
+            s->width=pix->w; s->height=pix->h; s->dpi=dpi;
+        }
     }
-    fz_always(ctx){
-        fz_drop_output(ctx,out);
-        if(tsv)TessDeleteText(tsv);
-        if(monitor)TessMonitorDelete(monitor);
-        if(api)ocr_fin(ctx,api);
+    fz_always(ctx) {
+        TessBaseAPIClear(s->api);
+        if (monitor) TessMonitorDelete(monitor);
         fz_drop_pixmap(ctx,pix);
+        fz_drop_page(ctx,page);
     }
-    fz_catch(ctx){fz_rethrow(ctx);}
+    fz_catch(ctx) { fz_ignore_error(ctx); return NULL; }
+    return s->text;
 }
 static void searchable(fz_context *ctx,pdf_document *doc,int count,const char *dest,
                        const char *models,const void *stop){

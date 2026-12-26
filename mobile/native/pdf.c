@@ -10,7 +10,7 @@ extern int bpdf_interrupted(const void *);
 #include "recognize.h"
 #include "archive.h"
 #include "objects.h"
-enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, OCR_TEXT, OCR_PDF, ARCHIVE, HIGHLIGHT, OBJECTS, EDIT_LINE, EDIT_IMAGE };
+enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, RESERVED_OCR_TEXT, OCR_PDF, ARCHIVE, HIGHLIGHT, OBJECTS, EDIT_LINE, EDIT_IMAGE };
 int bpdf_page_op(const char *path, const char *password, int op, int index,
                  const char *output, const char *note, float x, float y, const void *stop) {
     fz_context *ctx=fz_new_context(NULL,NULL,32*1024*1024);
@@ -92,8 +92,6 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
             fz_close_output(ctx,stream);
             fz_save_buffer(ctx,text,output);
             result=1;
-        } else if(op==OCR_TEXT){
-            recognize(ctx,doc,index,x,note,output,stop);result=1;
         } else if(op==OCR_PDF){
             searchable(ctx,doc,count,output,note,stop);result=count;
         } else if (op==LAYOUT) {

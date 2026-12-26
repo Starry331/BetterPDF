@@ -291,7 +291,7 @@ impl Workspace {
         }
         if command == "draft" {
             let text = self.client.as_ref().and_then(Client::draft_text);
-            return Ok(json!({"text":text}));
+            return Ok(json!({"text":text,"status":self.client.as_ref().map(Client::draft_status)}));
         }
         if command == "leave" {
             self.host = None;

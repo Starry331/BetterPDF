@@ -34,7 +34,7 @@ impl Outbox {
         id.update(certificate.as_bytes());
         let file = dir.join(format!("{:x}.sealed", id.finalize()));
         let lock = file.with_extension("lock");
-        if fs::symlink_metadata(&lock).is_ok_and(|m| !m.is_file()) {
+        if fs::symlink_metadata(&lock).is_ok_and(|m| !m.is_file() || !crate::recovery::plain(&m)) {
             return Err(READ_ERROR.into());
         }
         let guard = fs::OpenOptions::new()
@@ -91,7 +91,7 @@ impl Outbox {
     pub fn load(&self) -> Result<Option<(Pending, bool)>, String> {
         match fs::symlink_metadata(&self.file) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Ok(m) if m.is_file() && m.len() <= LIMIT => (),
+            Ok(m) if m.is_file() && crate::recovery::plain(&m) && m.len() <= LIMIT => (),
             _ => return Err(READ_ERROR.into()),
         }
         let mut input = fs::File::open(&self.file).map_err(|_| READ_ERROR)?;
@@ -118,7 +118,9 @@ impl Outbox {
     pub fn clear(&self) -> Result<(), String> {
         match fs::remove_file(&self.file) {
             Ok(()) => crate::recovery::sync_directory(self.file.parent().ok_or(SAVE_ERROR)?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                crate::recovery::sync_directory(self.file.parent().ok_or(SAVE_ERROR)?)
+            }
             _ => Err(SAVE_ERROR.into()),
         }
     }
