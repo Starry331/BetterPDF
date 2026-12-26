@@ -99,6 +99,7 @@
      docs=docs.map(x=>x.id===d.id?{...x,dirty:false}:x);
     }
    }
+   if(choice==='discard')for(const d of docs)await invoke('close_document',{id:d.id});
    await invoke('quit_application');
   }catch(e){quitError=String(e);}finally{quitBusy=false;}
  }
@@ -169,7 +170,31 @@
  }
  $effect(()=>{if(native&&isMac)invoke('update_native_menu',{language:lang,hasDocument:!!active}).catch(e=>notify(String(e)));});
  onMount(()=>{if(!native||!isMac)return;let ended=false;let stop:(()=>void)|undefined;listen<string>('menu-action',e=>{menuAction(e.payload).catch(e=>notify(String(e)));}).then(fn=>{if(ended)fn();else stop=fn;});return()=>{ended=true;stop?.();};});
- onMount(()=>{const timer=setInterval(()=>syncRooms(),2000);return()=>clearInterval(timer);});
+ type Recovery={key:string;modified:number;bytes:number};
+ let recovered=$state<Recovery[]>([]);
+ async function restoreCopy(row:Recovery,discard=false){
+  const ext=row.key.split('.').pop()!;
+  try{
+   if(discard){
+    if(!await confirm(t('删除这份本机恢复副本？','Delete this recovery copy?')))return;
+   }else{
+    const output=await save({defaultPath:'BPDF-'+row.modified+'.'+ext,filters:[{name:ext.toUpperCase(),extensions:[ext]}]});
+    if(!output)return;
+    await invoke('recovery_export',{key:row.key,output});
+    await openPaths([output]);
+   }
+   await invoke('recovery_remove',{key:row.key});
+   recovered=recovered.filter(r=>r.key!==row.key);
+  }catch(e){notify(String(e))}
+ }
+ onMount(()=>{
+  if(!native)return;
+  invoke<Recovery[]>('recovery_list').then(rows=>recovered=rows).catch(e=>notify(String(e)));
+  const resume=()=>{if(!document.hidden)void syncRooms(true)};
+  const timer=setInterval(()=>{if(!document.hidden&&Object.keys(rooms).length)void syncRooms()},350);
+  document.addEventListener('visibilitychange',resume);window.addEventListener('online',resume);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',resume);window.removeEventListener('online',resume)};
+ });
  const historyRows=new TaskHistory();
  let clearingHistory=$state(false);
  async function clearHistory(){
@@ -225,6 +250,14 @@
   <main use:motion={{key:section,kind:'page'}}>
    {#if section==='home'}
     <div class="home-page"><div class="home-heading"><h1>Better PDF</h1><p>Make PDF better</p></div>
+     {#if recovered.length}
+      <div class="section-heading"><h2>{t('自动保存的本机副本','Autosaved on this device')}</h2></div>
+      {#each recovered as row (row.key)}
+       <div class="section-heading"><span>{row.key.split('.').pop()?.toUpperCase()} · {new Date(row.modified*1000).toLocaleString()} · {Math.ceil(row.bytes/1024)} KB</span>
+       <button class="text-button" onclick={()=>restoreCopy(row)}>{t('恢复并另存','Recover a copy')}</button>
+       <button class="text-button subdued" onclick={()=>restoreCopy(row,true)}>{t('删除','Delete')}</button></div>
+      {/each}
+     {/if}
      <button class="open-zone" onclick={choosePDF}><div class="paper-art"><div class="paper-back"></div><div class="paper-front"><span class="paper-corner"></span><span class="paper-label">PDF</span><i></i><i></i><i></i></div><span class="paper-plus"><Plus size={21}/></span></div><div class="open-copy"><strong>{t('打开文档','Open a document')}</strong><span>{t('PDF、Word、Excel、PowerPoint','PDF, Word, Excel, PowerPoint')}</span><small>{t('默认本地处理，协作由你开启','Local by default. Share only when you choose.')}</small></div><span class="open-button"><FolderOpen size={17}/>{t('选择文件','Choose a file')}<kbd>⌘ O</kbd></span></button>
      <div class="section-heading"><h2>{t('常用工具','Everyday essentials')}</h2><button class="text-button" onclick={()=>section='tools'}>{t('查看全部 34 个工具','Explore all 34 tools')}<ArrowRight size={15}/></button></div>
      <div class="quick-grid">{#each popular as id}{@const tool=toolById(id)}{@const Icon=toolIcon(id)}<button class="quick-card" use:motion={{kind:'item'}} onclick={()=>launchTool(tool)}><span class="tool-icon {toolColor(id)}"><Icon size={21}/></span><strong>{tool[lang==='zh'?'zh':'en']}</strong><span>{tool[lang==='zh'?'desc':'descEn']}</span><ArrowUpRight size={15} class="card-arrow"/></button>{/each}</div>

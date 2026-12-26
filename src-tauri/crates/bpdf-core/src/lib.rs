@@ -1,4 +1,5 @@
 //! Shared lifecycle primitives: no GUI, subprocess, networking or filesystem access.
+pub mod cache;
 pub mod operations;
 pub mod scheduler;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};

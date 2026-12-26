@@ -1,4 +1,5 @@
 <script lang="ts">
+ import {pageOrder} from "./page-order";
  import {pageRange,selectInputs} from './tool-input';
  import {compressionPresets,safePreset} from './tool-presets';
  import {motion,surfaceTransition} from './motion';
@@ -68,6 +69,20 @@
   }catch(e){localError=String(e);}
  }
  function move(i:number,d:number){const a=[...files];[a[i],a[i+d]]=[a[i+d],a[i]];files=a;preview=null;}
+ async function pagePreset(kind:'odd'|'even'|'duplex'|'reverse'){
+  if(busy||files.length!==1)return;
+  busy=true;localError='';
+  const key=sourceSignature,controller=new AbortController();
+  inspecting=controller;
+  try{
+   const {pages}=await api.preview('extract',[...files],{...parameters(),pages:'1'},controller.signal);
+   if(controller.signal.aborted||key!==sourceSignature)return;
+   if(!Number.isInteger(pages)||pages<1||pages>20000)throw Error(t('页数超出范围','Invalid page count'));
+   if(kind==='even'&&pages<2)throw Error(t('没有偶数页','No even pages'));
+   options.pages=pageOrder(pages,kind).join(',');
+  }catch(e){if(!controller.signal.aborted)localError=String(e)}
+  finally{inspecting=null;busy=false}
+ }
  async function inspect(){
   if(busy||inputHint)return;
   busy=true;previewError='';preview=null;
@@ -93,6 +108,15 @@
    <div class="option-grid">
     {#each fields as field}
      {#if field==='pages'}<label class="wide">{t(...labels.pages)}<input bind:value={options.pages} placeholder={tool.id==='delete'?t('要删除的页码，如 2,4-6','Pages to delete, e.g. 2,4-6'):t('全部页面，或 1-5,8,12-10','All pages, or 1-5,8,12-10')} oninput={()=>preview=null}/></label>
+     {#if ['extract','reorder'].includes(tool.id)&&files.length===1}
+      <div class="wide page-presets">
+       <button type="button" class="secondary" disabled={busy} onclick={()=>pagePreset('odd')}>{t('提取奇数页','Odd pages')}</button>
+       <button type="button" class="secondary" disabled={busy} onclick={()=>pagePreset('even')}>{t('提取偶数页','Even pages')}</button>
+       <button type="button" class="secondary" disabled={busy} onclick={()=>pagePreset('reverse')}>{t('倒序','Reverse')}</button>
+       <button type="button" class="secondary" disabled={busy} onclick={()=>pagePreset('duplex')}>{t('双面扫描交错','Interleave scans')}</button>
+       <small>{t('交错适用于先扫全部正面，再逆序扫背面的文件。','Interleave when fronts come first and backs are scanned in reverse.')}</small>
+      </div>
+     {/if}
      {:else if ['width','height','left','top','right','bottom','chunk','dpi','size','opacity'].includes(field)}<label>{t(...labels[field])}<input type="number" min={field==='opacity'?0.05:field==='chunk'?1:0} max={field==='opacity'?1:field==='dpi'?(tool.id==='ocr'?288:600):14400} step={field==='opacity'?0.05:1} bind:value={options[field]} oninput={()=>{preview=null;if(field==='watermarkText')options.watermarkRegion=null;}}/></label>
      {:else if field==='autoRotate'}<label class="wide"><span><input type="checkbox" bind:checked={options.autoRotate}/> {t('自动纠正扫描页方向','Auto-correct scanned page orientation')}</span><small>{t('无法可靠判断时保留原方向并提示。','Keeps the original direction and reports uncertain pages.')}</small></label>
      {:else if field==='angle'}<label class="wide">{t('旋转角度','Rotation')}<select bind:value={options.angle}><option value={90}>90° ↻</option><option value={180}>180°</option><option value={270}>90° ↺</option></select></label>
@@ -134,4 +158,4 @@
 .sizes button[aria-pressed=true] { color:white;background:#3466d8;font-weight:600 }
 .sizes + .hint { margin-top: 8px; }
 .saving {display:block;font-variant-numeric:tabular-nums;margin-top:4px}
-</style>
+.page-presets{display:flex;flex-wrap:wrap;gap:6px}.page-presets small{width:100%;color:var(--muted)}</style>

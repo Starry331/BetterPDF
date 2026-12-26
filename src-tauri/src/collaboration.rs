@@ -20,7 +20,7 @@ mod wire {
   impl Write for Probe{fn write(&mut self,b:&[u8])->std::io::Result<usize>{assert!(self.session.try_lock().is_some());Ok(b.len())}fn flush(&mut self)->std::io::Result<()>{Ok(())}}
   let token=Invitation::decode(&host.invitation).unwrap().token;let mut bytes=Vec::new();send(&mut bytes,&json!({"token":token,"op":"sync","revision":0})).unwrap();
   let room=Room{document:Arc::new(DesktopDocument{session:session.clone(),engine:engine.clone()}),token,stop:Arc::new(AtomicBool::new(false)),seen:Mutex::new(VecDeque::new()),hash:Mutex::new(None)};
-  serve(&room,&mut Probe{input:std::io::Cursor::new(bytes),session:session.clone()}).unwrap();
+  let mut probe=Probe{input:std::io::Cursor::new(bytes),session:session.clone()};let request=receive(&mut probe).unwrap();serve(&room,&mut probe,request).unwrap();
   let edit=json!({"kind":"text","insert":true,"page":0,"rect":[50,200,500,250],"size":16,"text":"Shared edit","font":"Helvetica"});
   let first=a.exchange(Some((edit.clone(),0)),temp.path()).unwrap().unwrap();assert_eq!(first.revision,1);
   // The same ID must never acknowledge a different edit as successful.

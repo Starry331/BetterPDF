@@ -46,7 +46,10 @@ impl Snapshot {
 #[derive(Clone,Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct SessionView{pub format:String,pub id:String,pub path:String,pub name:String,pub pages:usize,pub bounds:Value,pub outline:Value,pub revision:u64,pub dirty:bool,pub can_undo:bool,pub can_redo:bool}
-pub struct Session{pub edit_lock:Arc<Mutex<()>>,pub original_stamp:Option<(u64,std::time::SystemTime)>,pub view:SessionView,pub dir:PathBuf,pub versions:Vec<PathBuf>,pub cursor:usize,pub password:String,pub saved_cursor:usize,pub page_revisions:std::collections::HashMap<usize,u64>,pub revision_floor:u64}
+pub struct Session{
+ pub recovery:Option<PathBuf>,
+ responses:bpdf_core::cache::Recent<String,Arc<Vec<u8>>>,
+pub edit_lock:Arc<Mutex<()>>,pub original_stamp:Option<(u64,std::time::SystemTime)>,pub view:SessionView,pub dir:PathBuf,pub versions:Vec<PathBuf>,pub cursor:usize,pub password:String,pub saved_cursor:usize,pub page_revisions:std::collections::HashMap<usize,u64>,pub revision_floor:u64}
 fn file_stamp(path:&Path)->Option<(u64,std::time::SystemTime)>{let m=fs::metadata(path).ok()?;Some((m.len(),m.modified().ok()?))}
 pub fn create_private_session_dir(path:&Path)->std::io::Result<()>{
  let mut builder=fs::DirBuilder::new();builder.recursive(true);
@@ -54,6 +57,24 @@ pub fn create_private_session_dir(path:&Path)->std::io::Result<()>{
  builder.create(path)
 }
 impl Session{
+ pub fn forget(&self)->Result<(),String>{
+  if let Some(root)=&self.recovery {crate::recovery::remove(root,&format!("{}.{}",self.view.id,self.view.format))?;}
+  Ok(())
+ }
+ fn checkpoint(&self,source:&Path)->Result<(),String>{
+  if let Some(root)=&self.recovery {
+   crate::recovery::put(root,&format!("{}.{}",self.view.id,self.view.format),source)?;
+  }
+  Ok(())
+ }
+ pub fn cached(&mut self,revision:Option<u64>,key:&String)->Option<Arc<Vec<u8>>>{
+  if revision.is_some_and(|r|r!=self.view.revision){return None}
+  self.responses.get(key)
+ }
+ pub fn remember(&mut self,rev:u64,key:String,bytes:Vec<u8>){
+  if rev==self.view.revision{let size=bytes.len()+key.len();self.responses.put(key,Arc::new(bytes),size);}
+ }
+
  pub fn snapshot(&self,revision:Option<u64>)->Result<Snapshot,String>{
   if revision.is_some_and(|r|r!=self.view.revision){return Err("STALE_REVISION: document changed".into())}
   let lease=tempfile::Builder::new().prefix("lease-").tempdir_in(self.dir.parent().ok_or("Missing cache directory")?).map_err(|e|e.to_string())?;
@@ -79,7 +100,7 @@ impl Session{
   let id=Uuid::new_v4().to_string();let dir=cache.join(&id);create_private_session_dir(&dir).map_err(|e|e.to_string())?;
   let snapshot=dir.join("original.pdf");fs::copy(&path,&snapshot).map_err(|e|e.to_string())?;
   let view=SessionView{format:"pdf".into(),id,path:path.to_string_lossy().into(),name:path.file_name().unwrap_or_default().to_string_lossy().into(),pages:info["pages"].as_u64().unwrap_or(0) as usize,bounds:info["bounds"].clone(),outline:info["outline"].clone(),revision:0,dirty:false,can_undo:false,can_redo:false};
-  Ok(Self{edit_lock:Default::default(),original_stamp:file_stamp(&path),view,dir,versions:vec![snapshot],cursor:0,password,saved_cursor:0,page_revisions:Default::default(),revision_floor:0})
+  Ok(Self{recovery:None,responses:bpdf_core::cache::Recent::new(8<<20,64),edit_lock:Default::default(),original_stamp:file_stamp(&path),view,dir,versions:vec![snapshot],cursor:0,password,saved_cursor:0,page_revisions:Default::default(),revision_floor:0})
  }
  pub fn current(&self)->&Path{&self.versions[self.cursor]}
  pub fn office_source(&self)->PathBuf{self.current().with_extension(&self.view.format)}
@@ -104,12 +125,15 @@ impl Session{
  }
  pub fn adopt(&mut self,engine:&Engine,source:&Path,name:String,revision:u64)->Result<SessionView,String>{
   let info=engine.info(source,"")?;let target=self.dir.join(format!("remote-{}.pdf",Uuid::new_v4()));fs::copy(source,&target).map_err(|e|e.to_string())?;
+  self.checkpoint(&target)?;self.responses.clear();
   for old in self.versions.drain(..){let _=fs::remove_file(old);}self.versions.push(target);self.cursor=0;self.saved_cursor=usize::MAX;self.password.clear();self.view.name=name;self.view.pages=info["pages"].as_u64().ok_or("Invalid snapshot")?as usize;self.view.bounds=info["bounds"].clone();self.view.outline=info["outline"].clone();self.view.revision=revision;self.revision_floor=revision;self.page_revisions.clear();self.view.dirty=true;self.view.can_undo=false;self.view.can_redo=false;
   for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten(){if entry.file_name().to_string_lossy().starts_with("render-"){let _=fs::remove_file(entry.path());}}Ok(self.view.clone())
  }
  fn trim_history(&mut self){let mut bytes:u64=self.versions.iter().filter_map(|p|fs::metadata(p).ok()).map(|m|m.len()).sum();if self.view.format!="pdf"{bytes+=self.versions.iter().filter_map(|p|fs::metadata(p.with_extension(&self.view.format)).ok()).map(|m|m.len()).sum::<u64>();}while self.versions.len()>2&&(self.versions.len()>32||bytes>512*1024*1024){let old=self.versions.remove(1);bytes=bytes.saturating_sub(fs::metadata(&old).map(|m|m.len()).unwrap_or(0));if self.view.format!="pdf"{bytes=bytes.saturating_sub(fs::metadata(old.with_extension(&self.view.format)).map(|m|m.len()).unwrap_or(0));let _=fs::remove_file(old.with_extension(&self.view.format));}let _=fs::remove_file(old);self.cursor-=1;if self.saved_cursor==1{self.saved_cursor=usize::MAX;}else if self.saved_cursor!=usize::MAX&&self.saved_cursor>1{self.saved_cursor-=1;}}}
- pub fn history(&mut self,direction:&str)->Result<SessionView,String>{match direction{"undo" if self.cursor>0=>self.cursor-=1,"redo" if self.cursor+1<self.versions.len()=>self.cursor+=1,_=>return Err("No history in that direction".into())}self.update();self.revision_floor=self.view.revision;Ok(self.view.clone())}
- fn update(&mut self){self.view.revision+=1;self.view.dirty=self.cursor!=self.saved_cursor;self.view.can_undo=self.cursor>0;self.view.can_redo=self.cursor+1<self.versions.len();for e in fs::read_dir(&self.dir).into_iter().flatten().flatten(){if e.file_name().to_string_lossy().starts_with("render-"){let _=fs::remove_file(e.path());}}}
+ pub fn history(&mut self,direction:&str)->Result<SessionView,String>{let next=match direction{"undo" if self.cursor>0=>self.cursor-1,"redo" if self.cursor+1<self.versions.len()=>self.cursor+1,_=>return Err("No history in that direction".into())};
+  if next==self.saved_cursor{self.forget()?}else{self.checkpoint(&self.versions[next].with_extension(&self.view.format))?}
+  self.cursor=next;self.update();self.revision_floor=self.view.revision;Ok(self.view.clone())}
+ fn update(&mut self){self.responses.clear();self.view.revision+=1;self.view.dirty=self.cursor!=self.saved_cursor;self.view.can_undo=self.cursor>0;self.view.can_redo=self.cursor+1<self.versions.len();for e in fs::read_dir(&self.dir).into_iter().flatten().flatten(){if e.file_name().to_string_lossy().starts_with("render-"){let _=fs::remove_file(e.path());}}}
  pub fn render(&self,engine:&Engine,page:usize,scale:f64)->Result<PathBuf,String>{self.snapshot(None)?.render(engine,page,scale,&fresh_cancel())}
  fn trim_cache(&self,keep:&Path){trim_render_cache(&self.dir,keep);}
 
@@ -123,9 +147,9 @@ impl Session{
   temp.as_file().sync_all().map_err(|e|e.to_string())?;
   if file_stamp(&output)!=self.original_stamp{return Err("Original file changed during save. Use Save As.".into())}
   temp.persist(&output).map_err(|e|e.to_string())?;
-  self.original_stamp=file_stamp(&output);self.saved_cursor=self.cursor;self.view.dirty=false;Ok(())
+  self.original_stamp=file_stamp(&output);self.saved_cursor=self.cursor;self.view.dirty=false;self.forget()
  }
- pub fn save(&mut self,output:&Path)->Result<(),String>{if crate::office::format(output)!=self.view.format{return Err(format!("Save this document as .{}",self.view.format))}if output.exists(){return Err("Output already exists. Choose a new name to preserve the original.".into())}let parent=output.parent().ok_or("Invalid output path")?;let temp=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(if self.view.format=="pdf"{self.current().to_path_buf()}else{self.office_source()},temp.path()).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;temp.persist_noclobber(output).map_err(|e|e.to_string())?;self.saved_cursor=self.cursor;self.view.dirty=false;Ok(())}
+ pub fn save(&mut self,output:&Path)->Result<(),String>{if crate::office::format(output)!=self.view.format{return Err(format!("Save this document as .{}",self.view.format))}if output.exists(){return Err("Output already exists. Choose a new name to preserve the original.".into())}let parent=output.parent().ok_or("Invalid output path")?;let temp=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(if self.view.format=="pdf"{self.current().to_path_buf()}else{self.office_source()},temp.path()).map_err(|e|e.to_string())?;temp.as_file().sync_all().map_err(|e|e.to_string())?;temp.persist_noclobber(output).map_err(|e|e.to_string())?;self.saved_cursor=self.cursor;self.view.dirty=false;self.forget()}
 }
 impl Drop for Session{fn drop(&mut self){let _=fs::remove_dir_all(&self.dir);}}
 
@@ -144,7 +168,7 @@ mod tests {
  fn cache_eviction_preserves_requested_page_and_document() {
   let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("session");fs::create_dir(&dir).unwrap();
   let original=dir.join("original.pdf");fs::write(&original,b"original").unwrap();
-  let s=Session{edit_lock:Default::default(),original_stamp:None,view:SessionView{format:"pdf".into(),id:"test".into(),path:original.to_string_lossy().into(),name:"test.pdf".into(),pages:1,bounds:json!([]),outline:json!([]),revision:0,dirty:false,can_undo:false,can_redo:false},dir,versions:vec![original.clone()],cursor:0,password:String::new(),saved_cursor:0,page_revisions:Default::default(),revision_floor:0};
+  let s=Session{recovery:None,responses:bpdf_core::cache::Recent::new(8<<20,64),edit_lock:Default::default(),original_stamp:None,view:SessionView{format:"pdf".into(),id:"test".into(),path:original.to_string_lossy().into(),name:"test.pdf".into(),pages:1,bounds:json!([]),outline:json!([]),revision:0,dirty:false,can_undo:false,can_redo:false},dir,versions:vec![original.clone()],cursor:0,password:String::new(),saved_cursor:0,page_revisions:Default::default(),revision_floor:0};
   let keep=s.dir.join("render-current.png");let old=s.dir.join("render-old.png");
   fs::File::create(&keep).unwrap().set_len(97*1024*1024).unwrap();
   fs::File::create(&old).unwrap().set_len(1024).unwrap();
@@ -161,7 +185,7 @@ mod tests {
  fn history_tracks_the_last_saved_version_and_never_overwrites() {
   let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("session");fs::create_dir(&dir).unwrap();
   let original=dir.join("original.pdf");let edited=dir.join("edited.pdf");fs::write(&original,b"original").unwrap();fs::write(&edited,b"edited").unwrap();
-  let mut s=Session{edit_lock:Default::default(),original_stamp:None,view:SessionView{format:"pdf".into(),id:"test".into(),path:original.to_string_lossy().into(),name:"test.pdf".into(),pages:1,bounds:json!([[0,0,100,100]]),outline:json!([]),revision:1,dirty:true,can_undo:true,can_redo:false},dir,versions:vec![original.clone(),edited],cursor:1,password:String::new(),saved_cursor:0,page_revisions:Default::default(),revision_floor:0};
+  let mut s=Session{recovery:None,responses:bpdf_core::cache::Recent::new(8<<20,64),edit_lock:Default::default(),original_stamp:None,view:SessionView{format:"pdf".into(),id:"test".into(),path:original.to_string_lossy().into(),name:"test.pdf".into(),pages:1,bounds:json!([[0,0,100,100]]),outline:json!([]),revision:1,dirty:true,can_undo:true,can_redo:false},dir,versions:vec![original.clone(),edited],cursor:1,password:String::new(),saved_cursor:0,page_revisions:Default::default(),revision_floor:0};
   let output=temp.path().join("copy.pdf");s.save(&output).unwrap();assert!(!s.view.dirty);assert_eq!(fs::read(&output).unwrap(),b"edited");
   assert!(s.history("undo").unwrap().dirty);assert!(!s.history("redo").unwrap().dirty);
   assert!(s.save(&original).is_err());assert_eq!(fs::read(&original).unwrap(),b"original");
@@ -174,7 +198,7 @@ mod tests {
   use std::io::Write;
   let temp=tempfile::tempdir().unwrap();let dir=temp.path().join("session");fs::create_dir(&dir).unwrap();let original=dir.join("original.pdf");fs::write(&original,b"preview").unwrap();
   let source=original.with_extension("docx");let mut z=zip::ZipWriter::new(fs::File::create(&source).unwrap());z.start_file("word/document.xml",zip::write::SimpleFileOptions::default()).unwrap();z.write_all(b"<document><r><t>Original</t></r></document>").unwrap();z.finish().unwrap();
-  let mut s=Session{edit_lock:Default::default(),original_stamp:None,view:SessionView{format:"docx".into(),id:"test".into(),path:source.to_string_lossy().into(),name:"test.docx".into(),pages:1,bounds:json!([[0,0,100,100]]),outline:json!([]),revision:0,dirty:false,can_undo:false,can_redo:false},dir,versions:vec![original.clone()],cursor:0,password:String::new(),saved_cursor:0,page_revisions:Default::default(),revision_floor:0};
+  let mut s=Session{recovery:None,responses:bpdf_core::cache::Recent::new(8<<20,64),edit_lock:Default::default(),original_stamp:None,view:SessionView{format:"docx".into(),id:"test".into(),path:source.to_string_lossy().into(),name:"test.docx".into(),pages:1,bounds:json!([[0,0,100,100]]),outline:json!([]),revision:0,dirty:false,can_undo:false,can_redo:false},dir,versions:vec![original.clone()],cursor:0,password:String::new(),saved_cursor:0,page_revisions:Default::default(),revision_floor:0};
   let engine=Engine::new(temp.path().join("missing-runtime"));let cancel=fresh_cancel();assert!(s.office_edit(&engine,0,"New","text",&json!({}),0,&cancel).is_err());assert_eq!(s.view.revision,0);assert_eq!(s.office_page(0,"","").unwrap().items[0].text,"Original");assert_eq!(fs::read_dir(&s.dir).unwrap().count(),2);
   cancel.store(true,std::sync::atomic::Ordering::Relaxed);assert!(s.office_edit(&engine,0,"New","text",&json!({}),0,&cancel).is_err());assert_eq!(fs::read_dir(&s.dir).unwrap().count(),2);
  }
@@ -229,6 +253,7 @@ pub fn apply_edit(document:&Arc<Mutex<Session>>,engine:&Engine,edit:Value,base:O
  let mut d=document.lock();
  if d.view.revision!=snapshot.view.revision{return Err("COLLAB_CONFLICT: document changed while editing".into())}
  let path=d.dir.join(format!("edit-{}.pdf",Uuid::new_v4()));fs::rename(stage,&path).map_err(|e|e.to_string())?;
+ if let Err(e)=d.checkpoint(&path){let _=fs::remove_file(&path);return Err(e)}
  if d.saved_cursor>d.cursor{d.saved_cursor=usize::MAX;}
  let next=d.cursor+1;for old in d.versions.drain(next..){let _=fs::remove_file(old);}
  d.versions.push(path);d.cursor+=1;d.view.bounds=info["bounds"].clone();d.trim_history();d.update();
@@ -253,6 +278,7 @@ impl PreparedOffice{
   let pdf=session.dir.join(format!("edit-{}.pdf",Uuid::new_v4()));let source=pdf.with_extension(&session.view.format);
   fs::rename(&self.source,&source).map_err(|e|e.to_string())?;
   if let Err(e)=fs::rename(&self.pdf,&pdf){let _=fs::remove_file(source);return Err(e.to_string())}
+  if let Err(e)=session.checkpoint(&source){let _=fs::remove_file(&pdf);let _=fs::remove_file(&source);return Err(e)}
   if session.saved_cursor>session.cursor{session.saved_cursor=usize::MAX;}
   for old in session.versions.drain(session.cursor+1..){let _=fs::remove_file(old.with_extension(&session.view.format));let _=fs::remove_file(old);}
   session.versions.push(pdf);session.cursor+=1;session.view.pages=self.info["pages"].as_u64().unwrap()as usize;

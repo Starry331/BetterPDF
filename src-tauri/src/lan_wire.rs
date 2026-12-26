@@ -12,7 +12,7 @@ const MAX_FRAME:usize=256*1024;
 const MAX_PDF:u64=2*1024*1024*1024;
 fn err(e:impl std::fmt::Display)->String{e.to_string()}
 pub fn local_address(ip:IpAddr)->bool{match ip{IpAddr::V4(a)=>a.is_private()||a.is_loopback()||a.is_link_local(),IpAddr::V6(a)=>a.is_loopback()||(a.segments()[0]&0xfe00==0xfc00)||(a.segments()[0]&0xffc0==0xfe80)}}
-fn send(s:&mut impl Write,v:&Value)->Result<(),String>{let b=serde_json::to_vec(v).map_err(err)?;if b.len()>MAX_FRAME{return Err("Collaboration message is too large".into())}s.write_all(&(b.len()as u32).to_be_bytes()).map_err(err)?;s.write_all(&b).map_err(err)?;s.flush().map_err(err)}
+fn send(s:&mut impl Write,v:&Value)->Result<(),String>{let b=serde_json::to_vec(v).map_err(err)?;if b.len()>MAX_FRAME{return Err("Collaboration message is too large".into())}let mut packet=Vec::with_capacity(b.len()+4);packet.extend_from_slice(&(b.len() as u32).to_be_bytes());packet.extend_from_slice(&b);s.write_all(&packet).map_err(err)?;s.flush().map_err(err)}
 fn receive(s:&mut impl Read)->Result<Value,String>{let mut n=[0;4];s.read_exact(&mut n).map_err(err)?;let len=u32::from_be_bytes(n)as usize;if len>MAX_FRAME{return Err("Collaboration message exceeds limit".into())}let mut b=vec![0;len];s.read_exact(&mut b).map_err(err)?;serde_json::from_slice(&b).map_err(err)}
 // Per-operation socket timeouts alone can be kept alive forever by a peer
 // sending one byte at a time. Bound the entire handshake/request lifetime.
@@ -66,13 +66,28 @@ impl Host{
   let stop=Arc::new(AtomicBool::new(false));let room=Arc::new(Room{document,token,stop:stop.clone(),seen:Mutex::new(VecDeque::new()),hash:Mutex::new(None)});let config=Arc::new(config);let active=Arc::new(AtomicUsize::new(0));
   thread::Builder::new().name("bpdf-lan-listener".into()).spawn(move||{while !room.stop.load(Ordering::Acquire){match listener.accept(){Ok((socket,peer))=>{
    if !local_address(peer.ip())||active.load(Ordering::Relaxed)>=8||!admission.lock().accept(peer.ip(),Instant::now()){continue}
-   let Ok(lease)=peers.attach(&socket)else{continue};let admission=admission.clone();active.fetch_add(1,Ordering::Relaxed);let room=room.clone();let config=config.clone();let slot=ConnectionSlot(active.clone());let _=thread::Builder::new().name("bpdf-lan-peer".into()).spawn(move||{let _slot=slot;let _lease=lease;let _=socket.set_nonblocking(false);let _=socket.set_read_timeout(Some(Duration::from_secs(15)));let _=socket.set_write_timeout(Some(Duration::from_secs(30)));if let Ok(conn)=ServerConnection::new(config){let mut stream=StreamOwned::new(conn,DeadlineSocket::new(socket,Duration::from_secs(15)));let result=(||{stream.sock.phase(Duration::from_secs(10),Duration::from_secs(10));while stream.conn.is_handshaking(){stream.conn.complete_io(&mut stream.sock).map_err(|_|"TLS handshake failed")?;}stream.sock.phase(Duration::from_secs(15),Duration::from_secs(120));serve(&room,&mut stream)})();if let Err(e)=result{#[cfg(test)] eprintln!("Server protocol error: {e}");if e=="Invitation expired or unauthorized"{admission.lock().failed_auth(peer.ip(),Instant::now());}let _=send(&mut stream,&public_error(&e));}stream.conn.send_close_notify();let _=stream.flush();}});
+   let Ok(lease)=peers.attach(&socket)else{continue};let admission=admission.clone();active.fetch_add(1,Ordering::Relaxed);let room=room.clone();let config=config.clone();let slot=ConnectionSlot(active.clone());let _=thread::Builder::new().name("bpdf-lan-peer".into()).spawn(move||{let _slot=slot;let _lease=lease;let _=socket.set_nonblocking(false);let _=socket.set_read_timeout(Some(Duration::from_secs(15)));let _=socket.set_write_timeout(Some(Duration::from_secs(30)));if let Ok(conn)=ServerConnection::new(config){let mut stream=StreamOwned::new(conn,DeadlineSocket::new(socket,Duration::from_secs(15)));let result=(||{stream.sock.phase(Duration::from_secs(10),Duration::from_secs(10));while stream.conn.is_handshaking(){stream.conn.complete_io(&mut stream.sock).map_err(|_|"TLS handshake failed")?;}let mut window=Instant::now();
+    for i in 0..4096 {
+     // Bound authenticated traffic separately from new handshakes.
+     if i%64==0 && i>0 {
+      if window.elapsed()<Duration::from_secs(1){return Err("Collaboration is busy; retry shortly".into())}
+      window=Instant::now();
+     }
+     stream.sock.phase(Duration::from_secs(15),Duration::from_secs(120));
+     let q=receive(&mut stream)?;
+     let again=has(&q,"persistent-v1");
+     serve(&room,&mut stream,q)?;
+     if !again || room.stop.load(Ordering::Acquire){break}
+    }
+    Ok::<(),String>(())})();if let Err(e)=result{#[cfg(test)] eprintln!("Server protocol error: {e}");if e=="Invitation expired or unauthorized"{admission.lock().failed_auth(peer.ip(),Instant::now());}let _=send(&mut stream,&public_error(&e));}stream.conn.send_close_notify();let _=stream.flush();}});
   },Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>thread::sleep(Duration::from_millis(40)),Err(_)=>break}}}).map_err(err)?;
   Ok(Self{invitation,stop,connections})
  }
 }
-fn serve(room:&Room,s:&mut impl ProtocolStream)->Result<(),String>{
- let q=receive(s)?;if !authorized(q["token"].as_str(),&room.token)||room.stop.load(Ordering::Acquire){return Err("Invitation expired or unauthorized".into())}
+const CAPS:[&str;3]=["errors-v1","snapshot-sha256","persistent-v1"];
+fn has(q:&Value,key:&str)->bool{q["capabilities"].as_array().is_some_and(|a|a.iter().any(|x|x==key))}
+fn serve(room:&Room,s:&mut impl ProtocolStream,q:Value)->Result<(),String>{
+ if !authorized(q["token"].as_str(),&room.token)||room.stop.load(Ordering::Acquire){return Err("Invitation expired or unauthorized".into())}
  // No client-supplied paths reach the engine. Images must use the transfer workflow.
  let op=q["op"].as_str().unwrap_or("");
  if op=="edit"{
@@ -93,7 +108,7 @@ fn serve(room:&Room,s:&mut impl ProtocolStream)->Result<(),String>{
  let Some(snapshot)=room.document.capture(known)? else {
   let revision=known.ok_or("Missing document revision")?;
   s.transfer();
-  return send(s,&json!({"ok":true,"revision":revision,"unchanged":true,"capabilities":["errors-v1","snapshot-sha256"]}))
+  return send(s,&json!({"ok":true,"revision":revision,"unchanged":true,"capabilities":CAPS}))
  };
  let revision=snapshot.revision;
  let mut file=File::open(&snapshot.path).map_err(err)?;let size=file.metadata().map_err(err)?.len();if size>MAX_PDF{return Err("Shared PDF exceeds 2 GB limit".into())}
@@ -105,7 +120,7 @@ fn serve(room:&Room,s:&mut impl ProtocolStream)->Result<(),String>{
    let hash=format!("{:x}",hasher.finalize());*room.hash.lock()=Some((revision,hash.clone()));Some(hash)
   }
  }else{None};
- s.transfer();send(s,&json!({"ok":true,"revision":revision,"name":snapshot.name,"bytes":size,"sha256":digest,"capabilities":["errors-v1","snapshot-sha256"]}))?;
+ s.transfer();send(s,&json!({"ok":true,"revision":revision,"name":snapshot.name,"bytes":size,"sha256":digest,"capabilities":CAPS}))?;
  let mut chunk=[0u8;64*1024];loop{if room.stop.load(Ordering::Acquire){return Err("Session ended".into())}let n=file.read(&mut chunk).map_err(err)?;if n==0{break}s.write_all(&chunk[..n]).map_err(err)?;}s.flush().map_err(err)
 }
 fn validate_edit(e:&Value)->Result<(),String>{
@@ -113,24 +128,30 @@ fn validate_edit(e:&Value)->Result<(),String>{
  if e.get("path").is_some()||e.get("input").is_some()||e.get("output").is_some(){return Err("Remote file paths are not accepted. Insert or replace images on the host.".into())}
  if e["kind"]=="text"&&!matches!(e["font"].as_str(),None|Some("__original__"|"Helvetica"|"Times-Roman"|"Courier"|"zh-Hans")){return Err("Unsupported font".into())}Ok(())
 }
-pub struct Client{pub connections:Connections,pub draft:Option<(Value,u64)>,pub compatible:bool,invite:Invitation,config:Arc<ClientConfig>,pub revision:Option<u64>,pub pending:Option<(String,Value,u64)>}
+struct Link {
+ stream:StreamOwned<ClientConnection,DeadlineSocket>,
+ _lease:crate::lan_control::SocketLease,
+}
+pub struct Client{link:Option<Link>,pub connections:Connections,pub draft:Option<(Value,u64)>,pub compatible:bool,invite:Invitation,config:Arc<ClientConfig>,pub revision:Option<u64>,pub pending:Option<(String,Value,u64)>}
 pub struct Snapshot{pub path:PathBuf,pub name:String,pub revision:u64}
 impl Client{
- pub fn new(code:&str)->Result<Self,String>{let invite=Invitation::decode(code)?;let der=B64.decode(&invite.certificate).map_err(err)?;let mut roots=RootCertStore::empty();roots.add(CertificateDer::from(der)).map_err(err)?;let config=ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();Ok(Self{connections:Connections::default(),draft:None,compatible:true,invite,config:Arc::new(config),revision:None,pending:None})}
+ pub fn new(code:&str)->Result<Self,String>{let invite=Invitation::decode(code)?;let der=B64.decode(&invite.certificate).map_err(err)?;let mut roots=RootCertStore::empty();roots.add(CertificateDer::from(der)).map_err(err)?;let config=ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();Ok(Self{link:None,connections:Connections::default(),draft:None,compatible:true,invite,config:Arc::new(config),revision:None,pending:None})}
  pub fn exchange(&mut self,edit:Option<(Value,u64)>,cache:&Path)->Result<Option<Snapshot>,String>{
   if self.connections.stopped(){return Err("Session ended".into())}
   if let Some((edit,base))=edit{validate_edit(&edit)?;match &self.pending{Some((_,old,_)) if old!=&edit=>return Err("Retry or discard the pending edit first".into()),Some(_)=>{},None=>self.pending=Some((uuid::Uuid::new_v4().to_string(),edit,base))}}
-  let address:SocketAddr=self.invite.address.parse().map_err(err)?;let socket=TcpStream::connect_timeout(&address,Duration::from_secs(5)).map_err(err)?;socket.set_read_timeout(Some(Duration::from_secs(120))).map_err(err)?;socket.set_write_timeout(Some(Duration::from_secs(30))).map_err(err)?;
-  let _connection=self.connections.attach(&socket)?;
-  let conn=ClientConnection::new(self.config.clone(),ServerName::try_from("bpdf.local").map_err(err)?).map_err(err)?;let mut stream=StreamOwned::new(conn,DeadlineSocket::new(socket,Duration::from_secs(120)));
-  stream.sock.phase(Duration::from_secs(10),Duration::from_secs(10));
-  while stream.conn.is_handshaking(){stream.conn.complete_io(&mut stream.sock).map_err(|_|"TLS handshake failed")?;}
-  stream.sock.phase(Duration::from_secs(120),Duration::from_secs(15));
-  let query=if let Some((id,e,r))=&self.pending{json!({"op":"edit","edit":e,"revision":r,"operationId":id,"token":self.invite.token,"capabilities":["errors-v1","snapshot-sha256"]})}else{json!({"op":"sync","revision":self.revision,"token":self.invite.token,"capabilities":["errors-v1","snapshot-sha256"]})};send(&mut stream,&query)?;let result=receive(&mut stream).map_err(|e|format!("Snapshot header: {e}"))?;
+  let query=if let Some((id,e,r))=&self.pending{json!({"op":"edit","edit":e,"revision":r,"operationId":id,"token":self.invite.token,"capabilities":CAPS})}else{json!({"op":"sync","revision":self.revision,"token":self.invite.token,"capabilities":CAPS})};
+  // Only replay a failed transport, never a protocol rejection. The exact same
+  // operation ID and base revision survive a lost acknowledgement.
+  let (mut link,result)=match self.link.take(){
+   Some(link)=>Self::ask(link,&query).or_else(|_|Self::ask(self.connect()?,&query))?,
+   None=>Self::ask(self.connect()?,&query)?,
+  };
+  let stream=&mut link.stream;
   self.compatible=!result["capabilities"].as_array().is_some_and(|values|values.iter().any(|v|v=="errors-v1"));
   if result["ok"]!=true{return Err(self.rejected(&result))}
   if result["unchanged"]==true{
    if self.pending.is_some()||self.revision.is_none()||result["revision"].as_u64()!=self.revision{return Err("Unexpected unchanged snapshot".into())}
+   if has(&result,"persistent-v1"){self.link=Some(link)}
    return Ok(None)
   }
   let size=result["bytes"].as_u64().filter(|n|*n<=MAX_PDF).ok_or("Invalid snapshot size")?;let revision=result["revision"].as_u64().ok_or("Invalid revision")?;
@@ -140,11 +161,29 @@ impl Client{
   if hashes&&!expected.is_some_and(|value|value.len()==64&&value.bytes().all(|b|b.is_ascii_hexdigit())){return Err("Missing snapshot checksum; local document retained".into())}
   stream.sock.phase(Duration::from_secs(120),Duration::from_secs(15));
   let mut temp=tempfile::NamedTempFile::new_in(cache).map_err(err)?;
-  receive_snapshot(&mut stream,&mut temp,size,expected)?;
+  receive_snapshot(stream,&mut temp,size,expected)?;
   temp.as_file_mut().sync_all().map_err(err)?;
   let path=cache.join(format!("shared-{}.pdf",uuid::Uuid::new_v4()));temp.persist_noclobber(&path).map_err(err)?;
+  if has(&result,"persistent-v1"){self.link=Some(link)}
   // Revision advances only when the caller has validated and adopted the snapshot.
   Ok(Some(Snapshot{path,name:result["name"].as_str().unwrap_or("Shared.pdf").chars().filter(|c|!c.is_control()&&*c!='/'&&*c!='\\').take(200).collect(),revision}))
+ }
+ fn ask(mut link:Link,query:&Value)->Result<(Link,Value),String>{
+  let stream=&mut link.stream;
+  let timeout=if query["op"]=="sync"{10}else{120};
+  stream.sock.phase(Duration::from_secs(timeout),Duration::from_secs(10));
+  send(stream,query)?;
+  let reply=receive(stream).map_err(|e|format!("Snapshot header: {e}"))?;
+  Ok((link,reply))
+ }
+ fn connect(&self)->Result<Link,String>{
+  if self.connections.stopped(){return Err("Session ended".into())}
+  let address:SocketAddr=self.invite.address.parse().map_err(err)?;let socket=TcpStream::connect_timeout(&address,Duration::from_secs(5)).map_err(err)?;socket.set_read_timeout(Some(Duration::from_secs(120))).map_err(err)?;socket.set_write_timeout(Some(Duration::from_secs(30))).map_err(err)?;
+  let _connection=self.connections.attach(&socket)?;
+  let conn=ClientConnection::new(self.config.clone(),ServerName::try_from("bpdf.local").map_err(err)?).map_err(err)?;let mut stream=StreamOwned::new(conn,DeadlineSocket::new(socket,Duration::from_secs(120)));
+  stream.sock.phase(Duration::from_secs(10),Duration::from_secs(10));
+  while stream.conn.is_handshaking(){stream.conn.complete_io(&mut stream.sock).map_err(|_|"TLS handshake failed")?;}
+  Ok(Link{stream,_lease:_connection})
  }
  fn rejected(&mut self,result:&Value)->String{
   let message=result["error"].as_str().unwrap_or("Collaboration request failed");
@@ -200,7 +239,7 @@ fn public_error(error:&str)->Value{
  else if error.contains("TEXT_OVERFLOW"){("TEXT_OVERFLOW","TEXT_OVERFLOW: adjust the text area or font size",false)}
  else if error.contains("FONT_SYNC"){("FONT_SYNC","FONT_SYNC: choose a replacement font",false)}
  else{("PROCESSING_FAILED","Document operation failed; local changes retained",false)};
- json!({"ok":false,"error":message,"errorCode":code,"retryable":retryable,"capabilities":["errors-v1","snapshot-sha256"]})
+ json!({"ok":false,"error":message,"errorCode":code,"retryable":retryable,"capabilities":CAPS})
 }
 
 fn receive_snapshot(reader:&mut impl Read,writer:&mut impl Write,size:u64,expected:Option<&str>)->Result<(),String>{

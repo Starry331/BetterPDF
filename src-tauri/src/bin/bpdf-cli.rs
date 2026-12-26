@@ -1,5 +1,6 @@
 //! Headless harness for reproducible integration checks. Shares the production pipeline.
 #[path="../office.rs"]mod office;
+#[path="../recovery.rs"]mod recovery;
 #[path="../documents.rs"]mod documents;
 #[path="../engine.rs"]mod engine;
 #[path="../jobs.rs"]mod jobs;
