@@ -4,9 +4,11 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-iOS-resign.ipa)**
 
-[dev.9 preview and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.9) · [Per-tool verification](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/DEV9.md) · [Source](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.9) · [iOS signing](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/IOS.md) · [Android build](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/ANDROID.md)
+[dev.10 preview and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10) · [Per-tool verification](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md) · [Source](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.10) · [iOS signing](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/IOS.md) · [Android build](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/ANDROID.md)
+
+**New in dev.10** · Recover applied PDF and Office edits after an interruption. Split odd and even pages or interleave duplex scans. Mobile PDF search reads the document in one pass. LAN peers reuse a secured connection and retry interrupted submissions. [See measured timings and limits](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md).
 
 Create Word documents and spreadsheets on mobile, tap empty cells, format paragraphs and tables, and edit individual horizontal PDF lines and images. Search a worksheet with `@A1` or `@A1:C8`. Save a copy before leaving. Use desktop for legacy Office input.
 
@@ -18,7 +20,7 @@ Read, edit, annotate, convert, and organize PDFs locally. Built with Tauri 2, Sv
 
 **This is a development preview, not the complete first release.** All 34 tools have processing pipelines and locally verified output samples. This does not establish compatibility with every format, layout, damaged document, or target platform. See [validation status](docs/STATUS.md) for current coverage and limitations.
 
-Both desktop installers include all runtime engines, OCR models and fonts; no additional component download is needed. Files inside the Mac app total about **593 MB**. Windows used about **910 MB** on the test runner. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
+Both desktop installers include all runtime engines, OCR models and fonts; no additional component download is needed. Files inside the Mac app total about **591 MB**. Windows used about **910 MB** on the test runner. Windows bundles the WebView2 offline installer; any additional system runtime footprint is separate and has not been measured on a clean machine. See [stress-test results](docs/PRESSURE_TESTS.md).
 
 ## Security and reliability
 

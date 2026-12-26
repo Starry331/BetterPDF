@@ -2,9 +2,11 @@
 
 [English](README.md) · **简体中文**
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.10/BPDF-dev.10-iOS-resign.ipa)**
 
-[dev.9 开发预览与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.9) · [逐项验证](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/DEV9.md) · [源码](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.9) · [iOS 签名说明](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/IOS.md) · [Android 构建](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.9/docs/ANDROID.md)
+[dev.10 开发预览与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v0.1.0-dev.10) · [逐项验证](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md) · [源码](https://github.com/Starry331/BetterPDF/tree/v0.1.0-dev.10) · [iOS 签名说明](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/IOS.md) · [Android 构建](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/ANDROID.md)
+
+**dev.10 新增** · 恢复自动保存的 PDF 和 Office 修改，提取奇偶页，交错整理双面扫描件。手机全文搜索只需打开一次文件。局域网协作支持复用连接和断线重试。[查看实测和限制](https://github.com/Starry331/BetterPDF/blob/v0.1.0-dev.10/docs/DEV10.md)。
 
 手机端可新建 Word 和 Excel 文件，点按空白单元格录入数据，设置段落与表格格式，修改 PDF 独立横排文字行和图片。表格中可搜索 `@A1` 或 `@A1:C8`。移动端请导出副本后再退出。旧版 Office 文件请用桌面版打开。
 
@@ -14,7 +16,7 @@ Mac 镜像采用本地签名，未经 Apple 公证。Windows 安装程序未做�
 
 **当前是开发版本，尚未达到完整首版发布标准。** 34 个工具已接入实际处理流程，并在本机生成和检查输出；这不等于所有格式、排版、损坏文件和平台均已验收。详见 [当前验证状态](docs/STATUS.md)。
 
-桌面安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。Mac 镜像中应用文件合计约 **593 MB**，Windows 测试机安装约 **910 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
+桌面安装包均内置全部运行引擎、OCR 模型和字体，无需另外下载组件。Mac 镜像中应用文件合计约 **591 MB**，Windows 测试机安装约 **910 MB**。Windows 包含 WebView2 离线安装程序；新增系统运行时占用另计，尚待干净系统实测。详见 [压力测试报告](docs/PRESSURE_TESTS.md)。
 
 ## 安全与可靠性
 
