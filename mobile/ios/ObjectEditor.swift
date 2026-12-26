@@ -1,0 +1,86 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ObjectEditor: View {
+  let items: [Payload]
+  let apply: (Payload, URL?) -> Void
+  @State private var selection: Int?
+  @State private var text = ""
+  @State private var size = 0.0
+  @State private var scale = 100.0
+  @State private var dx = 0
+  @State private var dy = 0
+  @State private var picking = false
+  @State private var photo: URL?
+  @State private var deleting = false
+  @State private var filter = ""
+  @State private var importError = false
+  var body: some View {
+    if let selection {
+      let row = items[selection]
+      let image = row["kind"] as? String == "image"
+      Section {
+        Button("返回对象列表", systemImage: "chevron.left") { self.selection = nil }
+        if image {
+          Button(photo?.lastPathComponent ?? "替换图片", systemImage: "photo") { picking = true }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.png, .jpeg]) { result in
+              do { photo = try result.get() } catch { importError = true }
+            }
+            .alert("图片读取失败", isPresented: $importError) { Button("好") {} }
+          LabeledContent("缩放", value: "\(Int(scale))%")
+          Slider(value: $scale, in: 5...300, step: 5)
+          Stepper("水平偏移  \(dx) pt", value: $dx, in: -2000...2000, step: 5)
+          Stepper("垂直偏移  \(dy) pt", value: $dy, in: -2000...2000, step: 5)
+        } else {
+          TextField("修改此行", text: $text, axis: .vertical).lineLimit(2...6)
+          Stepper("字号  \(size, specifier: "%.1f") pt", value: $size, in: 4...144, step: 0.5)
+          Text("使用替代字体。修改后请核对换行、字距与相邻内容。").font(.footnote).foregroundStyle(.secondary)
+        }
+      }
+      Section {
+        Button("应用修改", systemImage: "checkmark") {
+          var args: Payload = [
+            "id": selection, "kind": image ? "image" : "text",
+            "text": text, "size": size, "dx": dx, "dy": dy, "scale": scale / 100,
+          ]
+          if let photo { args["path"] = photo.path }
+          apply(args, photo)
+        }.disabled(!image && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Button("删除此对象", role: .destructive) { deleting = true }
+          .confirmationDialog("确定删除此对象？", isPresented: $deleting) {
+            Button("删除", role: .destructive) {
+              apply(["id": selection, "kind": image ? "image" : "text", "delete": true], nil)
+            }
+          }
+      }
+    } else {
+      if items.isEmpty {
+        ContentUnavailableView("未找到可编辑对象", systemImage: "doc.text.magnifyingglass")
+      } else {
+        TextField("筛选本页文字或图片", text: $filter)
+        ForEach(items.indices, id: \.self) { index in
+          let row = items[index]
+          let image = row["kind"] as? String == "image"
+          let title =
+            image
+            ? "图片  \(row["width"] as? Int ?? 0) × \(row["height"] as? Int ?? 0) · 距顶部 \(row["y"] as? Int ?? 0) pt"
+            : (row["text"] as? String ?? "")
+          if filter.isEmpty || title.localizedCaseInsensitiveContains(filter) {
+            Button {
+              text = image ? "" : title
+              size = row["size"] as? Double ?? 12
+              dx = 0
+              dy = 0
+              scale = 100
+              photo = nil
+              selection = index
+            } label: {
+              Label(title, systemImage: image ? "photo" : "text.alignleft").lineLimit(3)
+                .foregroundStyle(.primary)
+            }
+          }
+        }
+      }
+    }
+  }
+}

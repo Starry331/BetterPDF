@@ -48,6 +48,13 @@ struct Reader: View {
   @State private var editingKind = "text"
   @State private var styles: [String: Int] = [:]
   @State private var pointSize = 0
+  @State private var objects: [Payload] = []
+  @State private var replacement = ""
+  @State private var format = ""
+  @State private var fill = ""
+  @State private var color = ""
+  @State private var paragraphDelete = false
+  @State private var originalDraft = ""
   @State private var rows: [Payload] = []
   @State private var search = ""
   @State private var extracted = ""
@@ -266,9 +273,14 @@ struct Reader: View {
     value = row["text"] as? String ?? ""
     let kind = row["kind"] as? String ?? "text"
     editingKind = ["formula", "number"].contains(kind) ? kind : "text"
-    address = ""
+    address = row["label"] as? String ?? ""
     styles = [:]
     pointSize = 0
+    format = ""
+    fill = ""
+    color = ""
+    replacement = ""
+    originalDraft = ""
     panel = "编辑内容"
   }
   func updated(_ data: Payload) {
@@ -289,7 +301,7 @@ struct Reader: View {
     VStack(spacing: 0) {
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField(isSheet ? "查找单元格或内容" : "在文档中查找", text: $query)
+        TextField(isSheet ? "内容、@A1 或 @A1:C8" : "在文档中查找", text: $query)
           .submitLabel(.search).onSubmit { list(0) }
         if !query.isEmpty {
           Button("清空", systemImage: "xmark.circle.fill") {
@@ -320,7 +332,11 @@ struct Reader: View {
         Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14)
       ).padding(.horizontal)
       if isSheet && !rows.isEmpty {
-        SheetView(items: rows, labels: labels, select: editItem).id(offset)
+        SheetView(
+          items: rows, labels: labels,
+          canInsert: query.isEmpty && offset == 0 && rows.count == doc["total"] as? Int,
+          select: editItem
+        ).id(offset)
       } else {
         ScrollViewReader { proxy in
           List {
@@ -342,7 +358,10 @@ struct Reader: View {
                       )
                       .frame(minWidth: 40, alignment: .leading)
                   }
-                  Text(row["text"] as? String ?? "").foregroundStyle(.primary).lineSpacing(4)
+                  Text(
+                    (row["text"] as? String ?? "").isEmpty
+                      ? "点按输入正文" : (row["text"] as? String ?? "")
+                  ).foregroundStyle(.primary).lineSpacing(4)
                     .frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(
                       .leading)
                   Image(systemName: row["editable"] as? Bool == true ? "pencil" : "lock")
@@ -429,6 +448,15 @@ struct Reader: View {
             join: {
               queued = nil
               panel = "协作"
+            },
+            create: { type in
+              queued = nil
+              call(["op": "create", "format": type]) { data in
+                adopt(data)
+                title = type == "docx" ? "新建文档.docx" : "新建表格.xlsx"
+                dirty = true
+                if type == "docx", let first = rows.first { editItem(first) }
+              }
             }, choose: choose)
         } else if pages > 0 {
           ZStack {
@@ -468,6 +496,14 @@ struct Reader: View {
               }
             }
             Menu {
+              if !guest && !hosting {
+                Button("编辑文字与图片", systemImage: "text.below.photo") {
+                  run("objects") { result in
+                    objects = result["items"] as? [Payload] ?? []
+                    panel = "编辑文字与图片"
+                  }
+                }
+              }
               Button("文字批注", systemImage: "note.text.badge.plus") {
                 value = ""
                 panel = "批注"
@@ -488,7 +524,7 @@ struct Reader: View {
             } label: {
               VStack(spacing: 4) {
                 Image(systemName: "pencil.tip").font(.title3)
-                Text("标记").font(.caption)
+                Text("编辑").font(.caption)
               }.frame(maxWidth: .infinity, minHeight: 48)
             }
             ActionButton(title: "协作", symbol: "person.2") { panel = "协作" }
@@ -591,7 +627,7 @@ struct Reader: View {
           } message: {
             Text(error)
           }
-        }.presentationDetents([.medium, .large])
+        }.presentationDetents(panel == "编辑文字与图片" || panel == "编辑内容" ? [.large] : [.medium, .large])
       }
     }
     .disabled(!busy.isEmpty).overlay { progress }
@@ -629,8 +665,69 @@ struct Reader: View {
       run("export", args, publish)
     }.accessibilityIdentifier("confirm-export")
   }
+  func paragraph(_ kind: String, _ style: Payload = [:]) {
+    run(
+      "edit", ["id": item["id"] as? Int ?? -1, "kind": kind, "style": style, "text": ""], updated)
+  }
+  @ViewBuilder var paragraphMenu: some View {
+    Menu("段落排版", systemImage: "text.alignleft") {
+      Button("左对齐") { paragraph("paragraph_align", ["alignment": "left"]) }
+      Button("居中") { paragraph("paragraph_align", ["alignment": "center"]) }
+      Button("右对齐") { paragraph("paragraph_align", ["alignment": "right"]) }
+      Button("两端对齐") { paragraph("paragraph_align", ["alignment": "both"]) }
+      Divider()
+      Button("项目符号") { paragraph("paragraph_list", ["list": "bullet"]) }
+      Button("编号列表") { paragraph("paragraph_list", ["list": "decimal"]) }
+      Button("移除列表") { paragraph("paragraph_list", ["list": "none"]) }
+      Button("删除整个段落", role: .destructive) { paragraphDelete = true }
+    }.disabled(
+      value != item["text"] as? String || pointSize != 0 || !color.isEmpty
+        || styles.values.contains(where: { $0 != 0 })
+    )
+    .confirmationDialog("删除该段落及其中的对象？", isPresented: $paragraphDelete) {
+      Button("删除整个段落", role: .destructive) { paragraph("paragraph_delete") }
+    }
+  }
+  @ViewBuilder var cellTools: some View {
+    let label = (item["id"] as? Int == 100000 ? address : item["label"] as? String ?? "")
+      .uppercased()
+    let col = String(label.prefix(while: { $0.isLetter }))
+    let row = Int(label.dropFirst(col.count)) ?? 0
+    if !col.isEmpty && row > 1 {
+      Menu("上方单元格统计", systemImage: "sum") {
+        ForEach(["SUM", "AVERAGE", "COUNT", "MAX", "MIN"], id: \.self) { op in
+          Button(op) {
+            editingKind = "formula"
+            value = "=\(op)(\(col)1:\(col)\(row-1))"
+          }
+        }
+      }
+    }
+    if item["id"] as? Int != 100000 {
+      Picker("数字格式", selection: $format) {
+        Text("保留").tag("")
+        Text("常规").tag("general")
+        Text("两位小数").tag("decimal")
+        Text("千分位").tag("thousands")
+        Text("百分比").tag("percent")
+        Text("日期").tag("date")
+      }
+      Picker("单元格底色", selection: $fill) {
+        Text("保留").tag("")
+        Text("浅黄").tag("#FFF2CC")
+        Text("浅蓝").tag("#DBEAFE")
+        Text("浅绿").tag("#DCFCE7")
+      }
+    }
+  }
   @ViewBuilder var controls: some View {
     switch panel {
+    case "编辑文字与图片":
+      ObjectEditor(items: objects) { fields, url in
+        var args = fields
+        args["page"] = page
+        call(next(doc, "editObject", args), access: url, then: updated)
+      }
     case "跳转到页面":
       TextField("1 – \(pages)", text: $jump).keyboardType(.numberPad)
       Button("前往") {
@@ -778,12 +875,30 @@ struct Reader: View {
         } else if isWord {
           Picker("操作", selection: $editingKind) {
             Text("修改文字").tag("text")
-            Text("在下方插入段落").tag("paragraph_after")
+            Text("插入段落").tag("paragraph_after")
+          }.pickerStyle(.segmented).onChange(of: editingKind) { _, _ in
+            swap(&originalDraft, &value)
           }
         }
       }
+      if panel == "编辑内容", let label = item["label"] as? String, !label.isEmpty {
+        Label(isSheet ? label : "文字内容", systemImage: isSheet ? "tablecells" : "textformat")
+          .font(.subheadline.bold()).foregroundStyle(isSheet ? Color.green : Color.blue)
+      }
       TextEditor(text: $value).frame(minHeight: 100)
-      if panel == "编辑内容" && !isSheet {
+        .font(isSheet ? .body.monospaced() : .body)
+      if panel == "编辑内容" {
+        if isSheet { cellTools }
+        if isWord && editingKind == "text" { paragraphMenu }
+        if !query.isEmpty && value.contains(query) && editingKind == "text" {
+          TextField("替换为", text: $replacement)
+          Button("在当前草稿内替换") { value = value.replacingOccurrences(of: query, with: replacement) }
+            .disabled(
+              replacement.utf8.count * value.utf8.count / max(1, query.utf8.count) > 32767
+                || value.utf8.count > 32767)
+        }
+      }
+      if panel == "编辑内容" && item["id"] as? Int != 100000 {
         DisclosureGroup("文字格式") {
           ForEach(["bold", "italic", "underline"], id: \.self) { key in
             Picker(
@@ -794,6 +909,13 @@ struct Reader: View {
               Text("开启").tag(1)
               Text("关闭").tag(2)
             }
+          }
+          Picker("文字颜色", selection: $color) {
+            Text("保留").tag("")
+            Text("黑色").tag("#111827")
+            Text("蓝色").tag("#2563EB")
+            Text("红色").tag("#DC2626")
+            Text("绿色").tag("#15803D")
           }
           Picker("字号", selection: $pointSize) {
             Text("保留").tag(0)
@@ -811,10 +933,13 @@ struct Reader: View {
           var style: Payload = [:]
           if item["id"] as? Int == 100000 {
             style["address"] = address
-            style["part"] = scope
+            style["part"] = item["part"] as? String ?? scope
           }
           for (key, mode) in styles where mode != 0 { style[key] = mode == 1 }
           if pointSize > 0 { style["size"] = pointSize }
+          if !color.isEmpty { style["color"] = color }
+          if isSheet && !fill.isEmpty { style["fill"] = fill }
+          if isSheet && !format.isEmpty { style["numberFormat"] = format }
           args["style"] = style
         }
         run(panel == "批注" ? "note" : "edit", args) { data in

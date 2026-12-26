@@ -139,6 +139,7 @@ extension SectionKind {
 struct Toolbox: View {
   var open: (() -> Void)?
   var join: (() -> Void)?
+  var create: ((String) -> Void)?
   let choose: (Tool) -> Void
   @State private var query = ""
   @State private var group: SectionKind?
@@ -159,6 +160,14 @@ struct Toolbox: View {
               Text(open == nil ? "全部工具" : "Better PDF").font(.system(size:29,weight:.bold,design:.rounded))
             }
             Spacer()
+            if let create, group == nil {
+              Menu {
+                Button("新建 Word 文档",systemImage:"doc.badge.plus") { create("docx") }
+                Button("新建 Excel 表格",systemImage:"tablecells") { create("xlsx") }
+              } label: {
+                Image(systemName:"plus").font(.headline).frame(width:44,height:44).background(surface,in:Circle())
+              }.accessibilityLabel("新建").accessibilityIdentifier("new-document")
+            }
             if let join,group == nil {
               Button(action:join){Label("协作",systemImage:"person.2").font(.subheadline.weight(.medium)).padding(.horizontal,14).frame(minHeight:44).background(surface,in:.capsule)}
             }

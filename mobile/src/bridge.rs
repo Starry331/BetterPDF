@@ -147,6 +147,23 @@ impl Workspace {
         let command = arg("op")?;
         let page =
             u32::try_from(q["page"].as_u64().unwrap_or_default()).map_err(|_| "Invalid page")?;
+        if command == "create" {
+            if self.office.is_some() || self.pdf.is_some() {
+                return Err("请先关闭当前文档".into());
+            }
+            let ext = arg("format")?;
+            if !matches!(ext, "docx" | "xlsx") {
+                return Err("未知文档类型".into());
+            }
+            let out = self.office_file(ext)?;
+            crate::new_office::create(&out, ext)?;
+            let first = office::page(&out, 0, "", "")?;
+            bpdf_core::cancelled(cancel)?;
+            self.reset();
+            let info = self.office_summary(&out, first);
+            self.office = Some(out);
+            return Ok(info);
+        }
         if command == "open" {
             let src = Path::new(arg("path")?);
             let ext = office::format(src);
@@ -332,6 +349,15 @@ impl Workspace {
                 )?;
                 from.pop();
                 to.push(pinned);
+                self.summary()
+            }
+            "objects" => Ok(json!({"items":doc.objects(local,page,cancel)?})),
+            "editObject" => {
+                if self.client.is_some() || self.host.is_some() {
+                    return Err("请先结束协作再编辑页面对象".into());
+                }
+                doc.edit_object(local, page, q, cancel)?;
+                self.remember_pdf(pinned);
                 self.summary()
             }
             "highlight" => {

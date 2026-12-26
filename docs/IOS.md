@@ -1,42 +1,42 @@
-# iOS / iPadOS development
+# Better PDF for iOS and iPadOS · dev.9
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-**No iOS app or IPA is released yet.** Desktop dev.7 hardening and acceptance come first. The mobile target is iPhone and iPad on iOS/iPadOS 18+, with all existing PDF tools, reading/editing, Office compatibility editing and LAN collaboration retained locally. The intended distribution is source plus an IPA requiring the recipient's valid signing configuration.
+[Download the device IPA](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-iOS-resign.ipa) · [Test scope](DEV9.md)
 
-The dev.8 workspace adds grouped tool menus, document search, phrase highlights, undo and redo, formatted DOCX paragraphs and an XLSX sheet grid with formula editing. On 2026-12-25 the iPhone 17 Pro simulator ran 93 engine checks and two UI tests covering the picker and tool entries. See the [Android preview](ANDROID.md) for the other mobile client.
+**Requires re-signing before installation.** The ARM64 archive targets iOS and iPadOS 18+. It carries a local, ad hoc code signature and contains no provisioning profile. It cannot be installed as downloaded. The development UI is in Simplified Chinese.
 
-### Local engine lab
+Use an Apple development identity and provisioning profile valid for your app identifier and registered device. In your local signing tool, open the IPA, select your own team and matching bundle identifier, embed the profile and re-sign with that identity. Install the signed build on an authorized device using Xcode's Devices and Simulators window. Keep profiles and keys private. The checksum on GitHub applies to the original archive before signing.
 
-The SwiftUI test client in `mobile/ios` links Rust and the pinned MuPDF C library. It shares the desktop Office, CAJ, export and invitation-pinned TLS code. It is a simulator harness for the native engines. The planned shared Tauri and Svelte production interface is still pending. See the [per-tool results](verification/2026-12-18-tools.md).
+The native SwiftUI app links the shared Rust library, MuPDF and offline OCR. Tap **＋** to create a DOCX or XLSX file. Tap an existing paragraph or cell to edit it. Choose **编辑 → 编辑文字与图片** to change individual horizontal PDF lines and images outside a collaboration session. Export a copy before leaving. A mobile conversion can reflow text and omit complex Office graphics. Use desktop for DOC, XLS and PPT.
 
-Use full Xcode, both Apple Rust targets, the local desktop test runtime, and the checksum-matched MuPDF source archive from `scripts/native-sources.json` in `work/runtime-sources/`. The UI test uses a dedicated simulator and generated documents. Boot a single iPhone 17 Pro named `BPDF · iPhone 17 Pro`.
+### Build and test
+
+Use a Mac with full Xcode and the device and simulator SDKs. Put the pinned MuPDF archive listed in `scripts/native-sources.json` in `work/runtime-sources/`. From the repository root run
 
 ```sh
-python3 scripts/check-ios-environment.py
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+python3 scripts/prepare_ocr_models.py
+python3 scripts/ios-ipa.py
+```
+
+The device build writes `work/mobile-build/BPDF-dev.9-iOS-resign.ipa` and checks its platform, minimum OS, dynamic libraries, assets, signature structure and ZIP integrity. It contains no test fixtures or simulator test harness. For the following checks, prepare the Mac runtime, install veraPDF in `work/verapdf/install/` and boot a dedicated iPhone 17 Pro simulator named `BPDF · iPhone 17 Pro`.
+
+```sh
 python3 scripts/mobile-engine.py host
 python3 scripts/ios-simulator.py --ui
 ```
 
-The final command builds and installs the lab, runs the data and Mac loopback checks, then tests the file picker and individual tool cards. Use `--verify` instead for data and loopback checks alone. No signing credentials or personal files are required. The native bridge is private to this client. It accepts picker paths and must not be registered as a general web command.
-
-### Outstanding work
-
-- The lab uses a single active document. Export a copy before closing it. There is no durable background recovery or production mobile release.
-- The iPhone 17 Pro simulator covers 34 tool entries plus search, notes and forms. The lab uses MuPDF to create a new archival page tree with an sRGB output intent. Four PDF/A-2b samples passed veraPDF. Install the validation CLI at `work/verapdf/install/verapdf` before running the tests to repeat these independent checks.
-- DOCX, PPTX and XLSX use local text and cell reflow. Slide text starts on a fresh page, wide sheets are split into five-column groups and formulas appear as expressions. Review pagination, illustrations and charts. Legacy Office input and desktop layout fidelity still need a mobile Office engine. Native qpdf, Ghostscript, LibreOfficeKit and font integration remain open.
-- Verify real device permissions, printing, memory budgets, cancellation during native calls and interoperability across separate devices. A native library can crash the app even when running on a background thread.
-
-### Release gates
-
-Full native functionality must be bundled, with pinned sources and licenses. Test on a lower-memory supported device and a ProMotion device, including two-hour mixed workloads, background interruptions, storage exhaustion, crash recovery and Mac/Windows interoperability. Report package/installed/temp sizes and physical-device frame times. Credentials stay in the keychain or build configuration, never in source control. GitHub IPA downloads cannot be installed without valid signing.
+The simulator runs a separate test build. The dev.9 tests covered 101 checks, 37 tool entries and two-way Mac collaboration on loopback. Signing and installation on a physical device, iPad layout, hardware performance, interruption recovery, two-hour stress and cross-device LAN sessions remain unverified. Native libraries run inside the app. Save changes before closing.
 
 ## 简体中文
 
-dev.8 新增分级工具菜单、全文查找、按词高亮、撤销重做、Word 段落格式和 Excel 工作表网格及公式编辑。2026-12-25 在 iPhone 17 Pro 模拟器上通过 93 项引擎检查和两组界面测试。另见 [Android 预览](ANDROID.md)。
+[下载需重签名的 IPA](https://github.com/Starry331/BetterPDF/releases/download/v0.1.0-dev.9/BPDF-dev.9-iOS-resign.ipa) · [查看验证范围](DEV9.md)
 
-**尚未发布 iOS 应用或 IPA。** 当前通过 SwiftUI 验证程序测试原生引擎，正式的 Tauri 与 Svelte 共享界面仍待完成。已在 iOS 27.3 的 iPhone 17 Pro 模拟器上检查工具选择、文档处理和 Mac 双向批注，详见[逐项报告](verification/2026-12-18-tools.md)。当前为单文档工作区，关闭前需导出副本。五档压缩、扫描页自动识别、调整页面尺寸和独立水印已做模拟器测试。已检查 34 个工具入口和 3 个阅读编辑入口。4 份 PDF/A-2b 样本通过 veraPDF。现代 Office 转 PDF 按正文和单元格重排，公式显示为表达式，需复核分页、图片与图表。旧版 Office 输入仍待实现。
+**此包不能直接安装。** 支持的构建目标为 iOS 和 iPadOS 18 及以上的 ARM64 设备。包内仅有临时代码签名，未内置个人描述文件。请先核对下载校验值，再在本机签名工具中选择自己的开发团队、匹配的应用标识和包含目标设备的描述文件，嵌入描述文件并使用自己的 Apple 开发身份重签。通过 Xcode 的“设备与模拟器”窗口安装到获授权的设备。请勿上传证书、私钥和描述文件。
 
-完整 Xcode、iOS SDK、Rust 目标、桌面测试运行库以及校验过的 MuPDF 源码就绪后，启动名为 `BPDF · iPhone 17 Pro` 的专用模拟器，按上方命令测试。测试仅使用生成的样本。移动端原生组件、后台恢复、打印、跨设备协作及真机性能仍需验证。完成全部验收后再提供需自行有效签名的 IPA。
+首页“＋”可新建 Word 文档或 Excel 表格。点按段落或单元格即可编辑。退出协作后，通过“编辑 → 编辑文字与图片”可修改 PDF 独立横排文字行和图片。请复核替代字体、换行和图表，并在离开前导出副本。旧版 Office 格式需使用桌面版。
+
+构建与测试命令见英文部分。模拟器测试程序与真机包分别构建。iPhone 17 Pro 模拟器通过 101 项处理检查，并检查了 37 个工具入口和 Mac 双向回环协作。真机签名安装、iPad 布局、两小时压力、中断恢复及真实跨设备局域网仍待验证。

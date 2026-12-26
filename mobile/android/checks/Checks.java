@@ -76,6 +76,15 @@ public class Checks extends Instrumentation {
         Files.copy(in, new File(dir, name).toPath(), StandardCopyOption.REPLACE_EXISTING);
       }
     }
+    stage = "new document";
+    for (String ext : new String[] {"docx", "xlsx"}) {
+      doc = request("create", "format", ext);
+      doc = request("edit", "id", 0, "text", "新建文档验证", "kind", "text");
+      evidence(output(request("save")), "created." + ext);
+      doc = request("open", "path", output(request("save")).getPath());
+      check(request("list", "query", "新建文档验证").getInt("total") == 1);
+      request("close");
+    }
     for (String id : new String[] {"rotate", "extract", "delete", "repair", "flatten", "gray", "raster",
              "crop", "resize", "reorder", "watermark", "protect", "pdfa", "ocr"}) {
       stage = id;
@@ -216,6 +225,49 @@ public class Checks extends Instrumentation {
         new JSONObject().put("bold", true).put("size", 18));
     doc = request("open", "path", output(request("save")).getPath());
     check(request("list", "query", "新段落").getInt("total") == 1);
+    stage = "Word paragraph and list";
+    doc = request("edit", "id", 0, "text", "", "kind", "paragraph_align", "style",
+        new JSONObject().put("alignment", "center"));
+    doc = request("edit", "id", 0, "text", "", "kind", "paragraph_list", "style",
+        new JSONObject().put("list", "bullet"));
+    doc = request("open", "path", output(request("save")).getPath());
+    check(request("list", "query", "新段落").getInt("total") == 1);
+    stage = "sheet range and formatting";
+    open("sample.xlsx", false);
+    JSONArray cells = request("list", "part", sheet, "query", "@A4:A4").getJSONArray("items");
+    check(cells.length() == 1 && "A4".equals(cells.getJSONObject(0).getString("label")));
+    doc = request("edit", "id", cells.getJSONObject(0).getInt("id"), "text", "42", "kind", "number",
+        "style", new JSONObject().put("fill", "#FFF2CC").put("numberFormat", "decimal"));
+    doc = request("open", "path", output(request("save")).getPath());
+    check("42".equals(request("list", "part", sheet, "query", "@A4")
+                            .getJSONArray("items")
+                            .getJSONObject(0)
+                            .getString("text")));
+    stage = "page text";
+    open("sample.pdf", false);
+    JSONArray lines = request("objects").getJSONArray("items");
+    int line = -1;
+    for (int i = 0; i < lines.length(); i++)
+      if ("Original editable sentence.".equals(lines.getJSONObject(i).optString("text")))
+        line = lines.getJSONObject(i).getInt("id");
+    check(line >= 0);
+    doc = request("editObject", "id", line, "kind", "text", "text", "移动编辑 2026", "size", 12);
+    doc = request("open", "path", output(request("save")).getPath());
+    String changed = request("text").getString("text");
+    check(changed.contains("移动编辑 2026") && !changed.contains("Original editable"));
+    check(request("text", "page", 1).getString("text").contains("Original editable"));
+    stage = "image edit";
+    open("scanned.pdf", false);
+    JSONObject image = request("objects").getJSONArray("items").getJSONObject(0);
+    check("image".equals(image.getString("kind")));
+    doc = request("editObject", "id", image.getInt("id"), "kind", "image", "scale", 0.8, "dx", 2, "path",
+        new File(dir, "sample.png").getPath());
+    doc = request("open", "path", output(request("save")).getPath());
+    check(request("objects").getJSONArray("items").length() == 1);
+    doc = request("editObject", "id", 0, "kind", "image", "delete", true);
+    check(request("objects").getJSONArray("items").length() == 0);
+    doc = request("undo");
+    check(request("objects").getJSONArray("items").length() == 1);
     stage = "invalid input";
     open("sample.pdf", false);
     for (JSONObject bad : new JSONObject[] {new JSONObject().put("kind", "resize").put("size", "bad"),

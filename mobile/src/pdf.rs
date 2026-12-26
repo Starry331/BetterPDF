@@ -63,6 +63,9 @@ enum Op {
     Searchable,
     Archive,
     Highlight,
+    Objects,
+    EditLine,
+    EditImage,
 }
 fn path(p: &Path) -> Result<CString, String> {
     CString::new(p.to_str().ok_or("Invalid file name")?).map_err(|_| "Invalid path".into())
@@ -111,6 +114,8 @@ fn run(
     match n {
         -2 => Err("PASSWORD_REQUIRED".into()),
         -3 => Err("本页未找到对应文字".into()),
+        -5 => Err("内容超出页面，请缩小字号或调整图片位置".into()),
+        -6 => Err("无法安全分离此对象，原件未修改".into()),
         -4 => Err("匹配的文字已有高亮".into()),
         1..=20000 => Ok(n as u32),
         _ => Err("Cannot process this PDF or page".into()),
@@ -626,6 +631,108 @@ impl Document {
         cancelled(cancel)?;
         self.pin(rev, 0)?;
         Ok((out, warnings))
+    }
+    pub fn objects(
+        &self,
+        rev: u64,
+        page: u32,
+        cancel: &Cancel,
+    ) -> Result<serde_json::Value, String> {
+        let file = self.pin(rev, page)?;
+        let out = temporary(self.folder.path(), ".json")?;
+        run(
+            &file,
+            &self.password,
+            Op::Objects,
+            page,
+            &out,
+            "",
+            [0.; 2],
+            Some(cancel),
+        )?;
+        cancelled(cancel)?;
+        self.pin(rev, page)?;
+        serde_json::from_slice(&fs::read(out).map_err(|_| "无法读取页面对象")?)
+            .map_err(|_| "无法解析页面对象".into())
+    }
+    pub fn edit_object(
+        &self,
+        rev: u64,
+        page: u32,
+        q: &serde_json::Value,
+        cancel: &Cancel,
+    ) -> Result<u64, String> {
+        let id = q["id"].as_u64().filter(|n| *n < 2048).ok_or("未选择对象")?;
+        let delete = q["delete"] == true;
+        let (op, input, pt) = match q["kind"].as_str() {
+            Some("text") => {
+                let value = if delete {
+                    ""
+                } else {
+                    q["text"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+                        .ok_or("请填写单行文字")?
+                };
+                let pt = q["size"].as_f64().unwrap_or(0.);
+                if pt != 0. && !(4.0..=144.0).contains(&pt) {
+                    return Err("字号应为 4 至 144".into());
+                }
+                (Op::EditLine, value.to_owned(), pt as f32)
+            }
+            Some("image") => {
+                let path = q["path"].as_str().unwrap_or("");
+                if !path.is_empty() {
+                    let meta = fs::symlink_metadata(path).map_err(|_| "无法读取图片")?;
+                    if !meta.is_file()
+                        || meta.len() > 24 * 1024 * 1024
+                        || !matches!(
+                            crate::office::format(Path::new(path)).as_str(),
+                            "png" | "jpg" | "jpeg"
+                        )
+                    {
+                        return Err("请选择 24 MB 以内的 PNG 或 JPEG".into());
+                    }
+                }
+                let (x, y, scale) = (
+                    q["dx"].as_f64().unwrap_or(0.),
+                    q["dy"].as_f64().unwrap_or(0.),
+                    q["scale"].as_f64().unwrap_or(1.),
+                );
+                if x.abs() > 10000. || y.abs() > 10000. || !(0.05..=5.).contains(&scale) {
+                    return Err("图片参数超出范围".into());
+                }
+                (
+                    Op::EditImage,
+                    if delete {
+                        String::new()
+                    } else {
+                        format!("{x},{y},{scale};{path}")
+                    },
+                    0.,
+                )
+            }
+            _ => return Err("未知页面对象".into()),
+        };
+        let (out, pages) = self.transformed(rev, page, op, &input, [id as f32, pt], cancel)?;
+        if matches!(op, Op::EditLine) && !delete {
+            let text = temporary(self.folder.path(), ".txt")?;
+            run(
+                &out,
+                &self.password,
+                Op::Text,
+                page,
+                &text,
+                "",
+                [0.; 2],
+                Some(cancel),
+            )?;
+            let actual = fs::read_to_string(text).map_err(|_| "文字复核失败")?;
+            if !actual.contains(input.trim()) {
+                return Err("替代字体无法准确写入文字，请更换内容".into());
+            }
+        }
+        self.commit(rev, out, pages, cancel)
     }
     pub fn highlight(
         &self,

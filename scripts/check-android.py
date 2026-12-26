@@ -15,7 +15,7 @@ if not re.fullmatch(r'emulator-\d+',args.serial):
     sys.exit('Use a dedicated emulator with only synthetic documents')
 base=root/'work/android'
 tools=root/'src-tauri/resources/runtime/bin'
-apk=base/'app/BPDF-dev.8-android-arm64.apk'
+apk=base/'app/BPDF-dev.9-android-arm64.apk'
 out=base/'evidence'
 out.mkdir(exist_ok=True)
 (out/'results.json').unlink(missing_ok=True)
@@ -48,7 +48,7 @@ with zipfile.ZipFile(apk) as z:
     expected={i[0] for i in json.loads(z.read('assets/tools.json'))}
     assert len(expected)==37 and expected==set(passed)
 assert 'menu=37' in log and 'verified=37' in log and 'INSTRUMENTATION_CODE: -1' in log
-for name in ['pdfa.pdf','ocr.pdf']+['scan.'+ext for ext in ('txt','md','docx','pptx','xlsx','epub')]:
+for name in ['pdfa.pdf','ocr.pdf','created.docx','created.xlsx']+['scan.'+ext for ext in ('txt','md','docx','pptx','xlsx','epub')]:
     (out/name).write_bytes(base64.b64decode(''.join(samples[name]),validate=True))
 for name in ('pdfa','ocr'):
     pdf=out/(name+'.pdf')

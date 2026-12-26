@@ -6,6 +6,7 @@ import SwiftUI
 struct SheetView: View {
   let items: [Payload]
   let labels: [String: String]
+  let canInsert: Bool
   let select: (Payload) -> Void
   struct Matrix {
     var columns = Set<String>()
@@ -27,9 +28,13 @@ struct SheetView: View {
     }
     return result
   }
-  func table(_ grid: Matrix) -> some View {
-    let cols = grid.columns.sorted { ($0.count, $0) < ($1.count, $1) }
-    let rows = grid.rows.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }
+  func table(_ grid: Matrix, part: String) -> some View {
+    let cols = grid.columns.union(canInsert ? ["A", "B", "C", "D", "E"] : []).sorted {
+      ($0.count, $0) < ($1.count, $1)
+    }
+    let rows = grid.rows.union(canInsert ? (1...12).map(String.init) : []).sorted {
+      (Int($0) ?? 0) < (Int($1) ?? 0)
+    }
     return ScrollView(.horizontal) {
       Grid(horizontalSpacing: 1, verticalSpacing: 1) {
         GridRow {
@@ -42,7 +47,11 @@ struct SheetView: View {
             ForEach(cols, id: \.self) { col in
               let item = grid.cells[col + row]
               Button {
-                if let item { select(item) }
+                if let item {
+                  select(item)
+                } else if canInsert {
+                  select(["id": 100000, "label": col + row, "part": part, "kind": "text"])
+                }
               } label: {
                 Text(item?["text"] as? String ?? "")
                   .font(.subheadline.monospacedDigit()).lineLimit(1)
@@ -54,8 +63,10 @@ struct SheetView: View {
                     alignment: item?["kind"] as? String == "number" ? .trailing : .leading
                   )
                   .padding(.horizontal, 10).background(Color(uiColor: .systemBackground))
-              }.buttonStyle(.plain).disabled(item?["editable"] as? Bool != true)
-                .accessibilityLabel(col + row + " " + (item?["text"] as? String ?? ""))
+              }.buttonStyle(.plain).disabled(
+                item == nil ? !canInsert : item?["editable"] as? Bool != true
+              )
+              .accessibilityLabel(col + row + " " + (item?["text"] as? String ?? ""))
             }
           }
         }
@@ -75,7 +86,7 @@ struct SheetView: View {
       LazyVStack(alignment: .leading, spacing: 12) {
         ForEach(order, id: \.self) { part in
           Label(labels[part] ?? part, systemImage: "tablecells").font(.headline)
-          if let matrix = data[part] { table(matrix) }
+          if let matrix = data[part] { table(matrix, part: part) }
         }
       }.padding()
     }

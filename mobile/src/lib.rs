@@ -7,8 +7,6 @@ mod bridge;
 mod caj;
 #[cfg(feature = "pdf")]
 mod engine;
-#[cfg(feature = "pdf")]
-mod sheets;
 #[path = "../../src-tauri/src/export.rs"]
 pub mod export;
 #[cfg(feature = "lan")]
@@ -17,7 +15,11 @@ pub mod lan;
 #[cfg(feature = "lan")]
 #[path = "../../src-tauri/src/lan_control.rs"]
 mod lan_control;
+#[cfg(all(feature = "lan", feature = "pdf"))]
+mod new_office;
 #[path = "../../src-tauri/src/office.rs"]
 pub mod office;
 #[cfg(feature = "pdf")]
 pub mod pdf;
+#[cfg(feature = "pdf")]
+mod sheets;

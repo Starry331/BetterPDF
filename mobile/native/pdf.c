@@ -9,7 +9,8 @@
 extern int bpdf_interrupted(const void *);
 #include "recognize.h"
 #include "archive.h"
-enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, OCR_TEXT, OCR_PDF, ARCHIVE, HIGHLIGHT };
+#include "objects.h"
+enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, OCR_TEXT, OCR_PDF, ARCHIVE, HIGHLIGHT, OBJECTS, EDIT_LINE, EDIT_IMAGE };
 int bpdf_page_op(const char *path, const char *password, int op, int index,
                  const char *output, const char *note, float x, float y, const void *stop) {
     fz_context *ctx=fz_new_context(NULL,NULL,32*1024*1024);
@@ -31,7 +32,11 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
         int count=pdf_count_pages(ctx,doc);
         if (count<1 || count>20000 || index<0 || index>=count)
             fz_throw(ctx,FZ_ERROR_LIMIT,"Bad page range");
-        if(op==ARCHIVE) {
+        if(op==OBJECTS) {
+            page=pdf_load_page(ctx,doc,index);
+            page_objects(ctx,doc,page,output,-1,0,"",0);
+            result=1;
+        } else if(op==ARCHIVE) {
             archive_pdf(ctx,doc,count,output,stop); result=count;
         } else if(op==MARKS || op==STAMP || op==UNSTAMP) {
             int hits=0;
@@ -171,6 +176,10 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
             }
             case EXTRACT: pdf_rearrange_pages(ctx,doc,1,&index,PDF_CLEAN_STRUCTURE_KEEP); break;
             case FLATTEN: pdf_bake_document(ctx,doc,1,1); break;
+            case EDIT_LINE: case EDIT_IMAGE:
+                page=pdf_load_page(ctx,doc,index);
+                page_objects(ctx,doc,page,output,(int)x,op==EDIT_IMAGE,note,y);
+                break;
             case HIGHLIGHT: {
                 page=pdf_load_page(ctx,doc,index);
                 fz_quad hits[257];
@@ -254,7 +263,7 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
         pdf_drop_document(ctx,doc);
     }
     fz_catch(ctx) { const char *why=fz_caught_message(ctx);
-        result=!strcmp(why,"PASSWORD_REQUIRED")?-2:!strcmp(why,"NO_MATCH")?-3:!strcmp(why,"ALREADY_MARKED")?-4:-1; fz_ignore_error(ctx); }
+        result=!strcmp(why,"OBJECT_LIMIT")?-5:!strcmp(why,"OBJECT_AMBIGUOUS")?-6:!strcmp(why,"PASSWORD_REQUIRED")?-2:!strcmp(why,"NO_MATCH")?-3:!strcmp(why,"ALREADY_MARKED")?-4:-1; fz_ignore_error(ctx); }
     fz_drop_context(ctx);
     return result;
 }

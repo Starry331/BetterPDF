@@ -216,3 +216,96 @@ fn archival_pages_retain_text_and_count() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn edit_pdf_line_on_one_page() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = tmp.path().join("sample.pdf");
+    assert!(
+        std::process::Command::new(root.join("src-tauri/resources/runtime/bin/mutool"))
+            .arg("run")
+            .arg(root.join("tests/fixtures.js"))
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let cancel = fresh_cancel();
+    let doc = Document::import(&path, "", tmp.path())?;
+    let source = fs::read(&path).unwrap();
+    let original = doc.render(0, 1, 1., &cancel)?;
+    let objects = doc.objects(0, 0, &cancel)?;
+    let line = objects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["text"] == "Original editable sentence.")
+        .unwrap();
+    let mut change = json!({"kind":"text","id":line["id"],"text":"修订版本 2026","size":12});
+    doc.edit_object(0, 0, &change, &cancel)?;
+    let edited = doc.text(1, 0, &cancel)?;
+    assert!(edited.contains("修订版本 2026") && !edited.contains("Original editable"));
+    assert_eq!(original, doc.render(1, 1, 1., &cancel)?);
+    assert!(doc.edit_object(0, 0, &change, &cancel).is_err());
+    let objects = doc.objects(1, 0, &cancel)?;
+    change["id"] = objects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["text"] == "修订版本 2026")
+        .unwrap()["id"]
+        .clone();
+    change["delete"] = json!(true);
+    doc.edit_object(1, 0, &change, &cancel)?;
+    assert!(!doc.text(2, 0, &cancel)?.contains("修订版本"));
+    assert_eq!(source, fs::read(path).unwrap());
+    Ok(())
+}
+
+#[test]
+fn shared_image_edits_are_local() -> Result<(), String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let path = tmp.path().join("pictures.pdf");
+    let make = tmp.path().join("pictures.js");
+    fs::write(&make,r#"var d=new PDFDocument(),image=d.addImage(new Image(scriptArgs[0]));
+        for(var i=0;i<2;i++)d.insertPage(-1,d.addPage([0,0,420,420],0,{XObject:{Pic:image}},'q 160 0 0 160 50 100 cm /Pic Do Q'));
+        d.save(scriptArgs[1]);"#).unwrap();
+    assert!(
+        std::process::Command::new(root.join("src-tauri/resources/runtime/bin/mutool"))
+            .arg("run")
+            .arg(make)
+            .arg(root.join("src-tauri/icons/icon.png"))
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let cancel = fresh_cancel();
+    let doc = Document::import(&path, "", tmp.path())?;
+    let before = doc.render(0, 0, 1., &cancel)?;
+    let cover = tmp.path().join("替换.png");
+    fs::write(&cover, &before).unwrap();
+    let mut prev = before.clone();
+    for (idx, change) in [
+        json!({"kind":"image","id":0,"dx":12,"dy":-8,"scale":0.8}),
+        json!({"kind":"image","id":0,"path":cover}),
+        json!({"kind":"image","id":0,"delete":true}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let rev = idx as u64;
+        doc.edit_object(rev, 0, change, &cancel)?;
+        let after = doc.render(rev + 1, 0, 1., &cancel)?;
+        assert!(prev != after);
+        assert!(before == doc.render(rev + 1, 1, 1., &cancel)?);
+        assert_eq!(
+            doc.objects(rev + 1, 0, &cancel)?.as_array().unwrap().len(),
+            usize::from(idx != 2)
+        );
+        prev = after;
+    }
+    Ok(())
+}

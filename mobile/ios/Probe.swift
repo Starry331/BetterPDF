@@ -23,6 +23,14 @@
     }
     var stage = "import"
     do {
+      for ext in ["docx", "xlsx"] {
+        let blank = try request(["op": "create", "format": ext])
+        let typed = try request(next(blank, "edit", ["id": 0, "kind": "text", "text": "新建文档验证"]))
+        try save(request(next(typed, "save")), "created." + ext)
+        let saved = try open("created." + ext)
+        try check("create " + ext, (saved["items"] as! [Payload])[0]["text"] as? String == "新建文档验证")
+        _ = try request(next(saved, "close"))
+      }
       let doc = try open("sample.pdf")
       try check("pages", doc["pages"] as? Int == 3)
       let text = try request(next(doc, "text"))
@@ -127,6 +135,35 @@
         "removed.pdf")
       let cleaned = try open("removed.pdf")
       try check("remove_watermark", try request(next(cleaned, "marks"))["pages"] as? [Int] == [])
+      stage = "PDF object edits"
+      let source = try open("sample.pdf")
+      let lines = try request(next(source, "objects"))["items"] as! [Payload]
+      guard
+        let line = lines.first(where: { $0["text"] as? String == "Original editable sentence." })
+      else { throw Problem("line missing") }
+      let changed = try request(
+        next(
+          source, "editObject",
+          ["id": line["id"]!, "kind": "text", "text": "移动编辑 2026", "size": 12]))
+      try save(request(next(changed, "save")), "content-edit.pdf")
+      let reopened = try open("content-edit.pdf")
+      let body = try request(next(reopened, "text"))["text"] as! String
+      try check(
+        "PDF text replaced", body.contains("移动编辑 2026") && !body.contains("Original editable"))
+      try check(
+        "PDF other page intact",
+        (try request(next(reopened, "text", ["page": 1]))["text"] as! String).contains(
+          "Original editable"))
+      let bitmap = try open("scanned.pdf")
+      let images = try request(next(bitmap, "objects"))["items"] as! [Payload]
+      guard let firstImage = images.first(where: { $0["kind"] as? String == "image" }) else {
+        throw Problem("Image missing")
+      }
+      let reduced = try request(
+        next(
+          bitmap, "editObject", ["id": firstImage["id"]!, "kind": "image", "scale": 0.8, "dx": 2]))
+      let restoredImage = try request(next(reduced, "undo"))
+      try check("image edit and undo", try request(next(restoredImage, "objects"))["items"] != nil)
       stage = "annotation"
       let fresh = try open("sample.pdf")
       try check(
@@ -201,6 +238,35 @@
       for name in ["bad.hn", "bad.caj"] {
         try check("reject " + name, (try? open(name)) == nil)
       }
+      stage = "Word alignment and lists"
+      let word = try open("to_docx.docx")
+      let center = try request(
+        next(
+          word, "edit",
+          ["id": 0, "text": "", "kind": "paragraph_align", "style": ["alignment": "center"]]))
+      let bullet = try request(
+        next(
+          center, "edit",
+          ["id": 0, "text": "", "kind": "paragraph_list", "style": ["list": "bullet"]]))
+      try save(request(next(bullet, "save")), "formatted.docx")
+      try check(stage, (try open("formatted.docx")["total"] as? Int ?? 0) > 0)
+      stage = "Spreadsheet formatting"
+      let workbook = try open("to_xlsx.xlsx")
+      let cells = workbook["items"] as! [Payload]
+      let label = cells[0]["label"] as! String
+      let filtered = try request(
+        next(workbook, "list", ["part": cells[0]["part"]!, "query": "@" + label + ":" + label]))
+      try check("cell range", filtered["total"] as? Int == 1)
+      let styled = try request(
+        next(
+          workbook, "edit",
+          [
+            "id": 0, "kind": "number", "text": "42",
+            "style": ["fill": "#FFF2CC", "numberFormat": "decimal"],
+          ]))
+      try save(request(next(styled, "save")), "formatted.xlsx")
+      try check(
+        stage, (try open("formatted.xlsx")["items"] as! [Payload])[0]["text"] as? String == "42")
       stage = "Mac host"
       let code = try String(contentsOf: file("desktop"), encoding: .utf8)
       let remote = try request(["op": "join", "code": code])
