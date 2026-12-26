@@ -8,6 +8,17 @@ Make PDF better. A lightweight, local-first PDF workspace.
 
 [1.0.1 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1) · [Update notes and performance goals](docs/OCR-AND-RECOVERY.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
 
+### Installing on macOS 14+ · Apple Silicon
+
+1. Download the DMG from [GitHub Releases](https://github.com/Starry331/BetterPDF/releases/latest). The app is locally signed and has not been notarized by Apple. Verify the source and compare the DMG’s SHA-256 with **SHA256SUMS.txt** before continuing.
+2. Quit any older copy. Open the DMG, drag **BPDF** to **Applications**, then launch **BPDF** from Applications.
+3. If macOS cannot verify the developer, dismiss the alert. Only if you trust this copy, go to **Apple menu → System Settings → Privacy & Security → Security**. Find BPDF, choose **Open Anyway**, authenticate and confirm **Open**. Some versions show **Open** first.
+4. The option is available for about an hour after a blocked launch. Try launching the installed app again if needed. On a managed Mac, contact your administrator if the option is unavailable.
+
+If the checksum differs, the app is damaged or macOS reports malware, stop. Keep system protections enabled. [Apple’s instructions](https://support.apple.com/en-us/guide/mac-help/mh40616/mac)
+
+## Using BPDF
+
 **1.0.1** updates tool transitions, mobile page turns and OCR. Searchable PDF export keeps text and vector content on eligible pages and recognizes image pages separately. After an interruption, rejoin with the same valid LAN invitation and review any unconfirmed edits in the collaboration panel.
 
 Desktop includes 34 local tools with five compression levels, OCR and Office conversion. On mobile, create Word documents and spreadsheets, edit paragraphs and cells, and change individual horizontal PDF lines and images. Export a copy before closing. Use desktop for legacy Office formats.

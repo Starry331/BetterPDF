@@ -6,6 +6,17 @@
 
 [1.0.1 下载与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1) · [更新说明与性能目标](docs/OCR-AND-RECOVERY.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
 
+### macOS 首次安装 · Apple 芯片，macOS 14 及以上
+
+1. 从 [GitHub 发布页](https://github.com/Starry331/BetterPDF/releases/latest)下载 DMG。BPDF 采用本地签名，未经 Apple 公证。请先确认下载来源，并用 **SHA256SUMS.txt** 核对 DMG 的 SHA-256 校验值。
+2. 退出旧版，打开 DMG，把 **BPDF 拖到「应用程序」**，再从「应用程序」双击 BPDF。
+3. 如果系统提示无法验证开发者，先关闭提示。仅在确认信任此副本后，进入 ** → 系统设置 → 隐私与安全 → 安全性**，找到 BPDF，点 **「仍要打开」**。部分系统先显示「打开」。按提示验证身份并确认打开。
+4. 按钮在尝试打开后约一小时内可用。看不到时，再从「应用程序」打开一次 BPDF，返回上述位置查看。受管理的 Mac 请联系管理员。
+
+校验不符、提示应用已损坏或检测到恶意软件时，请停止安装。无需关闭系统安全保护。[Apple 官方说明](https://support.apple.com/zh-cn/guide/mac-help/mh40616/mac)
+
+## 使用说明
+
 **1.0.1** 改进了工具切换、手机翻页和扫描件识别。生成可搜索 PDF 时，符合条件的文字页保留原文字和矢量内容，图片页单独识别。多人编辑断线后，用仍有效的原邀请重新加入，可在协作面板查看待确认修改。
 
 桌面版提供 34 项本地处理工具，包含五档压缩、OCR 和 Office 转换。手机端支持新建 Word 和 Excel 文件、编辑段落与单元格、修改 PDF 独立横排文字行和图片。旧版 Office 格式请使用桌面端。离开手机工作区前请导出副本。
