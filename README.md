@@ -4,9 +4,9 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-iOS-resign.ipa)**
 
-[1.0.1 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1) · [Update notes and performance goals](docs/OCR-AND-RECOVERY.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
+[1.0.2 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.2) · [Update notes and performance goals](docs/UPDATE-1.0.2.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
 
 ### Installing on macOS 14+ · Apple Silicon
 
@@ -19,15 +19,17 @@ If the checksum differs, the app is damaged or macOS reports malware, stop. Keep
 
 ## Using BPDF
 
-**1.0.1** updates tool transitions, mobile page turns and OCR. Searchable PDF export keeps text and vector content on eligible pages and recognizes image pages separately. After an interruption, rejoin with the same valid LAN invitation and review any unconfirmed edits in the collaboration panel.
+**1.0.2 brings 40 tool entries to all four platforms.** Start with the three-step tour, then search for a task such as `shrink`, a format such as `xlsx`, or a tool name. Find text, add a note and fill a form are available from the desktop catalogue as well as the reader.
 
-Desktop includes 34 local tools with five compression levels, OCR and Office conversion. On mobile, create Word documents and spreadsheets, edit paragraphs and cells, and change individual horizontal PDF lines and images. Export a copy before closing. Use desktop for legacy Office formats.
+Choose **Settings → Appearance** on desktop or **主题** (iOS) / **个性化主题** (Android) on Home. Pick white, black, gray, sand or [six original landscapes](docs/UPDATE-1.0.2.md#gallery), change the accent and set the light to day, night or local time. Themes leave the PDF and exported files unchanged. The tour can be replayed from Home.
 
-**Installation and verification** · The Mac app is locally signed and unnotarized. Windows is unsigned. Android uses a development key. The iOS package requires your own signature and provisioning profile. Build, static and file integrity checks plus a Mac home screen version check. No functional or performance suite was run. The 30× animation and 100× OCR goals versus 1.0.0 are unverified.
+Mobile uses a Simplified Chinese interface with English search aliases. Use desktop for legacy Office files, broader input formats and batch work. Mobile Office conversion reflows content. Check the layout and export a copy before closing. If LAN editing is interrupted, use the same valid invitation to review unconfirmed edits.
 
-## New tools in the 1.0.2 source build
+**Installation and checks** · macOS uses a local signature without notarization. Windows is unsigned. Android uses a development key. The iOS archive needs your own signature and provisioning profile. See [checks, timings and limitations](docs/UPDATE-1.0.2.md).
 
-The links above still download 1.0.1. In the 1.0.2 build, open **All tools** and search by name. Each tool exports a copy.
+## New page and review tools
+
+These tools export a copy.
 
 | Tool | Behavior |
 |---|---|
@@ -72,7 +74,7 @@ python3 scripts/audit-macos.py src-tauri/target/release/bundle/macos/BPDF.app --
 - `src/`: reading workspace, tool options, task queue, and editing panels.
 - `src-tauri/src/documents.rs`: document snapshots, undo/redo, saving, and render cache.
 - `src-tauri/src/engine.rs`: private request files, process isolation, cancellation, and timeouts.
-- `src-tauri/src/jobs.rs`: processing pipelines for the 34 tools.
+- `src-tauri/src/jobs.rs`: desktop processing pipelines. The reader supplies three more catalogue actions.
 - `src-tauri/src/export.rs`: shared layout model to DOCX, PPTX, XLSX, EPUB, and Markdown.
 - `src-tauri/src/caj.rs`: bounded CAJ/HN parsing.
 - `native/reader.c`: MuPDF C rendering interface and worker process.

@@ -3,8 +3,38 @@ import XCTest
 final class Tools: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "org.bpdf.mobile.engine-lab")
 
+  func testGuideThemesAndLookup() {
+    continueAfterFailure = false
+    app.launchArguments += ["-tourFinished", "NO"]
+    app.launch()
+    let next = app.buttons["下一步"]
+    XCTAssertTrue(next.waitForExistence(timeout: 8))
+    next.tap()
+    XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 3))
+    next.tap()
+    app.buttons["开始使用"].tap()
+    let theme = app.buttons["主题"]
+    XCTAssertTrue(theme.waitForExistence(timeout: 4))
+    theme.tap()
+    let fuji = app.buttons["富士晨曦"]
+    XCTAssertTrue(fuji.waitForExistence(timeout: 4))
+    if !fuji.isHittable { app.swipeUp() }
+    fuji.tap()
+    XCTAssertTrue(fuji.isSelected)
+    let system = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "跟随系统")).firstMatch
+    if !system.isHittable { app.swipeDown() }
+    system.tap()
+    app.buttons["完成"].tap()
+    let search = app.textFields["tool-search"]
+    search.tap()
+    search.typeText("shrink")
+    XCTAssertTrue(app.buttons["tool-compress"].waitForExistence(timeout: 3))
+    XCTAssertFalse(app.buttons["tool-merge"].exists)
+  }
+
   func testFilePicker() {
     continueAfterFailure = false
+    app.launchArguments.append("--ui-check")
     app.launch()
     let compress = app.buttons["tool-compress"]
     XCTAssertTrue(compress.waitForExistence(timeout: 8))

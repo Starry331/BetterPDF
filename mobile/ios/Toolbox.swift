@@ -1,11 +1,11 @@
 import SwiftUI
 
 enum SectionKind: String, CaseIterable {
-  case pages = "整理 PDF"
+  case pages = "整理页面"
   case export = "从 PDF 转换"
   case input = "文件转换"
-  case optimize = "优化 PDF"
-  case protect = "保护 PDF"
+  case optimize = "优化文档"
+  case protect = "保护与处理"
   case edit = "阅读与编辑"
   var tint: Color {
     switch self {
@@ -25,16 +25,23 @@ struct Tool: Identifiable, Equatable {
   let icon: String
   let group: SectionKind
   let detail: String
+  let searchable: String
+  static let aliases: [String:String] = resource("tool-terms") ?? [:]
+  static func normalized(_ value: String) -> String {
+    value.precomposedStringWithCompatibilityMapping.lowercased()
+      .filter { !$0.isWhitespace && !"_./-".contains($0) }
+  }
   init(_ id: String, _ title: String, _ icon: String, _ group: SectionKind, _ detail: String) {
     self.id = id
     self.title = title
-    self.icon = icon
+    self.icon = UIImage(systemName:icon) == nil ? "doc" : icon
     self.group = group
     self.detail = detail
+    searchable = Self.normalized([title, detail, id, group.rawValue, Self.aliases[id] ?? ""].joined(separator:"|"))
   }
   var pageSpecific: Bool {
     [
-      "file_images", "resize", "rotate", "delete", "extract", "crop", "png", "fields", "note",
+      "blank_page", "file_images", "resize", "rotate", "delete", "extract", "crop", "png", "fields", "note",
       "text",
     ]
     .contains(id)
@@ -53,10 +60,12 @@ struct Tool: Identifiable, Equatable {
     default: return ["pdf"]
     }
   }
-  func matches(_ query: String) -> Bool {
-    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    return term.isEmpty
-      || [title, id, detail, group.rawValue].contains { $0.localizedCaseInsensitiveContains(term) }
+  static func results(_ query:String, group: SectionKind?, allowed:[SectionKind]) -> [Tool] {
+    let words = query.prefix(96).split(whereSeparator: { $0.isWhitespace }).map { normalized(String($0)) }
+    return all.filter { tool in
+      allowed.contains(tool.group) && (group == nil || group == tool.group) &&
+        words.allSatisfy { $0.isEmpty || tool.searchable.contains($0) }
+    }
   }
   static let all: [Tool] = [
     Tool("merge", "合并 PDF", "square.stack.3d.up", .pages, "在文末追加另一份 PDF。"),
@@ -67,34 +76,34 @@ struct Tool: Identifiable, Equatable {
     Tool("reorder", "整理页面", "arrow.up.arrow.down", .pages, "拖动页码调整顺序，或将全部页面倒序。"),
     Tool("blank_page", "插入空白页", "doc.badge.plus", .pages, "在当前页后插入同尺寸空白页。"),
     Tool("page_numbers", "添加页码", "number.square", .pages, "从 1 开始，在每页底部居中添加可打印的页码批注。再次编号会更新 BPDF 页码，请预留页脚。"),
-    Tool("resize", "调整尺寸", "rectangle.expand.vertical", .pages, "按比例缩放本页，适配 A4、A5 或 Letter。"),
-    Tool("crop", "裁剪页面", "crop", .pages, "设置四边裁剪距离，原内容仍可恢复。"),
+    Tool("resize", "调整页面尺寸", "rectangle.expand.vertical", .pages, "按比例缩放本页，适配 A4、A5 或 Letter。"),
+    Tool("crop", "裁剪 PDF", "crop", .pages, "设置四边裁剪距离，原内容仍可恢复。"),
     Tool("to_docx", "PDF 转 Word", "doc.text", .export, "按原页布局重建文字和图片，扫描页自动识别。"),
     Tool("to_pptx", "PDF 转 PPT", "rectangle.on.rectangle", .export, "保留图片与可编辑文字框，扫描页自动识别。"),
     Tool("to_xlsx", "PDF 转 Excel", "tablecells", .export, "自动识别扫描表格，提取对齐的行列。"),
     Tool("png", "PDF 转图片", "photo", .export, "将所选页面导出为 PNG。"),
     Tool("pdfa", "PDF 转 PDF/A", "archivebox", .export, "生成 PDF/A-2b 归档副本，批注和表单将压平。"),
     Tool("to_txt", "PDF 转 TXT", "text.alignleft", .export, "提取全文，自动识别扫描页。"),
-    Tool("to_md", "转 Markdown", "text.badge.star", .export, "识别扫描页，保留标题、正文和图片。"),
+    Tool("to_md", "PDF 转 Markdown", "textformat", .export, "识别扫描页，保留标题、正文和图片。"),
     Tool("to_epub", "PDF 转 EPUB", "books.vertical", .export, "保留正文和图片，扫描页自动识别。"),
-    Tool("word_pdf", "Word 转 PDF", "doc.text", .input, "重排 DOCX 正文，图片和复杂布局可能丢失，请核对预览。"),
-    Tool("ppt_pdf", "PPT 转 PDF", "rectangle.on.rectangle", .input, "按 PPTX 幻灯片重排文字，图形和动画可能丢失。"),
-    Tool("excel_pdf", "Excel 转 PDF", "tablecells", .input, "按 XLSX 工作表分栏排版，公式显示为表达式，图表不导出。"),
+    Tool("word_pdf", "Word 转 PDF", "w.square", .input, "重排 DOCX 正文，图片和复杂布局可能丢失，请核对预览。"),
+    Tool("ppt_pdf", "PPT 转 PDF", "p.square", .input, "按 PPTX 幻灯片重排文字，图形和动画可能丢失。"),
+    Tool("excel_pdf", "Excel 转 PDF", "x.square", .input, "按 XLSX 工作表分栏排版，公式显示为表达式，图表不导出。"),
     Tool("images_pdf", "图片转 PDF", "photo.on.rectangle", .input, "支持单张 PNG 或 JPEG。"),
     Tool("epub_pdf", "EPUB 转 PDF", "book.closed", .input, "按阅读顺序重新分页。"),
     Tool("caj_pdf", "CAJ 转 PDF", "doc.richtext", .input, "支持标准 CAJ 和部分 HN、NH 文件。"),
-    Tool("file_pdf", "文件转 PDF", "doc.badge.arrow.up", .input, "支持 TXT、PDF、PNG、JPEG、EPUB、CAJ/HN 和现代 Office 文件。Office 按文字重排，请核对图表。"),
-    Tool("file_images", "文件转图片", "photo", .input, "导出当前页 PNG。现代 Office 文件会按文字重排，请核对图表。"),
+    Tool("file_pdf", "文件转 PDF", "square.and.arrow.down", .input, "支持 TXT、PDF、PNG、JPEG、EPUB、CAJ/HN 和现代 Office 文件。Office 按文字重排，请核对图表。"),
+    Tool("file_images", "文件转图片", "photo.stack", .input, "导出当前页 PNG。现代 Office 文件会按文字重排，请核对图表。"),
     Tool("compress", "压缩 PDF", "arrow.down.right.and.arrow.up.left", .optimize, "比较大小后再导出，原文件不变。"),
-    Tool("ocr", "文字识别 OCR", "text.viewfinder", .optimize, "识别 PDF、PNG 或 JPEG 中的中英文，生成可搜索的 PDF。表单和批注将转为图像。"),
+    Tool("ocr", "识别文字 · OCR", "text.viewfinder", .optimize, "识别 PDF、PNG 或 JPEG 中的中英文，生成可搜索的 PDF。表单和批注将转为图像。"),
     Tool("repair", "修复 PDF", "wrench.and.screwdriver", .optimize, "整理可恢复的文档结构。"),
-    Tool("gray", "转黑白", "circle.lefthalf.filled", .optimize, "导出灰度位图，文字将无法选择。"),
+    Tool("gray", "PDF 转黑白", "circle.lefthalf.filled", .optimize, "导出灰度位图，文字将无法选择。"),
     Tool("watermark", "添加水印", "drop", .protect, "给所有页面添加可单独移除的文字水印。"),
     Tool("remove_watermark", "移除水印", "eraser", .protect, "先检查可移除的独立水印和页码。"),
-    Tool("protect", "加密 PDF", "lock", .protect, "使用打开密码保护新副本。"),
+    Tool("protect", "保护 PDF", "lock", .protect, "使用打开密码保护新副本。"),
     Tool("unlock", "解锁 PDF", "lock.open", .protect, "使用已提供的密码解密副本。"),
-    Tool("raster", "栅格化", "square.grid.3x3", .protect, "将页面转换为位图 PDF。"),
-    Tool("clear_reviews", "清除笔记与高亮", "eraser", .protect, "导出移除全部页面便签和高亮的副本。保留表单、手绘及已压平标记，不能用作隐私脱敏。"),
+    Tool("raster", "栅格化 PDF", "square.grid.3x3", .protect, "将页面转换为位图 PDF。"),
+    Tool("clear_reviews", "清除笔记与高亮", "eraser.line.dashed", .protect, "导出移除全部页面便签和高亮的副本。保留表单、手绘及已压平标记，不能用作隐私脱敏。"),
     Tool("flatten", "压平 PDF", "square.3.layers.3d", .protect, "将批注与表单外观写入页面。"),
     Tool("fields", "填写表单", "checkmark.square", .edit, "填写可编辑的文本字段。"),
     Tool("note", "文字批注", "note.text.badge.plus", .edit, "在页面左上角添加批注。"),
@@ -147,11 +156,14 @@ struct Toolbox: View {
   var create: ((String) -> Void)?
   let choose: (Tool) -> Void
   @State private var query = ""
+  @Environment(\.skin) private var skin
+  @State private var overlay: HomePanel?
+  @AppStorage("tourFinished") private var finished = false
   @State private var group: SectionKind?
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.dynamicTypeSize) var dynamicType
   var groups: [SectionKind] { SectionKind.allCases.filter { open != nil || $0 != .input } }
-  var surface: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+  var surface: Color { skin.surface }
   var body: some View {
     ScrollViewReader { proxy in
       ScrollView {
@@ -167,6 +179,8 @@ struct Toolbox: View {
             Spacer()
             if let create, group == nil {
               Menu {
+                Button("个性化主题",systemImage:"paintpalette") { overlay = .appearance }
+                Button("新手教程",systemImage:"book") { overlay = .guide }
                 Button("新建 Word 文档",systemImage:"doc.badge.plus") { create("docx") }
                 if let recover {
                   Button("恢复自动保存", systemImage: "clock.arrow.circlepath", action: recover)
@@ -199,12 +213,12 @@ struct Toolbox: View {
                   }.frame(width:66,height:88).background(.white,in:.rect(cornerRadius:10)).rotationEffect(.degrees(11))
                 }.padding(.horizontal,12).accessibilityHidden(true)
               }.foregroundStyle(.white).padding(22).frame(minHeight:154)
-              .background(LinearGradient(colors:[Color(red:0.12,green:0.26,blue:0.72),Color(red:0.3,green:0.45,blue:0.96)],startPoint:.topLeading,endPoint:.bottomTrailing),in:.rect(cornerRadius:25))
+              .background { ScenicHero().clipShape(.rect(cornerRadius:25)) }
             }.accessibilityIdentifier("open-document")
           }
           HStack {
             Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索工具或格式",text:$query).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("tool-search")
+            TextField("搜索工具或格式",text:$query).submitLabel(.search).onSubmit { if let tool = Tool.results(query, group:query.isEmpty ? group:nil,allowed:groups).first, !query.isEmpty { choose(tool) } }.textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("tool-search")
             if !query.isEmpty { Button("清空",systemImage:"xmark.circle.fill"){query=""}.labelStyle(.iconOnly) }
           }.padding(.horizontal,15).frame(minHeight:48).background(surface,in:.rect(cornerRadius:15))
           if query.isEmpty && group == nil {
@@ -219,7 +233,13 @@ struct Toolbox: View {
                 }.accessibilityIdentifier("tool-"+t.id)
               }
             }
-            Text("工具分类").font(.title3.bold())
+            HStack {
+              Text("工具分类").font(.title3.bold())
+              Spacer()
+              if open != nil {
+                Button("主题",systemImage:"paintpalette") { overlay = .appearance }.foregroundStyle(.tint).frame(minHeight:44)
+              }
+            }
             VStack(spacing:0) {
               ForEach(groups,id: \.self){ g in
                 Button { group=g } label:{ row(g.symbol,g.tint,g.rawValue,g.subtitle) }
@@ -227,10 +247,13 @@ struct Toolbox: View {
                 if g != groups.last { Divider().padding(.leading,70) }
               }
             }.background(surface,in:.rect(cornerRadius:20))
+            if open != nil {
+              Button("新手教程", systemImage:"book") { overlay = .guide }.foregroundStyle(.tint).frame(minHeight:44)
+            }
           } else {
-            let matches=Tool.all.filter { groups.contains($0.group) && (group == nil || group == $0.group) && $0.matches(query) }
+            let matches=Tool.results(query,group:query.isEmpty ? group:nil,allowed:groups)
             if matches.isEmpty { ContentUnavailableView.search(text:query) }
-            VStack(spacing:0){
+            LazyVStack(spacing:0){
               ForEach(matches){t in
                 Button { choose(t) } label:{row(t.icon,t.group.tint,t.title,t.detail)}.accessibilityIdentifier("tool-"+t.id)
                 if t != matches.last { Divider().padding(.leading,70) }
@@ -240,7 +263,21 @@ struct Toolbox: View {
         }.buttonStyle(.plain).frame(maxWidth:720).padding(.horizontal,19).padding(.vertical,14)
           .onChange(of: group){proxy.scrollTo("top",anchor:.top)}
           .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:group)
-      }.scrollDismissesKeyboard(.immediately).background(Color(uiColor:.systemGroupedBackground))
+      }.scrollDismissesKeyboard(.immediately).background {
+        if open != nil && group == nil && query.isEmpty {
+          skin.bg.ignoresSafeArea()
+        } else {
+          ScenicBackdrop()
+        }
+      }
+      .onAppear {
+        if open != nil && !finished && !ProcessInfo.processInfo.arguments.contains("--ui-check") &&
+          ProcessInfo.processInfo.environment["BPDF_PROBE"] != "1" && ProcessInfo.processInfo.environment["BPDF_UI_FIXTURE"] != "1" { overlay = .guide }
+      }
+      .sheet(item:$overlay){ mode in
+        if mode == .appearance { AppearancePanel() }
+        else { TourPanel { finished=true; overlay=nil }.interactiveDismissDisabled() }
+      }
     }
   }
   func icon(_ s:String,_ c:Color)->some View{

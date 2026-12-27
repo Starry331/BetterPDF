@@ -43,7 +43,7 @@ def build():
         '-L','mobile/target/aarch64-apple-ios-sim/debug','-lbpdf_mobile','-lc++','-lz',
         '-framework','Security','-framework','SystemConfiguration','-o',app/'BPDF')
     info = dict(CFBundleIdentifier=bundle,CFBundleExecutable='BPDF',CFBundleDisplayName='Better PDF',
-                CFBundleVersion='1',CFBundleShortVersionString='0.1',CFBundlePackageType='APPL',
+                CFBundleVersion='14',CFBundleShortVersionString='1.0.2',CFBundlePackageType='APPL',
                 CFBundleSupportedPlatforms=['iPhoneSimulator'],UIDeviceFamily=[1,2],MinimumOSVersion='18.0',
                 NSLocalNetworkUsageDescription='与同一局域网中的 BPDF 用户协作编辑所选文档。',
                 CFBundleIconFiles=['Icon'],UILaunchScreen={},
@@ -51,6 +51,8 @@ def build():
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
     shutil.copyfile(root/'src-tauri/icons/icon.png',app/'Icon.png')
     shutil.copyfile(root/'src-tauri/icons/icon.png',app/'Brand.png')
+    from interface_assets import bundle_interface
+    bundle_interface(root,app)
     models=app/'tessdata'
     models.mkdir(exist_ok=True)
     for lang,expected in {

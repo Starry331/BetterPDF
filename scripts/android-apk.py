@@ -26,12 +26,11 @@ if qa:
             sys.exit(f'Missing QA fixture {name}. Run scripts/ios-simulator.py --ui first.')
 else:
     assets(root/'src-tauri/icons/icon.png',out/'res/drawable-nodpi/brand.png')
+    from interface_assets import android_icons
+    android_icons(root,out/'res/drawable')
     run(bt/'aapt2','compile','--dir',out/'res','-o',out/'res.zip')
     args.append(out/'res.zip')
     bundle_assets(root,out/'assets','aarch64-linux-android')
-    catalog=re.findall(r'Tool\("([^"]+)", "([^"]+)", "[^"]+", \.(\w+), "([^"]+)"\)',(root/'mobile/ios/Toolbox.swift').read_text())
-    if len(catalog)!=40 or len({item[0] for item in catalog})!=len(catalog):sys.exit('Missing mobile tools')
-    (out/'assets/tools.json').write_text(json.dumps(catalog,ensure_ascii=False))
 run(bt/'aapt2','link','-o',out/'base.apk','-I',jar,'--manifest',src/'AndroidManifest.xml','-A',out/'assets',*args)
 run('javac','--release','11','-encoding','UTF-8','-classpath',jar,'-d',out/'classes',*src.glob('*.java'))
 run(bt/'d8','--lib',jar,'--min-api','29','--output',out,*(out/'classes').rglob('*.class'))

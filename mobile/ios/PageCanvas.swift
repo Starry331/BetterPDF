@@ -16,7 +16,7 @@ struct PageCanvas: UIViewRepresentable {
     init() {
       super.init(frame: .zero)
       delegate = self
-      backgroundColor = .secondarySystemBackground
+      backgroundColor = .clear
       contentInsetAdjustmentBehavior = .never
       maximumZoomScale = 5
       bouncesZoom = true

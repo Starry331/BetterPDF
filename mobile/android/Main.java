@@ -20,13 +20,17 @@ import java.util.concurrent.*;
 import org.json.*;
 
 public class Main extends Activity {
-  static final int BLUE = 0xff315ce3, INK = 0xff17233c, MUTED = 0xff62708a, BG = 0xfff3f5fa,
+  Appearance appearance;
+  View heroView;
+  final Map<String,String> toolIndex=new HashMap<>();
+  final Map<String,Integer> iconIDs=new HashMap<>();
+  int BLUE = 0xff315ce3, INK = 0xff17233c, MUTED = 0xff62708a, BG = 0xfff3f5fa,
                    WHITE = Color.WHITE, SOFT = 0xffe8edff;
   static final String[] groups = {"pages", "export", "input", "optimize", "protect", "edit"};
   static final String[] names = {
-      "整理页面", "从 PDF 转换", "文件转换", "优化 PDF", "保护文档", "阅读与编辑"};
+      "整理页面", "从 PDF 转换", "文件转换", "优化文档", "保护与处理", "阅读与编辑"};
   static final String[] badges = groups;
-  static final int[] colors = {0xff6554d8, BLUE, 0xff047961, 0xffbb5b09, 0xffb24171, 0xff186c97};
+  int[] colors = {0xff6554d8, BLUE, 0xff047961, 0xffbb5b09, 0xffb24171, 0xff186c97};
   final Map<String, JSONArray> catalog = new LinkedHashMap<>();
   final ExecutorService worker = Executors.newSingleThreadExecutor();
   LinearLayout root, body;
@@ -48,7 +52,7 @@ public class Main extends Activity {
   private static final android.view.animation.Interpolator ARRIVE =
       new android.view.animation.PathInterpolator(.18f, .78f, .22f, 1f);
 
-  private void enter(View view, int direction) {
+  void enter(View view, int direction) {
     view.animate().cancel();
     view.setAlpha(1);
     view.setTranslationX(0);
@@ -110,6 +114,16 @@ public class Main extends Activity {
     return t;
   }
   View mark(String s, int c) {
+    Integer icon=iconIDs.get(s);
+    if(icon!=null && icon!=0){
+      ImageView view=new ImageView(this);
+      view.setImageResource(icon);
+      view.setColorFilter(c);
+      view.setBackground(shape((c & 0xffffff)|0x18000000,13));
+      pad(view,9,9);
+      view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+      return view;
+    }
     if (s.equals("W") || s.equals("X")) {
       TextView t = text(s, 20, c, true);
       t.setGravity(Gravity.CENTER);
@@ -185,6 +199,7 @@ public class Main extends Activity {
   EditText field(String hint, String value) {
     EditText v = new EditText(this);
     v.setHint(hint);
+    v.setTextColor(INK);v.setHintTextColor(MUTED);
     v.setText(value);
     v.setSingleLine();
     v.setTextSize(16);
@@ -201,7 +216,8 @@ public class Main extends Activity {
     readerCounter = null;
     readerId = null;
     root.removeAllViews();
-    root.setBackgroundColor(BG);
+    heroView=null;
+    root.setBackgroundColor(doc==null && !tools ? BG : Color.TRANSPARENT);
     pad(root, 16, 10);
     enter(root, 0);
   }
@@ -278,10 +294,10 @@ public class Main extends Activity {
     }
   };
   @Override protected void onResume(){
-    super.onResume();syncFailures=0;syncRevision=-1;frame.removeCallbacks(refresh);frame.post(refresh);
+    super.onResume();appearance.resume();syncFailures=0;syncRevision=-1;frame.removeCallbacks(refresh);frame.post(refresh);
   }
   @Override protected void onPause(){
-    frame.removeCallbacks(refresh);super.onPause();
+    appearance.pause();frame.removeCallbacks(refresh);super.onPause();
   }
   protected void onCreate(Bundle b) {
     super.onCreate(b);
@@ -305,12 +321,17 @@ public class Main extends Activity {
       JSONArray a = new JSONArray(out.toString("UTF-8"));
       for (int i = 0; i < a.length(); i++) {
         JSONArray t = a.getJSONArray(i);
-        catalog.put(t.getString(0), t);
+        String id=t.getString(0);
+        catalog.put(id,t);
+        toolIndex.put(id,normalizeTool(id+"|"+t.optString(1)+"|"+t.optString(3)+"|"+t.optString(4)));
+        iconIDs.put(id,getResources().getIdentifier("tool_"+id,"drawable",getPackageName()));
       }
     } catch (Exception e) {
       throw new IllegalStateException(e);
     }
+    appearance=new Appearance(this);
     home();
+    appearance.welcome();
   }
   void recoveryList() {
     queued = "";
@@ -378,18 +399,21 @@ public class Main extends Activity {
     root.addView(top);
     gap(root, 15);
     scroll();
+    TextView findTool=button("搜索工具、格式或用途",false,()->menu("",true));
+    findTool.setTextColor(MUTED);findTool.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+    findTool.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search,0,0,0);
+    findTool.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(MUTED));
+    findTool.setCompoundDrawablePadding(dp(10));
+    body.addView(findTool);gap(body,14);
     LinearLayout hero = stack(true);
     pad(hero, 21, 23);
-    GradientDrawable g =
-        new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xff2549bd, 0xff4c70f1});
-    g.setCornerRadius(dp(24));
-    hero.setBackground(g);
+    heroView=hero;appearance.paintHero(hero);
     LinearLayout left = stack(false);
-    left.addView(text("打开文档", 25, WHITE, true));
+    left.addView(text("打开文档", 25, Color.WHITE, true));
     gap(left, 5);
     left.addView(text("PDF  ·  Word  ·  Excel  ·  PPT", 13, 0xffe3ebff, false));
     gap(left, 20);
-    left.addView(text("从设备中选择   →", 15, WHITE, true));
+    left.addView(text("从设备中选择   →", 15, Color.WHITE, true));
     flex(hero, left);
     View paper = new View(this) {
       protected void onDraw(Canvas c) {
@@ -401,13 +425,13 @@ public class Main extends Activity {
         c.drawRoundRect(9, 13, 72, 100, 8, 8, p);
         c.restore();
         c.rotate(10, 50, 55);
-        p.setColor(WHITE);
+        p.setColor(Color.WHITE);
         c.drawRoundRect(26, 8, 90, 94, 8, 8, p);
         p.setColor(0xffc8d5ff);
         for (int i = 0; i < 3; i++) c.drawRoundRect(37, 26 + i * 10, 78 - i * 5, 30 + i * 10, 2, 2, p);
         p.setColor(0xfff05b66);
         c.drawRoundRect(15, 58, 66, 82, 5, 5, p);
-        p.setColor(WHITE);
+        p.setColor(Color.WHITE);
         p.setTextSize(15);
         p.setFakeBoldText(true);
         c.drawText("PDF", 25, 75, p);
@@ -417,12 +441,15 @@ public class Main extends Activity {
     click(hero, () -> pick("", false));
     body.addView(hero);
     gap(body, 23);
-    body.addView(button("恢复自动保存", false, this::recoveryList));
+    LinearLayout extras=stack(true);
+    flex(extras,button("恢复自动保存",false,this::recoveryList));
+    gap(extras,8);flex(extras,button("个性化主题",false,appearance::picker));
+    body.addView(extras);
     gap(body, 12);
     body.addView(text("常用工具", 19, INK, true));
     gap(body, 12);
     LinearLayout quick = stack(true);
-    String[] ids = {"compress", "to_docx", "merge", "to_xlsx"}, icons = {"compress", "W", "merge", "X"},
+    String[] ids = {"compress", "to_docx", "merge", "to_xlsx"},
              titles = {"压缩", "转 Word", "合并", "转 Excel"};
     for (int i = 0; i < ids.length; i++) {
       String id = ids[i];
@@ -430,7 +457,7 @@ public class Main extends Activity {
       tile.setGravity(Gravity.CENTER);
       tile.setBackground(shape(WHITE, 17));
       pad(tile, 0, 13);
-      tile.addView(mark(icons[i], colors[new int[] {3, 1, 0, 2}[i]]), dp(40), dp(40));
+      tile.addView(mark(id, colors[new int[] {3, 1, 0, 2}[i]]), dp(40), dp(40));
       gap(tile, 7);
       TextView caption = text(titles[i], 13, INK, true);
       caption.setGravity(Gravity.CENTER);
@@ -448,6 +475,7 @@ public class Main extends Activity {
     body.addView(title);
     gap(body, 10);
     categories(body);
+    body.addView(button("新手教程",false,appearance::tour));
     String version = installedVersion();
     TextView about = text("Better PDF   ·   " + version + "   ·   开源许可", 13, MUTED, false);
     about.setGravity(Gravity.CENTER);
@@ -486,44 +514,72 @@ public class Main extends Activity {
     }
     gap(into, 18);
   }
-  void menu(String category) {
+  static String normalizeTool(String raw){
+    return java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKC)
+        .toLowerCase(Locale.ROOT).replaceAll("[\\s_./-]+","");
+  }
+  void menu(String category){menu(category,false);}
+  void menu(String category, boolean focus) {
     tools = true;
     group = category;
     screen();
     int pos = Arrays.asList(groups).indexOf(category);
     bar(pos < 0 ? "全部工具" : names[pos], "完成", this::showDocument);
     EditText filter = field("搜索工具或格式", "");
+    filter.setFilters(new InputFilter[]{new InputFilter.LengthFilter(96)});
+    filter.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
     root.addView(filter);
     gap(root, 12);
     scroll();
     LinearLayout list = body;
+    Map<String,View> rows=new LinkedHashMap<>();
     Runnable draw = () -> {
-      list.removeAllViews();
-      String term = filter.getText().toString().trim().toLowerCase(Locale.ROOT);
+      String term = filter.getText().toString().trim();
       if (category.isEmpty() && term.isEmpty()) {
-        categories(list);
+        list.removeAllViews();list.setBackground(null);categories(list);
         return;
       }
-      list.setBackground(shape(WHITE, 18));
-      for (JSONArray t : catalog.values()) {
-        String id = t.optString(0), kind = t.optString(2);
-        if (doc != null && kind.equals("input") || !category.isEmpty() && !kind.equals(category)
-            || !t.toString().toLowerCase(Locale.ROOT).contains(term))
-          continue;
-        int i = Arrays.asList(groups).indexOf(kind);
-        row(list, badges[i], colors[i], t.optString(1), t.optString(3), () -> choose(id));
+      String[] words=term.split("\\s+");
+      for(int k=0;k<words.length;k++)words[k]=normalizeTool(words[k]);
+      if(list.getChildCount()==0 || rows.isEmpty() || !rows.containsValue(list.getChildAt(0))){
+        list.removeAllViews();list.setBackground(shape(WHITE, 18));
+        if(rows.isEmpty()) {
+          for (JSONArray t : catalog.values()) {
+            String id=t.optString(0),kind=t.optString(2);
+            if(doc!=null && kind.equals("input"))continue;
+            int i=Arrays.asList(groups).indexOf(kind);
+            row(list,id,colors[i],t.optString(1),t.optString(3),()->choose(id));
+            rows.put(id,list.getChildAt(list.getChildCount()-1));
+          }
+        }else for(View r:rows.values())list.addView(r);
+        TextView empty=text("没有匹配的工具，试试「压缩」或「扫描件」",15,MUTED,false);
+        pad(empty,18,18);list.addView(empty);
       }
-      if (list.getChildCount() == 0)
-        list.addView(text("没有符合条件的工具", 16, MUTED, false));
+      boolean found=false;
+      for(Map.Entry<String,View> entry:rows.entrySet()){
+        String id=entry.getKey();
+        boolean ok=!term.isEmpty() || category.isEmpty() || category.equals(catalog.get(id).optString(2));
+        for(String word:words)if(!toolIndex.get(id).contains(word)){ok=false;break;}
+        entry.getValue().setVisibility(ok?View.VISIBLE:View.GONE);
+        found|=ok;
+      }
+      list.getChildAt(list.getChildCount()-1).setVisibility(found?View.GONE:View.VISIBLE);
     };
     filter.addTextChangedListener(new TextWatcher() {
       public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
       public void onTextChanged(CharSequence s, int a, int b, int c) {}
-      public void afterTextChanged(Editable s) {
-        draw.run();
-      }
+      public void afterTextChanged(Editable s) {draw.run();}
+    });
+    filter.setOnEditorActionListener((v,action,event)->{
+      if(filter.length()==0)return false;
+      for(View r:rows.values())if(r.getVisibility()==View.VISIBLE){r.performClick();return true;}
+      return false;
     });
     draw.run();
+    if(focus)filter.post(()->{
+      filter.requestFocus();
+      getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(filter,0);
+    });
   }
   void choose(String id) {
     if (doc == null)
@@ -1738,7 +1794,12 @@ public class Main extends Activity {
   public void onBackPressed() {
     back();
   }
+  @Override public void onConfigurationChanged(android.content.res.Configuration configuration){
+    super.onConfigurationChanged(configuration);
+    if(appearance!=null && doc==null&&!tools)appearance.refresh();
+  }
   protected void onDestroy() {
+    if(appearance!=null)appearance.close();
     if (!active.isEmpty())
       Core.cancel(active);
     if (doc != null)

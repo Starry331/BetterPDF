@@ -2,9 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v1.0.1/BPDF-1.0.1-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-iOS-resign.ipa)**
 
-[1.0.1 下载与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.1) · [更新说明与性能目标](docs/OCR-AND-RECOVERY.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
+[1.0.2 下载与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.2) · [更新说明与性能目标](docs/UPDATE-1.0.2.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
 
 ### macOS 首次安装 · Apple 芯片，macOS 14 及以上
 
@@ -17,15 +17,17 @@
 
 ## 使用说明
 
-**1.0.1** 改进了工具切换、手机翻页和扫描件识别。生成可搜索 PDF 时，符合条件的文字页保留原文字和矢量内容，图片页单独识别。多人编辑断线后，用仍有效的原邀请重新加入，可在协作面板查看待确认修改。
+**1.0.2 在四个平台统一了 40 个工具入口。** 首次打开会显示三步引导。试着搜索「减小体积」「扫描件」或「xlsx」。桌面端的查找文字、文字批注、填写表单也能在工具页直接找到。
 
-桌面版提供 34 项本地处理工具，包含五档压缩、OCR 和 Office 转换。手机端支持新建 Word 和 Excel 文件、编辑段落与单元格、修改 PDF 独立横排文字行和图片。旧版 Office 格式请使用桌面端。离开手机工作区前请导出副本。
+桌面端打开「偏好设置 → 个性化主题」，iOS 首页点「主题」，Android 首页点「个性化主题」。可选黑、白、灰、米黄和[六套风景](docs/UPDATE-1.0.2.md#gallery)，支持自定义强调色和日夜切换。主题只改变工作区，PDF 页面和导出文件保持原色。首页可重看新手教程。
 
-**安装与验证**　Mac 包采用本地签名，未经 Apple 公证。Windows 安装程序未签名。Android 使用开发签名。iOS 需自行签名并嵌入有效描述文件。本次完成构建、静态检查、文件校验及 Mac 首页版本确认，未跑功能与性能测试。相对 1.0.0 的动画 30 倍、OCR 100 倍均为未验证目标。
+手机端支持简体中文界面和英文关键词搜索。旧版 Office 文件、更多输入格式和批量任务请使用桌面端。手机转换 Office 会重新排版，请核对结果并在关闭前导出副本。局域网协作断线后，可用仍有效的原邀请重新加入并核对待确认修改。
 
-## 1.0.2 源码版新增工具
+**安装与验证**　Mac 使用本地签名，未经 Apple 公证。Windows 安装程序未签名，Android 使用开发签名，iOS 需自行签名并嵌入有效描述文件。详见[检查结果、提速数据及限制](docs/UPDATE-1.0.2.md#简体中文)。
 
-上方下载链接仍指向 1.0.1。使用 1.0.2 时，在「全部工具」里按名称搜索。三项工具均导出副本。
+## 页面和批注新工具
+
+下面三项工具均导出副本。
 
 | 工具 | 用法 |
 |---|---|
@@ -70,7 +72,7 @@ python3 scripts/audit-macos.py src-tauri/target/release/bundle/macos/BPDF.app --
 - `src/`：阅读工作区、工具参数、任务与编辑面板。
 - `src-tauri/src/documents.rs`：文档快照、撤销重做、另存和渲染缓存。
 - `src-tauri/src/engine.rs`：私有请求文件、进程隔离、取消和超时。
-- `src-tauri/src/jobs.rs`：34 个工具的处理管线。
+- `src-tauri/src/jobs.rs` 负责桌面文档处理，另有三个工具入口直达阅读器。
 - `src-tauri/src/export.rs`：共享版面到 DOCX/PPTX/XLSX/EPUB/Markdown。
 - `src-tauri/src/caj.rs`：有界 CAJ/HN 解析。
 - `native/reader.c`：MuPDF C 渲染接口及独立进程入口。

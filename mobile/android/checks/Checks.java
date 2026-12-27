@@ -388,6 +388,7 @@ public class Checks extends Instrumentation {
   }
   void menu() throws Exception {
     stage = "menu";
+    getTargetContext().getSharedPreferences("appearance",0).edit().putBoolean("finished",true).commit();
     android.app.Activity app =
         startActivitySync(new android.content.Intent()
                               .setClassName(getTargetContext(), "org.bpdf.mobile.Main")
@@ -408,7 +409,7 @@ public class Checks extends Instrumentation {
         catalog = new JSONArray(out.toString("UTF-8"));
       }
       String[] groups = {"pages", "export", "input", "optimize", "protect", "edit"};
-      String[] names = {"整理页面", "从 PDF 转换", "文件转换", "优化 PDF", "保护文档", "阅读与编辑"};
+      String[] names = {"整理页面", "从 PDF 转换", "文件转换", "优化文档", "保护与处理", "阅读与编辑"};
       tap(app, "全部工具  ›");
       Set<String> checked = new HashSet<>();
       for (int i = 0; i < groups.length; i++) {

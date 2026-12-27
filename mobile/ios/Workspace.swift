@@ -6,7 +6,7 @@ struct MobileLab: App {
   init() {
     setenv("TESSDATA_PREFIX", Bundle.main.bundleURL.appendingPathComponent("tessdata").path, 1)
   }
-  var body: some Scene { WindowGroup { Reader() } }
+  var body: some Scene { WindowGroup { ThemedReader() } }
 }
 
 struct Share: UIViewControllerRepresentable {
@@ -534,7 +534,7 @@ struct Reader: View {
             }, choose: choose)
         } else if pages > 0 {
           ZStack {
-            Color(uiColor: .secondarySystemBackground)
+            ScenicBackdrop()
             if let picture {
               PageCanvas(image: picture, page: page, turn: turn)
             }
