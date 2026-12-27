@@ -49,71 +49,93 @@ float relief(float x,float z){
  float X=x-(scene==0?.39f:-.23f), Z=z-3.55f;
  float r=sqrtf(X*X+Z*Z);
  if(scene==0){
-  float slope=atan2f(X,Z);
-  float g=fb(32*slope,r*1.7,6,.59f);
-  return (min(1.02f,1.118f*expf(-r*.98f))+.045f*g+.016f*m-.044f)*ease((z-1.08f)*1.22f)+.044f*m-.018f;
+  float slope=atan2f(X,-Z);
+  float g=fb(12*slope+1.8f*m,r*4.8,7,.50f);
+  return (min(1.00f+.006f*fb(x*34,z*32),1.11f*expf(-r*1.09f))+.021f*g*ease(r*4)+.019f*m-.034f)*ease((z-1.08f)*1.22f)+.032f*m+.056f*expf(-sq((z-1.65f)*3))-.016f;
  }
  if(scene==1){
   float face=max(abs(X)*.9f+abs(Z)*.47f,abs(X+.36f*Z)*.38f+abs(Z)*1.22f);
-  float core=1.40f-face*1.55f;
-  float base=.74f-r*.38f;
-  return (max(core,max(base,.15f+.14f*m))+m*.32f-.105f*ridge+.012f*fb(x*10,z*22))*ease((z-1.0f)*1.3f)-.05f;
+  float core=1.40f-face*1.30f;
+  float base=.82f-r*.39f+.14f*fb(x*2,z*2,5);
+  // Angular glacial ribs, exposed scree and adjoining summits.
+  base=max(base,.87f-abs(abs(X+.25f*Z)-1.5f)*.52f-.54f*abs(Z));
+  return (max(core,max(base,.15f+.14f*m))+m*.23f-.11f*ridge+.012f*fb(x*10,z*22))*ease((z-1.0f)*1.3f)-.05f;
  }
  if(scene==2){
-  float cape=abs(x+.63f+.47f*sinf(z*3.25f))-.20f;
-  return min(.50f,max(-cape*1.5f,.10f-z*.058f)+.07f*m+.09f*ridge-.125f)-.5f*ease(x*2+1.1f);
+  float cape=-x-.66f-.19f*sinf(z*5.35f)+.14f*m+.075f*ridge;
+  cape=max(cape,.054f-hypotf(x+.29f,z-1.10f)+.032f*fb(x*25,z*25));
+  return min(.050f+sqrtf(abs(x))*.13f+.10f*m+.057f*sinf(2*z),cape*1.35f)+.027f*m+.022f*ridge-.022f;
  }
- float coast=abs(x-.045f-.17f*sinf(z*2.2f))+.16f*m;
- return min((coast-.34f)*1.53f,.23f+z*.091f+.19f*sinf(x*4+z))+.21f*m-.12f*ridge-.10f;
+ float coast=abs(x-.045f-.16f*sinf(z*2.2f)-.40f*ease(z-3))+.085f*m;
+ return min((coast-.30f)*1.27f,.14f+z*.085f+.115f*sinf(x*4+z)+.14f)+.175f*m-.078f*ridge-.10f;
 }
 void landscape(){
  const bool warm=scene==2;
  float h=scene==2?.456f:scene==3?.41f:.605f;
  int horizon=int(H*h);
- float eye=scene==2?.23f:scene==3?.29f:.068f;
+ float eye=scene==2?.23f:scene==3?.39f:.068f;
  C sky=scene==0?C{47,94,166}:scene==1?C{18,64,133}:warm?C{66,113,168}:C{60,114,150};
  C mist=warm?C{255,196,145}:scene==0?C{254,194,179}:C{190,219,241};
  for(int j=0;j<H;j++)for(int i=0;i<W;i++){
    float x=float(i)/W,y=float(j)/H;
    auto c=mix(sky,mist,powf(sat(y/h),1.35f));
-   float cl=fb(x*5+8*scene,y*14,8,.59);
-   c=mix(c,mix(white,mist,.27),ease((cl-.16f)*3.7f)*(.4f+.32f*y));
+   float curl=fb(x*7,y*11,7,.61f);
+   float cl=fb(x*5+8*scene+curl*.34f,y*21+curl*.62f+2*x,9,.64f);
+   c=mix(c,mix(white,mist,.27),ease((cl+.032f)*1.62f)*(.42f+.41f*y));
    if(warm){
     float d=sqrtf(sq((x-.72f)*1.6f)+sq(y-.354f));
-    c=mix(c,{255,225,159},.79f*expf(-6*d))+C{116,108,99}*(expf(-26*d)+ease((.029f-d)*700));
+    c=mix(c,{255,225,159},.79f*expf(-6*d))+C{116,108,99}*(expf(-26*d)+ease((.019f-d)*700));
    }
    pix[j*W+i]=c;
  }
- // Back-to-front terrain slices projected through a pinhole camera.
+ // Front-to-back terrain slices projected through a pinhole camera.
  vector<int> top(W,H);
  float focal=1350;
  vector<float> previous(W),current(W);
- for(float z=.455f;z<10.f;z*=1.0014f){
+ for(float z=.455f;z<10.f;z*=1.00055f){
   float unit=z/focal;
   for(int i=0;i<W;i++)current[i]=relief((i-.5f*W)*unit,z);
+  float skyline=-100;
   for(int i=0;i<W;i++){
+   skyline=max(skyline-unit*(scene==0?.39f:.68f),current[i]);
    float height=current[i];
    if(height<=0){
     int surface=clamp(int(horizon+eye/unit),0,H);
     if(surface<top[i]){for(int y=surface;y<top[i];y++)pix[y*W+i]={-999,0,0};top[i]=surface;}
     continue;
    }
+   if(horizon+(eye-height)/unit>=top[i]+7)continue;
    float dx=(current[min(W-1,i+1)]-current[max(0,i-1)])/(2*unit);
-   float dz=(height-previous[i])/(z*.0014f)-dx*(i-W*.5f)/focal;
+   float dz=(height-previous[i])/(z*.00055f)-dx*(i-W*.5f)/focal;
    float norm=1/sqrtf(1+dx*dx+dz*dz);
-   float diffuse=sat((.45f+dx*.81f+dz*.37f)*norm);
-   float gran=gridNoise(i,int(2200*z));
-   float sun=.27f+.76f*diffuse+.08f*gran;
-   float x=(i-W*.5f)*unit;
-   C col=C{130,119,115}*sun+C{17,30,50};
-   if(scene<2){
-     float snow=ease((height-(scene==0?.65f:.72f)+.18f*norm+.09f*fb(x*8,z*9)-.19f*(1-norm))*21);
-     col=mix(col,mix(C{104,133,186},scene==0?C{255,207,178}:ice,sat(sun*1.23f)),snow);
+   // Ray visibility on this sun-facing slice. Soften penumbrae and
+   // attenuate skylight below the surrounding crest on several scales.
+   float diffuse=sat(((scene==0?.36f:.56f)+dx*.83f)*norm);
+   float shade=0;
+   for(int k:{5,18,70,240}){
+    float occlusion=.5f*(current[min(W-1,i+k)]+current[max(0,i-k)])-height;
+    shade+=.25f*sat(.6f*occlusion/(k*unit)+.15f);
    }
-   float trees=ease((norm-.37f)*4)*ease((.44f-height)*11);
-   if(scene==0)trees*=ease((.15f-height)*5);
-   col=mix(col,C{66,91,48}*(sun*(.6f+.6f*gran))+C{9,23,26},trees);
-   col=mix(col,mist,1-expf(-max(z-.5f,0.f)*(scene==1?.085f:.14f)));
+   float gran=gridNoise(i,int(3200*z));
+   float exposure=1-ease((skyline-height)/(unit*5+.015f*height));
+   float sun=exposure*diffuse;
+   float x=(i-W*.5f)*unit;
+   float rock=fb(x*7,z*10,6);
+   C col=(C{45,52,67}+C{155,136,110}*sun)*(.9f+.36f*rock+.19f*gran);
+   if(scene<2){
+     float snow=ease((height-(scene==0?.55f:.64f)+.11f*norm+.13f*rock-(scene==0?.10f:.20f)*(1-norm))*16);
+     C frost=mix(scene==0?C{107,111,152}:C{118,157,198},scene==0?C{255,205,176}:ice,sat(sun*(scene==0?1.19f:1.53f)));
+     col=mix(col,frost,snow);
+   }
+   float trees=ease((norm-.46f)*3.2f)*ease((.42f-height+.07f*rock)*11);
+   if(scene==0)trees*=ease((.14f-height)*12);
+   if(warm)trees*=.65f;
+   col=mix(col,(C{12,28,31}+C{65,84,32}*sun)*(.64f+.6f*gran+.61f*rock),trees);
+   col=col*(1-.68f*shade);
+   C fog=scene==0?C{230,162,162}:warm?C{255,176,127}:C{178,207,237};
+   float haze=1-expf(-max(z-.68f,0.f)*(warm?.29f:scene==3?.17f:.07f));
+   if(scene==0)haze+=(.38f+.035f*rock)*expf(-4*height)*ease((z-1.6f)*3);
+   col=mix(col,fog,haze);
    int begin=max(0,int(horizon+(eye-height)/unit-trees*gran*3));
    if(begin>=top[i])continue;
    for(int y=begin;y<top[i];y++)pix[y*W+i]=col;
@@ -127,14 +149,22 @@ void landscape(){
   
   if(pix[j*W+i].r>=0)continue;
   float u=float(i)/W,v=float(j-horizon)/(H-horizon);
-  float wave=fb(u*28,j*.36f,5,.59f);
-  int r=clamp(int(2*horizon-j+wave*(26+v*116)),0,horizon-1);
-  int a=clamp(i+int(wave*15),0,W-1);
+  float swell=fb(u*11,v*29,5);
+  float wave=fb(u*54+3*swell,j*.50f+1.9f*swell,6,.64f)+.25f*swell;
+  int r=clamp(int(2*horizon-j+wave*(12+v*76)),0,horizon-1);
+  int a=clamp(i+int(wave*(15+v*52)),0,W-1);
   C c=source[r*W+a];
   float glow=warm?expf(-abs(u-.72f)*18)*sat(1.0f-v*1.6f):0;
-  C sea=scene==3?C{4,79,89}:warm?C{27,67,99}:C{13,46,86};
-  c=mix(c,sea,(scene>=2?.62f:.12f)+.44f*v+.09f*wave);
-  c=c+ice*(.09f*wave)+C{255,175,87}*(glow*(.81f+wave*1.4f));
+  C sea=scene==3?C{3,64,77}:warm?C{27,67,99}:C{13,46,86};
+  c=mix(c,sea,(scene>=2?.40f:.14f)+.44f*v+.09f*wave);
+  if(warm){
+   // Surf traces the coast and breaks into streaks on the swell.
+   float z=eye*focal/max(1,j-horizon);
+   float depth=-relief((i-W*.5f)*z/focal,z)/z;
+   float foam=ease((.037f+.016f*swell-depth)*50);
+   c=mix(c,ice,foam*ease((wave+.15f)*3)*.85f);
+  }
+  c=c+ice*(.09f*wave)+C{255,175,87}*(glow*(.81f+wave*1.4f+3.6f*ease((wave-.31f)*6)));
   pix[j*W+i]=c;
  }
 }
@@ -148,16 +178,16 @@ void dab(float u,float v,float radius,C c,float alpha){
 }
 void coral(float x,float y,float a,float len,C c){
  float d=cosf(a),s=sinf(a);
- float w=max(1.f,len*.19f);
+ float w=max(1.4f,len*.13f);
  for(int k=0;k<len;k++){
   float t=k/len;
   dab(x,y,w*(1-.25f*t),c*(.53f+.46f*t+.24f*rnd()),.96f);
   dab(x-w*.26f,y,w*.37f,c*(1.1f+.3f*rnd()),.67f);
-  x+=s;y-=d;
+  x+=s+.85f*(rnd()-.5f);y-=d;
  }
- if(len<5){dab(x,y,2,c*1.65f,.93f);return;}
- coral(x,y,a*.85f-.1f-rnd()*.63f,len*.71f,c);
- coral(x,y,a*.85f+.1f+rnd()*.63f,len*.75f,c);
+ if(len<5){dab(x,y,1+rnd()*2,c*1.65f,.93f);return;}
+ coral(x,y,a*.73f-.12f-rnd()*.78f,len*(.56f+.27f*rnd()),c);
+ coral(x,y,a*.73f+.12f+rnd()*.78f,len*(.56f+.27f*rnd()),c);
 }
 void underwater(){
  bool kelp=scene==5;
@@ -194,12 +224,35 @@ void underwater(){
    }
   }
  }else{
-  for(int n=0;n<90;n++){
-   float x=rnd()*W;
-   float y=H*(.68f+.24f*sin(x*.004f)+.27f*rnd());
-   float depth=float(n)/90;
-   C c=mix(C{14,98,137},n%3==0?C{191,82,80}:n%3==1?C{201,145,85}:C{55,169,151},depth);
-   coral(x,y+depth*150,2*rnd()-1,(25+depth*60)*(.58f+.52f*rnd()),c);
+  // Successive shelves of submerged limestone. Coral fans grow at points
+  // on each rock surface, with foreground shelves occluding their bases.
+  for(int k=0;k<5;k++){
+   float t=k*.25f;
+   vector<int> bed(W);
+   for(int i=0;i<W;i++){
+    float u=float(i)/W;
+    int y0=H*(.56f+.40f*t+.24f*sin(4*u+.1f)+.18f*fb(7*u,1+k*.36f,8,.62f));
+    bed[i]=y0;
+    for(int y=y0;y<H;y++){
+      float a=fb(i*.012f,y*.018f+k*7,6,.67f);
+      float l=ease(.48f+1.85f*a+.48f*gridNoise(i,y));
+      C stone=mix(C{9,30,57},C{74,127,112},l*expf(-.007f*(y-y0)));
+      pix[y*W+i]=mix(C{9,82,121},stone,.21f+.79f*t);
+    }
+   }
+   for(int n=0;n<108;n++){
+    int x=rng()%W;
+    int y=bed[x]+rng()%95;
+    if(y>H+120)continue;
+    C color=n%4==0?C{223,76,47}:n%4==1?C{232,156,64}:n%4==2?C{42,139,133}:C{175,77,109};
+    C c=mix(C{8,76,117},color,(.1f+.9f*t)*(.51f+.51f*rnd()));
+    float len=(17+56*t)*(.31f+.82f*rnd());
+    coral(x,y,1.7f*rnd()-.85f,len,c);
+    for(int m=0;m<150;m++){
+     float dx=(rnd()-.5f)*len*1.6f,dy=rnd()*len*.46f;
+     dab(x+dx,y+dy-4,1+6*rnd(),mix(C{8,76,117},c*(.18f+.81f*rnd()),t),.75f);
+    }
+   }
   }
  }
  for(int n=0;n<5900;n++)dab(rnd()*W,rnd()*H,1+3*powf(rnd(),8),ice,rnd()*.46f);
@@ -215,7 +268,7 @@ void save(const char*name,bool night){
   for(int x=0;x<W;x++){
    C c=pix[y*W+x];
    if(night){
-    c={.24f*c.r+.000003f*c.r*c.r*c.r,5+.39f*c.g,18+.52f*c.b};
+    c={.24f*c.r+.0000013f*c.r*c.r*c.r,5+.39f*c.g,18+.52f*c.b};
     if(scene<4 && y<310 && gridNoise(x,y)>.99946f)c=c+ice*(.32f+.46f*gridNoise(y,x));
    }
    float grain=4*(gridNoise(x,y)-.5f);
