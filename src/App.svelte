@@ -3,7 +3,11 @@
  import {onMount,onDestroy,tick,untrack} from 'svelte';
  import {open,save,confirm} from '@tauri-apps/plugin-dialog';
  import {listen} from '@tauri-apps/api/event';import {invoke} from '@tauri-apps/api/core';import {getCurrentWebviewWindow} from '@tauri-apps/api/webviewWindow';import {openUrl,revealItemInDir} from '@tauri-apps/plugin-opener';
- import {FilePlus2,ListOrdered,Eraser,Bookmark,Maximize,Users,Github,FileText,Plus,Search,Grid2X2,Clock3,Settings2,PanelLeft,ChevronLeft,ChevronRight,ZoomIn,ZoomOut,Download,Printer,Undo2,Redo2,Highlighter,Type,Image,PenLine,MessageSquare,MousePointer2,List,Layers,Check,CheckCircle2,X,XCircle,ArrowUpRight,ArrowRight,FolderOpen,Sun,Moon,Monitor,Command,ShieldCheck,ScanText,Merge,Scissors,RotateCw,Minimize2,BookOpen,SlidersHorizontal,ChevronDown,AlignLeft,SquareCheck,LoaderCircle,Trash2} from 'lucide-svelte';
+ import {applyAppearance} from './lib/appearance';
+ import {glyph,searchTools} from './lib/tool-search';
+ import Welcome from './lib/Welcome.svelte';
+ import ThemePicker from './lib/ThemePicker.svelte';
+ import {Bookmark,Maximize,Users,Github,FileText,Plus,Search,Grid2X2,Clock3,Settings2,PanelLeft,ChevronLeft,ChevronRight,ZoomIn,ZoomOut,Download,Printer,Undo2,Redo2,Highlighter,Type,Image,PenLine,MessageSquare,MousePointer2,List,Layers,Check,CheckCircle2,X,XCircle,ArrowUpRight,ArrowRight,FolderOpen,Sun,Moon,Monitor,Command,ShieldCheck,ScanText,Merge,Scissors,RotateCw,Minimize2,BookOpen,SlidersHorizontal,ChevronDown,AlignLeft,SquareCheck,LoaderCircle,Trash2} from 'lucide-svelte';
  import {motion,surfaceTransition} from './lib/motion';
  import {pinchZoom,sidebarWidth} from './lib/reader-interactions';
  import {shortcut} from './lib/shortcuts';
@@ -33,23 +37,78 @@
  async function toggleFullscreen(){if(fullscreenBusy)return;fullscreenBusy=true;try{if(native){const win=getCurrentWebviewWindow();const next=!await win.isFullscreen();await win.setFullscreen(next);syncFullscreen(next);}else{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();syncFullscreen(!!document.fullscreenElement);}}catch(e){notify(String(e));}finally{fullscreenBusy=false;}}
  onMount(()=>{let ended=false,stop:(()=>void)|undefined;const update=()=>{if(native)getCurrentWebviewWindow().isFullscreen().then(v=>{if(!ended)syncFullscreen(v);});else syncFullscreen(!!document.fullscreenElement);};if(native)getCurrentWebviewWindow().onResized(update).then(fn=>{if(ended)fn();else stop=fn;});document.addEventListener('fullscreenchange',update);update();return()=>{ended=true;stop?.();document.removeEventListener('fullscreenchange',update);};});
  async function zoomAt(factor:number,x:number,y:number){if(!viewport)return;const el=viewport,r=el.getBoundingClientRect();const px=Math.max(0,Math.min(r.width,x-r.left)),py=Math.max(0,Math.min(r.height,y-r.top));const old=scale,next=Math.max(.25,Math.min(4,old*factor));if(old===next)return;const candidates=[...el.querySelectorAll<HTMLElement>('[data-reader-page]')];const anchor=candidates.find(n=>{const b=n.getBoundingClientRect();return b.top<=y&&b.bottom>=y;})||candidates[0];const bounds=anchor?.getBoundingClientRect(),id=anchor?.dataset.readerPage;const ax=bounds?(x-bounds.left)/old:0,ay=bounds?(y-bounds.top)/old:0;const top=el.scrollTop,left=el.scrollLeft;scale=next;await tick();const after=id!==undefined?el.querySelector<HTMLElement>('[data-reader-page="'+id+'"]')?.getBoundingClientRect():null;if(after){el.scrollTop+=after.top+ay*next-y;el.scrollLeft+=after.left+ax*next-x;}else{el.scrollTop=(top+py)*next/old-py;el.scrollLeft=(left+px)*next/old-px;}}
+ let pendingReaderTool:{path:string;tool:Tool}|null=null;
  let recent=$state<{path:string;name:string;date:string}[]>([]);let pageView=$state<ReaderPages>();let viewport=$state<HTMLDivElement>();let toastTimer:ReturnType<typeof setTimeout>;
+ let guide=$state(readSetting('bpdf-welcome','')!=='done');
+ let phase=$state(readSetting('bpdf-lighting','auto'));
+ let accent=$state(readSetting('bpdf-accent','auto'));
+ let hour=$state(new Date().getHours());
+ const darkMode=matchMedia('(prefers-color-scheme:dark)');
+ let darkSystem=$state(darkMode.matches);
+ const night=$derived(phase==='night'||phase==='auto'&&(hour<6||hour>=18));
+ onMount(()=>{
+   const update=()=>{hour=new Date().getHours();darkSystem=darkMode.matches;};
+   const timer=setInterval(update,60000);
+   darkMode.addEventListener('change',update);
+   document.addEventListener('visibilitychange',update);
+   return()=>{clearInterval(timer);darkMode.removeEventListener('change',update);document.removeEventListener('visibilitychange',update);};
+ });
+ function finishGuide(explore:boolean){
+   guide=false;
+   try{localStorage.setItem('bpdf-welcome','done');}catch{}
+   if(explore&&!active&&!passwordPath)void menuAction('tools');
+ }
  const running=$derived(taskList.filter(t=>t.state==='queued'||t.state==='running').length);
- const filteredTools=$derived(tools.filter(x=>(category==='all'||x.group===category)&&`${x.zh} ${x.en} ${x.desc}`.toLowerCase().includes(query.toLowerCase())));
+ const filteredTools=$derived(searchTools(query,category));
+ const sections=$derived(query.trim()
+   ? [{id:'matches',title:t('搜索结果','Results'),items:filteredTools,color:'blue'}]
+   : groups.map(g=>({...g,title:t(g.zh,g.en),items:filteredTools.filter(x=>x.group===g.id)})));
+ function searchKey(e:KeyboardEvent){
+   if(e.isComposing)return;
+   if(e.key==='Escape'){e.preventDefault();query='';category='all';}
+   if(e.key==='Enter'&&filteredTools.length){e.preventDefault();void launchTool(filteredTools[0]);}
+ }
  const popular=['merge','split','compress','to_docx','ocr','images_pdf'];
- const toolIcon=(id:string)=>({blank_page:FilePlus2,page_numbers:ListOrdered,clear_reviews:Eraser,merge:Merge,split:Scissors,rotate:RotateCw,compress:Minimize2,ocr:ScanText,to_docx:FileText,images_pdf:Image}[id]||FileText);
  const toolColor=(id:string)=>groups.find(g=>g.id===toolById(id)?.group)?.color||'blue';
- $effect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('bpdf-theme',theme);localStorage.setItem('bpdf-language',lang);}catch{}document.documentElement.lang=lang==='zh'?'zh-CN':'en';});
+ $effect(()=>{applyAppearance(theme,night,darkSystem,accent);try{localStorage.setItem('bpdf-lighting',phase);localStorage.setItem('bpdf-accent',accent);localStorage.setItem('bpdf-theme',theme);localStorage.setItem('bpdf-language',lang);}catch{}document.documentElement.lang=lang==='zh'?'zh-CN':'en';});
  $effect(()=>{const identity=active?.id,revision=active?.revision,query=searchQuery,mode=fuzzy;untrack(()=>{searchGeneration++;searched=false;searching=false;hits=[];searchIndex=-1;});return()=>{if(identity)api.cancelSearch(identity);};});
  function notify(s:string){toast=s;clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast='',6500);}
  function remember(d:DocumentSession){recent=[{path:d.path,name:d.name,date:new Date().toISOString()},...recent.filter(r=>r.path!==d.path)].slice(0,12);try{localStorage.setItem('bpdf-recent',JSON.stringify(recent));}catch{}}
- async function openPaths(paths:string[],pw=''){opening=true;for(const path of paths){try{const existing=docs.find(d=>d.path===path);if(existing){switchDoc(existing.id);continue;}const d=await api.open(path,pw);flushPosition();docs=[...docs,d];activeId=d.id;editor=null;hits=[];searchIndex=-1;mode='read';page=Number(readSetting('bpdf-page:'+d.path,'0'));page=Math.min(Math.max(page,0),d.pages-1);section='reader';remember(d);passwordPath='';password='';await tick();if(page)go(page);}catch(e){if(String(e).includes('PASSWORD_REQUIRED')){passwordPath=path;passwordError=pw?t('密码不正确，请重试。','Incorrect password. Try again.'):'';password='';}else notify(String(e));}}opening=false;}
+ async function openPaths(paths:string[],pw=''){opening=true;for(const path of paths){try{const existing=docs.find(d=>d.path===path);if(existing){switchDoc(existing.id);continue;}const d=await api.open(path,pw);flushPosition();docs=[...docs,d];activeId=d.id;editor=null;hits=[];searchIndex=-1;mode='read';page=Number(readSetting('bpdf-page:'+d.path,'0'))||0;page=Math.min(Math.max(page,0),d.pages-1);section='reader';remember(d);passwordPath='';password='';await tick();if(page)go(page);}catch(e){if(String(e).includes('PASSWORD_REQUIRED')){passwordPath=path;passwordError=pw?t('密码不正确，请重试。','Incorrect password. Try again.'):'';password='';}else notify(String(e));}}opening=false;}
  async function choosePDF(){if(!native){notify(t('这是界面预览。请启动 BPDF 桌面应用以处理文件。','This is a UI preview. Start the BPDF desktop app to work with files.'));return;}try{const files=await open({multiple:true,filters:[{name:'PDF / Office',extensions:['pdf','doc','docx','xls','xlsx','ppt','pptx']}]});if(files)await openPaths(Array.isArray(files)?files:[files]);}catch(e){notify(String(e));}}
  async function closeDoc(id:string){if(editing){notify(t('请等待当前修改完成。','Wait for the current edit to finish.'));return;}if(rooms[id]&&!await confirm(t('关闭此标签将结束或退出协作。请先另存需要保留的修改，仍要关闭吗？','Closing this tab ends or leaves the collaboration. Save changes you want to keep first. Close?'),{title:'BPDF',kind:'warning'}))return;const d=docs.find(x=>x.id===id);if((d?.dirty||officePending(officeDrafts[id]))&&!await confirm(t('这个文档有未另存的修改，仍要关闭吗？','This document has unsaved changes. Close it?'),{title:'BPDF',kind:'warning'}))return;await api.close(id);docs=docs.filter(d=>d.id!==id);delete rooms[id];delete officeDrafts[id];delete navigation[id];if(activeId===id){activeId=docs.at(-1)?.id||'';if(!activeId)section='home';}}
  function switchDoc(id:string){searchGeneration++;searching=false;flushPosition();activeId=id;section='reader';editor=null;hits=[];const d=docs.find(d=>d.id===id);page=d?Math.min(d.pages-1,Math.max(0,Number(readSetting('bpdf-page:'+d.path,'0'))||0)):0;tick().then(()=>pageView?.jump(page));}
  let toolSourceName=$state('');let preparingTool=false;
+ async function startReaderTool(tool:Tool) {
+   if(editor||editing){notify(t('请先完成当前编辑。','Finish the current edit first.'));return;}
+   if(!active||active.format!=='pdf'){
+     if(!native){notify(t('请在桌面应用中选择 PDF。','Choose a PDF in the desktop app.'));return;}
+     const path=await open({multiple:false,filters:[{name:'PDF',extensions:['pdf']}]});
+     if(!path)return;
+     await openPaths([path]);await tick();
+     if(passwordPath===path){pendingReaderTool={path,tool};return;}
+     if(active?.path!==path)return;
+   }
+   if(tool.id==='text')await menuAction('find');
+   else{
+     await menuAction(tool.id==='fields'?'mode-form':'mode-note');
+     notify(tool.id==='fields'?t('点击可填写的表单字段。','Select a fillable form field.'):t('点击页面添加便签。','Click a point on the page to add a note.'));
+   }
+ }
+ async function submitPassword(){
+   const path=passwordPath;
+   await openPaths([path],password);await tick();
+   if(pendingReaderTool?.path===path&&active?.path===path&&!passwordPath){
+     const tool=pendingReaderTool.tool;pendingReaderTool=null;await startReaderTool(tool);
+   }
+ }
  async function launchTool(tool:Tool,currentPage=false){
-  if(preparingTool||selectedTool)return;
+  if(preparingTool||selectedTool||opening)return;
+  if(tool.group==='edit'){
+   preparingTool=true;
+   try{await startReaderTool(tool);}catch(e){notify(String(e));}finally{preparingTool=false;}
+   return;
+  }
   toolInputs=[];toolSourceName='';toolPages=(currentPage||tool.id==='blank_page'&&section==='reader')?String(page+1):'';
   if(active&&section==='reader'&&tool.input?.includes('pdf')){
    const {id,revision,name}=active;
@@ -154,6 +213,7 @@
  $effect(()=>{previewSignature;const id=active?.id;editPreview='';return()=>{if(id)api.cancelPreview(id);};});
  async function previewEdit(){if(!active||!editor||previewing)return;const signature=previewSignature;previewing=true;try{const image=await api.previewEdit(active.id,$state.snapshot(editor),active.revision);if(signature===previewSignature)editPreview=image;}catch(e){if(signature===previewSignature)notify(String(e));}finally{previewing=false;}}
  function key(e:KeyboardEvent){
+  if(guide||e.isComposing)return;
   if(showQuit){if(e.key==='Escape'&&!quitBusy){showQuit=false;e.preventDefault();}return;}if(e.defaultPrevented)return;if(e.key===' '&&e.target instanceof HTMLElement&&e.target.closest('button'))return;
   const el=e.target instanceof HTMLElement?e.target:null;const input=!!el&&(el.matches('input,textarea,select')||el.isContentEditable);
   if(e.key==='Escape'){if(showShortcuts){showShortcuts=false;return;}if(showSettings){showSettings=false;return;}if(selectedTool){closeTool();return;}if(showCollaboration){showCollaboration=false;return;}if(editor){editor=null;return;}if(fullscreen){void toggleFullscreen();return;}mode='read';return;}
@@ -221,7 +281,7 @@
  async function openGithub(){if(!validGithub(githubUrl)){showSettings=true;notify(t('请在设置中填写项目的 GitHub 仓库链接。','Set the project GitHub repository in Settings.'));return;}try{await openUrl(githubUrl);}catch(e){notify(String(e));}}
  $effect(()=>{if(validGithub(githubUrl))localStorage.setItem('bpdf-github',githubUrl);});
  async function menuAction(action:string){
-  if(showQuit)return;
+  if(showQuit||guide)return;
   if(action==='shortcuts'){showShortcuts=true;return;}
   if(showShortcuts||showSettings||selectedTool||showCollaboration||passwordPath)return;
   if(action==='fullscreen'){await toggleFullscreen();return;}
@@ -229,7 +289,7 @@
   if(action==='next-tab'||action==='previous-tab'){if(docs.length){const i=docs.findIndex(d=>d.id===activeId);switchDoc(docs[(i+(action==='next-tab'?1:-1)+docs.length)%docs.length].id);}return;}
 
   if(action==='settings'){showSettings=true;return;}if(action==='open'){await choosePDF();return;}
-  if(action==='tools'){section='tools';await tick();document.querySelector<HTMLInputElement>('.tool-search input')?.focus();return;}
+  if(action==='tools'){section='tools';category='all';query='';await tick();document.querySelector<HTMLInputElement>('.tool-search input')?.focus();return;}
   if(action==='tasks'){section='tasks';return;}if(action==='share'){showCollaboration=true;return;}if(action==='github'){await openGithub();return;}
   if(action==='undo'||action==='redo'){const el=document.activeElement;if(el instanceof HTMLElement&&(el.matches('input,textarea')||el.isContentEditable)){document.execCommand(action);return;}await history(action);return;}
   if(!active)return;
@@ -320,7 +380,7 @@
  async function cancelJob(id:string){if(cancelling.includes(id))return;cancelling=[...cancelling,id];try{const task=await api.cancel(id);if(task)taskList=historyRows.merge(taskList,[task]);}catch(e){notify(String(e));}finally{await refreshTasks();cancelling=cancelling.filter(v=>v!==id);}}
  // Events give immediate progress; reconciliation also recovers a dropped terminal event.
  $effect(()=>{if(!native||!running)return;let busy=false;const timer=setInterval(async()=>{if(busy)return;busy=true;try{await refreshTasks();}finally{busy=false;}},1000);return()=>clearInterval(timer);});
- onMount(()=>{try{recent=JSON.parse(readSetting('bpdf-recent','[]'));}catch{}if(!native)return;const cleanups:(()=>void)[]=[];let ended=false;(async()=>{try{const a=await listen<Task>('task-updated',e=>{taskList=historyRows.merge(taskList,[e.payload]);});cleanups.push(a);await refreshTasks();caps=await api.capabilities();const b=await listen<string[]>('open-files',e=>openPaths(e.payload));const c=await getCurrentWebviewWindow().onDragDropEvent(e=>{dropActive=e.payload.type==='enter'||e.payload.type==='over';if(e.payload.type==='drop'){dropActive=false;if(selectedTool){toolDialog?.acceptFiles(e.payload.paths);return;}openPaths(e.payload.paths.filter(p=>/\.(pdf|docx?|xlsx?|pptx?)$/i.test(p)));}});const close=await getCurrentWebviewWindow().onCloseRequested(async event=>{flushPosition();if(editor||docs.some(d=>d.dirty)||Object.values(officeDrafts).some(officePending)||editing||running||Object.keys(rooms).length){event.preventDefault();showQuit=true;quitError='';}});cleanups.push(b,c,close);if(ended)cleanups.forEach(c=>c());const launch=await invoke<string[]>('launch_files');if(launch.length)openPaths(launch);}catch(e){notify(String(e));}})();return()=>{ended=true;cleanups.forEach(c=>c());};});
+ onMount(()=>{try{const list=JSON.parse(readSetting('bpdf-recent','[]'));if(Array.isArray(list))recent=list.filter(r=>r&&typeof r.path==='string'&&typeof r.name==='string'&&typeof r.date==='string').slice(0,12);}catch{}if(!native)return;const cleanups:(()=>void)[]=[];let ended=false;(async()=>{try{const a=await listen<Task>('task-updated',e=>{taskList=historyRows.merge(taskList,[e.payload]);});cleanups.push(a);await refreshTasks();caps=await api.capabilities();const b=await listen<string[]>('open-files',e=>openPaths(e.payload));const c=await getCurrentWebviewWindow().onDragDropEvent(e=>{dropActive=e.payload.type==='enter'||e.payload.type==='over';if(e.payload.type==='drop'){dropActive=false;if(selectedTool){toolDialog?.acceptFiles(e.payload.paths);return;}openPaths(e.payload.paths.filter(p=>/\.(pdf|docx?|xlsx?|pptx?)$/i.test(p)));}});const close=await getCurrentWebviewWindow().onCloseRequested(async event=>{flushPosition();if(editor||docs.some(d=>d.dirty)||Object.values(officeDrafts).some(officePending)||editing||running||Object.keys(rooms).length){event.preventDefault();showQuit=true;quitError='';}});cleanups.push(b,c,close);if(ended)cleanups.forEach(c=>c());const launch=await invoke<string[]>('launch_files');if(launch.length)openPaths(launch);}catch(e){notify(String(e));}})();return()=>{ended=true;cleanups.forEach(c=>c());};});
 </script>
 <svelte:window onkeydown={key} onresize={()=>resizedWidth(paneWidth)}/>
 <div class="app-shell" class:mac={isMac} class:reading={section==='reader'} class:fullscreen>
@@ -342,15 +402,15 @@
      {/if}
      <button class="open-zone" onclick={choosePDF}><div class="paper-art"><div class="paper-back"></div><div class="paper-front"><span class="paper-corner"></span><span class="paper-label">PDF</span><i></i><i></i><i></i></div><span class="paper-plus"><Plus size={21}/></span></div><div class="open-copy"><strong>{t('打开文档','Open a document')}</strong><span>{t('PDF、Word、Excel、PowerPoint','PDF, Word, Excel, PowerPoint')}</span><small>{t('默认本地处理，协作由你开启','Local by default. Share only when you choose.')}</small></div><span class="open-button"><FolderOpen size={17}/>{t('选择文件','Choose a file')}<kbd>⌘ O</kbd></span></button>
      <div class="section-heading"><h2>{t('常用工具','Everyday essentials')}</h2><button class="text-button" onclick={()=>section='tools'}>{t(`查看全部 ${tools.length} 个工具`,`Explore all ${tools.length} tools`)}<ArrowRight size={15}/></button></div>
-     <div class="quick-grid" use:motion={{kind:'item'}}>{#each popular as id}{@const tool=toolById(id)}{@const Icon=toolIcon(id)}<button class="quick-card" onclick={()=>launchTool(tool)}><span class="tool-icon {toolColor(id)}"><Icon size={21}/></span><strong>{tool[lang==='zh'?'zh':'en']}</strong><span>{tool[lang==='zh'?'desc':'descEn']}</span><ArrowUpRight size={15} class="card-arrow"/></button>{/each}</div>
+     <div class="quick-grid" use:motion={{kind:'item'}}>{#each popular as id}{@const tool=toolById(id)}<button class="quick-card" onclick={()=>launchTool(tool)}><span class="tool-icon {toolColor(id)}"><svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d={glyph(id)}/></svg></span><strong>{tool[lang==='zh'?'zh':'en']}</strong><span>{tool[lang==='zh'?'desc':'descEn']}</span><ArrowUpRight size={15} class="card-arrow"/></button>{/each}</div>
      <div class="section-heading recent-heading"><h2>{t('最近打开','Recently opened')}</h2>{#if recent.length}<button class="text-button subdued" onclick={()=>{recent=[];localStorage.removeItem('bpdf-recent');}}>{t('清空记录','Clear history')}</button>{/if}</div>
      {#if recent.length}<div class="recent-list">{#each recent as file}<button onclick={()=>openPaths([file.path])}><span class="recent-file-icon"><FileText size={19}/></span><span class="recent-name"><strong>{file.name}</strong><small>{file.path}</small></span><time>{new Date(file.date).toLocaleDateString(lang==='zh'?'zh-CN':'en-US',{month:'short',day:'numeric'})}</time><ChevronRight size={16}/></button>{/each}</div>{:else}<div class="recent-empty" use:motion={{kind:'feedback'}}><Clock3 size={18}/><span>{t('打开过的文档会出现在这里','Your recently opened documents will appear here')}</span></div>{/if}
-     <footer class="home-footer"><button class="text-button" onclick={openGithub}><Github size={15}/> GitHub</button><small>BPDF · {appVersion}</small></footer>
+     <footer class="home-footer"><button class="text-button" onclick={()=>guide=true}><BookOpen size={15}/>{t('新手教程','Quick tour')}</button><button class="text-button" onclick={openGithub}><Github size={15}/> GitHub</button><small>BPDF · {appVersion}</small></footer>
     </div>
    {:else if section==='tools'}
-    <div class="tools-page"><div class="page-heading"><div><span class="eyebrow">A TOOL FOR EVERY PAGE</span><h1>{t('所有工具','All tools')}</h1><p>{t('小而专注的工具，处理文档的每一种需要。','Purposeful tools for every part of your document workflow.')}</p></div><label class="tool-search"><Search size={17}/><input bind:value={query} placeholder={t('搜索工具…','Search tools…')}/><kbd>⌘ K</kbd></label></div><div class="filter-chips"><button class:chosen={category==='all'} onclick={()=>category='all'}>{t('全部','All')} <small>{tools.length}</small></button>{#each groups as g}<button class:chosen={category===g.id} onclick={()=>category=g.id}>{g[lang==='zh'?'zh':'en']}</button>{/each}</div>
+    <div class="tools-page"><div class="page-heading"><div><span class="eyebrow">BETTER PDF</span><h1>{t('所有工具','All tools')}</h1><p>{t('按用途或格式搜索，按回车打开首个结果。','Search by task or format. Press Enter for the first match.')}</p></div><div class="tool-search"><Search size={17}/><input type="search" maxlength="96" aria-label={t('搜索工具','Search tools')} bind:value={query} onkeydown={searchKey} oninput={()=>category='all'} placeholder={t('搜索工具、格式或用途','Find a tool, format or task')}/><kbd>{isMac?'⌘ K':'Ctrl K'}</kbd></div></div><div class="filter-chips"><button class:chosen={category==='all'} onclick={()=>category='all'}>{t('全部','All')} <small>{tools.length}</small></button>{#each groups as g}<button class:chosen={category===g.id} onclick={()=>category=g.id}>{g[lang==='zh'?'zh':'en']}</button>{/each}</div>
      <div class="tool-results" use:motion={{key:category,kind:'item',initial:false}}>
-     {#each groups as group}{@const items=filteredTools.filter(t=>t.group===group.id)}{#if items.length}<section class="tool-group"><h2><span class="group-dot {group.color}"></span>{group[lang==='zh'?'zh':'en']}<small>{items.length}</small></h2><div class="tools-grid">{#each items as tool (tool.id)}{@const Icon=toolIcon(tool.id)}<button class="tool-card" onclick={()=>launchTool(tool)}><span class="tool-icon {group.color}"><Icon size={20}/></span><div><strong>{tool[lang==='zh'?'zh':'en']}</strong><p>{tool[lang==='zh'?'desc':'descEn']}</p></div><ChevronRight size={15}/></button>{/each}</div></section>{/if}{/each}{#if !filteredTools.length}<div class="empty-state" use:motion={{kind:'feedback'}}><Search size={35}/><h2>{t('没有找到匹配的工具','No matching tools')}</h2><button class="text-button" onclick={()=>{query='';category='all';}}>{t('清除筛选','Clear filters')}</button></div>{/if}
+     {#each sections as group (group.id)}{@const items=group.items}{#if items.length}<section class="tool-group"><h2><span class="group-dot {group.color}"></span>{group.title}<small>{items.length}</small></h2><div class="tools-grid">{#each items as tool (tool.id)}<button class="tool-card" onclick={()=>launchTool(tool)}><span class="tool-icon {toolColor(tool.id)}"><svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d={glyph(tool.id)}/></svg></span><div><strong>{tool[lang==='zh'?'zh':'en']}</strong><p>{tool[lang==='zh'?'desc':'descEn']}</p></div><ChevronRight size={15}/></button>{/each}</div></section>{/if}{/each}{#if !filteredTools.length}<div class="empty-state" use:motion={{kind:'feedback'}}><Search size={35}/><h2>{t('没有找到匹配的工具','No matching tools')}</h2><button class="text-button" onclick={()=>{query='';category='all';}}>{t('清除筛选','Clear filters')}</button></div>{/if}
      </div>
     </div>
    {:else if section==='tasks'}
@@ -383,8 +443,8 @@
 {#if toast}<div class="toast" role="status" in:surfaceTransition={{kind:'feedback'}} out:surfaceTransition={{kind:'feedback',exit:true}}><span>{toast}</span><button class="icon-button" onclick={()=>toast=''}><X size={15}/></button></div>{/if}
 {#if opening}<div class="opening-indicator" in:surfaceTransition={{kind:'feedback'}} out:surfaceTransition={{kind:'feedback',exit:true}}><LoaderCircle size={17} class="spin"/>{t('正在打开文档…','Opening document…')}</div>{/if}
 {#if dropActive}<div class="drop-overlay" in:surfaceTransition={{kind:'backdrop'}} out:surfaceTransition={{kind:'backdrop',exit:true}}><FileText size={48}/><h2>{selectedTool?t('放开，将文件添加到工具','Drop to add files to this tool'):t('放开，开始阅读','Drop to start reading')}</h2></div>{/if}
-{#if passwordPath}<div class="modal-backdrop" use:motion={{kind:'backdrop'}}><form class="compact-dialog" in:surfaceTransition={{kind:'dialog'}} out:surfaceTransition={{kind:'dialog',exit:true}} onsubmit={e=>{e.preventDefault();openPaths([passwordPath],password);}}><h2>{t('打开受保护的文档','Open a protected document')}</h2><p>{passwordPath.split(/[\\/]/).pop()}</p><label>{t('打开密码','Opening password')}<input type="password" bind:value={password} autocomplete="off"/></label>{#if passwordError}<p class="error-message">{passwordError}</p>{/if}<div class="button-row"><button type="button" class="secondary" onclick={()=>passwordPath=''}>{t('取消','Cancel')}</button><button class="primary" type="submit">{t('打开','Open')}</button></div></form></div>{/if}
-{#if showSettings}<div class="modal-backdrop" use:motion={{kind:'backdrop'}}><div class="compact-dialog settings-dialog" in:surfaceTransition={{kind:'dialog'}} out:surfaceTransition={{kind:'dialog',exit:true}} role="dialog" aria-modal="true" aria-label={t('设置','Settings')}><div class="field-heading"><h2>{t('偏好设置','Preferences')}</h2><button class="icon-button" onclick={()=>showSettings=false}><X size={18}/></button></div><label>{t('外观','Appearance')}<div class="theme-options">{#each [{id:'light',icon:Sun,zh:'浅色',en:'Light'},{id:'dark',icon:Moon,zh:'深色',en:'Dark'},{id:'system',icon:Monitor,zh:'系统',en:'System'}]as item}{@const Icon=item.icon}<button class:chosen={theme===item.id} onclick={()=>theme=item.id}><Icon size={21}/>{item[lang==='zh'?'zh':'en']}</button>{/each}</div></label><label>{t('界面语言','Interface language')}<select bind:value={lang}><option value="zh">简体中文</option><option value="en">English</option></select></label><div class="settings-note"><ShieldCheck size={20}/><p>{t('文档在本地处理。仅开启协作时，与持有邀请码的局域网成员共享当前副本。','Documents are processed locally. Sharing sends the selected copy only to invited LAN peers.')}</p></div><div class="runtime-status"><strong>{t('内置处理组件','Bundled components')}</strong>{#each Object.entries(caps) as [name,ready]}<div><span>{name}</span><small class:ready>{ready?t('就绪','Ready'):t('未安装','Missing')}</small></div>{/each}</div><label>GitHub<input type="url" bind:value={githubUrl} placeholder="https://github.com/owner/repository"/></label><p class="settings-version">BPDF {appVersion} · AGPL-3.0</p></div></div>{/if}
+{#if passwordPath}<div class="modal-backdrop" use:motion={{kind:'backdrop'}}><form class="compact-dialog" in:surfaceTransition={{kind:'dialog'}} out:surfaceTransition={{kind:'dialog',exit:true}} onsubmit={e=>{e.preventDefault();if(!opening)void submitPassword();}}><h2>{t('打开受保护的文档','Open a protected document')}</h2><p>{passwordPath.split(/[\\/]/).pop()}</p><label>{t('打开密码','Opening password')}<input type="password" bind:value={password} autocomplete="off"/></label>{#if passwordError}<p class="error-message">{passwordError}</p>{/if}<div class="button-row"><button type="button" class="secondary" onclick={()=>{pendingReaderTool=null;passwordPath='';}}>{t('取消','Cancel')}</button><button class="primary" type="submit">{t('打开','Open')}</button></div></form></div>{/if}
+{#if showSettings}<div class="modal-backdrop" use:motion={{kind:'backdrop'}}><div class="compact-dialog settings-dialog" in:surfaceTransition={{kind:'dialog'}} out:surfaceTransition={{kind:'dialog',exit:true}} role="dialog" aria-modal="true" aria-label={t('设置','Settings')}><div class="field-heading"><h2>{t('偏好设置','Preferences')}</h2><button class="icon-button" onclick={()=>showSettings=false}><X size={18}/></button></div><ThemePicker {lang} bind:theme bind:phase bind:accent {night}/><button class="text-button" onclick={()=>{showSettings=false;guide=true;}}><BookOpen size={16}/>{t('重新查看新手教程','Replay quick tour')}</button><label>{t('界面语言','Interface language')}<select bind:value={lang}><option value="zh">简体中文</option><option value="en">English</option></select></label><div class="settings-note"><ShieldCheck size={20}/><p>{t('文档在本地处理。仅开启协作时，与持有邀请码的局域网成员共享当前副本。','Documents are processed locally. Sharing sends the selected copy only to invited LAN peers.')}</p></div><div class="runtime-status"><strong>{t('内置处理组件','Bundled components')}</strong>{#each Object.entries(caps) as [name,ready]}<div><span>{name}</span><small class:ready>{ready?t('就绪','Ready'):t('未安装','Missing')}</small></div>{/each}</div><label>GitHub<input type="url" bind:value={githubUrl} placeholder="https://github.com/owner/repository"/></label><p class="settings-version">BPDF {appVersion} · AGPL-3.0</p></div></div>{/if}
 
 {#if showCollaboration}<CollaborationDialog {lang} draft={collaborationDraft} document={active} room={active?rooms[active.id]:undefined} onclose={()=>showCollaboration=false} onjoined={joined} onleave={leaveRoom} onretry={()=>syncRooms(true)}/>{/if}
 
@@ -394,3 +454,5 @@
 
 {#if showQuit}<div class="modal-backdrop" style="z-index:1000" use:motion={{kind:'backdrop'}}><div class="compact-dialog" role="alertdialog" aria-modal="true" aria-labelledby="quit-title" tabindex="-1" use:quitFocus in:surfaceTransition={{kind:'dialog'}}><h2 id="quit-title">{t('保存修改后退出？','Save changes before quitting?')}</h2><p>{t('保存将更新原文件；另存为可选择新位置。所有文档保存成功后才会退出。','Save updates original files; Save As lets you choose new locations. Quit only after all documents save successfully.')}</p>{#if running||editing}<p class="hint">{t('当前仍有处理中的任务，请等待完成或取消任务后再退出。','Processing is still active. Wait for completion or cancel tasks before quitting.')}</p>{/if}{#if Object.keys(rooms).length}<p class="hint">{t('协作文档将另存为本地副本；退出后结束连接。','Shared documents are saved as local copies; quitting ends connections.')}</p>{/if}{#if quitError}<p class="error-message" role="alert">{quitError}</p>{/if}<div class="quit-actions"><button class="primary" disabled={quitBusy} onclick={()=>finishQuit('save')}>{t('保存并退出','Save and Quit')}</button><button class="secondary" disabled={quitBusy} onclick={()=>finishQuit('copy')}>{t('另存为并退出','Save As and Quit')}</button><button class="secondary" disabled={quitBusy} onclick={()=>finishQuit('discard')}>{t('放弃并退出','Discard and Quit')}</button><button class="secondary" disabled={quitBusy} onclick={()=>showQuit=false}>{t('取消','Cancel')}</button></div></div></div>{/if}
 <style>.quit-actions{display:grid;gap:8px;margin-top:20px}.quit-actions .primary{background:#3979ed;color:#fff}</style>
+
+{#if guide&&!showQuit&&!passwordPath}<Welcome {lang} finish={finishGuide}/>{/if}

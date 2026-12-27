@@ -1,0 +1,12 @@
+[
+  {"id":"light","zh":"白","en":"Porcelain","bg":"f6f8fc","surface":"ffffff","ink":"1b2639","accent":"285bc7","dark":false},
+  {"id":"dark","zh":"黑","en":"Midnight","bg":"101319","surface":"1e232d","ink":"eff3fc","accent":"92b4ff","dark":true},
+  {"id":"gray","zh":"灰","en":"Graphite","bg":"333940","surface":"434a52","ink":"f6f8fc","accent":"b4dafe","dark":true},
+  {"id":"sand","zh":"米黄","en":"Parchment","bg":"f4ead6","surface":"fff8e9","ink":"443522","accent":"8c4a22","dark":false},
+  {"id":"fuji","zh":"富士晨曦","en":"Fuji dawn","bg":"edf0fa","surface":"fafaff","ink":"292b49","accent":"5352a6","dark":false,"scene":true},
+  {"id":"alps","zh":"阿尔卑斯","en":"Alpine mirror","bg":"e6eff7","surface":"f8fbff","ink":"153553","accent":"176192","dark":false,"scene":true},
+  {"id":"pacific","zh":"太平洋日落","en":"Pacific sunset","bg":"ffebe1","surface":"fff8f2","ink":"4d2b2b","accent":"a33930","dark":false,"scene":true},
+  {"id":"fjord","zh":"北欧峡湾","en":"Nordic fjord","bg":"e2f2ed","surface":"f7fffa","ink":"153531","accent":"11655a","dark":false,"scene":true},
+  {"id":"reef","zh":"珊瑚海","en":"Coral sea","bg":"dbf2f8","surface":"f5fcff","ink":"0d3347","accent":"006686","dark":false,"scene":true},
+  {"id":"abyss","zh":"海底森林","en":"Kelp forest","bg":"122929","surface":"1b3638","ink":"e0fffa","accent":"76e1cc","dark":true,"scene":true}
+]

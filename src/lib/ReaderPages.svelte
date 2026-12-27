@@ -4,7 +4,9 @@
  import PdfPage from './PdfPage.svelte';import type {DocumentSession} from './types';
  let {doc,scale,mode,view,page,viewport,onselect,onvisible,onerror}:{doc:DocumentSession;scale:number;mode:string;view:string;page:number;viewport?:HTMLDivElement;onselect:(e:Record<string,unknown>)=>void;onvisible:(p:number)=>void;onerror:(s:string)=>void}=$props();
  let range=$state({start:0,end:3});
- const base=$derived.by(()=>{const rows:{start:number;end:number;y:number;height:number;width:number}[]=[];let y=0,width=0;const columns=view==='spread'?2:1;for(let i=0;i<doc.pages;i+=columns){const boxes=doc.bounds.slice(i,i+columns);const h=Math.max(...boxes.map(b=>(b[3]-b[1])));const w=boxes.reduce((sum,b)=>sum+(b[2]-b[0]),0);rows.push({start:i,end:Math.min(doc.pages,i+columns),y,height:h,width:w});y+=h;width=Math.max(width,w);}return {rows,height:y,width};});
+ const base=$derived.by(()=>{const rows:{start:number;end:number;y:number;height:number;width:number}[]=[];let y=0,width=0;const columns=view==='spread'?2:1;for(let i=0;i<doc.pages;i+=columns){const a=doc.bounds[i],b=columns===2?doc.bounds[i+1]:null;
+ const h=Math.max(a[3]-a[1],b?b[3]-b[1]:0);
+ const w=a[2]-a[0]+(b?b[2]-b[0]:0);rows.push({start:i,end:Math.min(doc.pages,i+columns),y,height:h,width:w});y+=h;width=Math.max(width,w);}return {rows,height:y,width};});
  const layout=$derived({height:base.height*scale+Math.max(0,base.rows.length-1)*16,width:base.width*scale+(view==='spread'?8:0)});
  const visibleRows=$derived(view==='single'?[]:base.rows.slice(range.start,range.end).map((r,i)=>({...r,y:r.y*scale+(range.start+i)*16,height:r.height*scale})));
  $effect(()=>{const el=viewport;const rows=base.rows;const zoom=scale;const single=view==='single';if(!el||single)return;let frame=0,lastPage=-1;

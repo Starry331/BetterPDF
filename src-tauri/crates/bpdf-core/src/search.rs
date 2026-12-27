@@ -36,7 +36,11 @@ impl Query {
     /// Keep the original text for display. Prefer an exact line on the same page.
     pub fn first_line(&self, page: &str) -> Option<String> {
         // One case fold per page, even on pages with thousands of short lines.
-        let folded = page.to_lowercase();
+        let folded = if page.is_ascii() {
+            page.to_ascii_lowercase()
+        } else {
+            page.to_lowercase()
+        };
         if let Some(offset) = folded.find(&self.needle) {
             let prefix = &folded[..offset];
             let line = page.split('\n').nth(prefix.matches('\n').count())?;
@@ -45,11 +49,24 @@ impl Query {
         }
         let pattern = self.approximate.as_ref()?;
         page.lines().find_map(|line| {
+            let mut end = 0;
+            if line.is_ascii() {
+                let text = line.bytes().enumerate().filter_map(|(i, b)| {
+                    if b == b'-' || b.is_ascii_whitespace() || b == 11 {
+                        None
+                    } else {
+                        end = i;
+                        Some(b.to_ascii_lowercase() as char)
+                    }
+                });
+                return pattern
+                    .matches(text)
+                    .then(|| snippet(line, end.saturating_sub(pattern.length)));
+            }
             let chars = line
                 .chars()
                 .enumerate()
                 .flat_map(|(i, ch)| normalized(ch).map(move |c| (i, c)));
-            let mut end = 0;
             let matched = pattern.matches(chars.map(|(index, c)| {
                 end = index;
                 c
@@ -82,6 +99,7 @@ fn normalized(ch: char) -> impl Iterator<Item = char> {
 }
 
 struct Pattern {
+    ascii: [u64; 128],
     positions: HashMap<char, u64>,
     length: usize,
     errors: usize,
@@ -90,9 +108,14 @@ struct Pattern {
 impl Pattern {
     fn new(chars: &[char]) -> Self {
         let length = chars.len();
-        let mut positions = HashMap::with_capacity(length);
+        let mut ascii = [0; 128];
+        let mut positions = HashMap::new();
         for (i, &ch) in chars.iter().enumerate() {
-            *positions.entry(ch).or_insert(0) |= 1 << i;
+            if ch.is_ascii() {
+                ascii[ch as usize] |= 1 << i;
+            } else {
+                *positions.entry(ch).or_insert(0) |= 1 << i;
+            }
         }
         let errors = match length {
             0..=2 => 0,
@@ -101,6 +124,7 @@ impl Pattern {
             _ => 2,
         };
         Self {
+            ascii,
             positions,
             length,
             errors,
@@ -114,7 +138,11 @@ impl Pattern {
         let high = 1 << (self.length - 1);
         let (mut positive, mut negative) = (u64::MAX, 0u64);
         for ch in text {
-            let eq = self.positions.get(&ch).copied().unwrap_or_default();
+            let eq = if ch.is_ascii() {
+                self.ascii[ch as usize]
+            } else {
+                self.positions.get(&ch).copied().unwrap_or_default()
+            };
             let vertical = eq | negative;
             let horizontal = (((eq & positive).wrapping_add(positive)) ^ positive) | eq;
             let plus = negative | !(horizontal | positive);

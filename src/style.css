@@ -58,3 +58,37 @@
  .tool-card:active,.quick-card:active{transform:scale(.985);transition-duration:72ms}
  .tool-card:active .tool-icon,.quick-card:active .tool-icon{transform:scale(.96);transition-duration:72ms}
 }
+
+/* Theme colors live on the surrounding UI. The PDF page and exported files stay unfiltered. */
+:root{color:var(--text);background:var(--bg)}
+.settings-dialog{width:min(524px,94vw);gap:16px}
+.tool-search{display:flex;width:min(315px,43vw);background:var(--surface)}
+.tool-search input{background:transparent}
+.tool-search:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
+.tool-search kbd{white-space:nowrap}
+.tool-card p,.quick-card>span:not(.tool-icon){color:var(--secondary);font-size:11px}
+.tool-card strong,.quick-card strong{font-size:13px}
+.tool-icon{border-radius:12px}
+.tool-icon.violet{color:#7047bd;background:#efe9fc}
+.tool-icon.blue{color:#285dc6;background:#e6efff}
+.tool-icon.orange{color:#a95511;background:#fff0dd}
+.tool-icon.green{color:#00745e;background:#ddf6ed}
+.tool-icon.pink{color:#b23260;background:#fce6f0}
+:root[data-theme=dark] .tool-icon{filter:invert(1) hue-rotate(180deg) brightness(1.24)}
+.primary{background:var(--blue);color:var(--surface)}
+.primary:hover:not(:disabled){background:var(--blue);filter:brightness(.93)}
+:root[data-scene=yes] .app-shell{background-image:linear-gradient(color-mix(in srgb,var(--bg) 86%,transparent),color-mix(in srgb,var(--bg) 56%,transparent)),var(--wallpaper);background-size:cover;background-position:center}
+:root[data-scene=yes] .page-viewport{background:color-mix(in srgb,var(--canvas) 58%,transparent)}
+:root[data-scene=yes] .open-zone{background-image:linear-gradient(90deg,var(--surface) 8%,color-mix(in srgb,var(--surface) 92%,transparent) 35%,transparent 79%),var(--wallpaper);background-size:cover;background-position:50% 47%}
+:root[data-scene=yes] .tool-card,:root[data-scene=yes] .quick-card{background:color-mix(in srgb,var(--surface) 95%,transparent)}
+:root[data-scene=yes] .page-heading,:root[data-scene=yes] .filter-chips,:root[data-scene=yes] .tool-group h2,:root[data-scene=yes] .section-heading,:root[data-scene=yes] .home-footer{background:color-mix(in srgb,var(--surface) 84%,transparent);padding:9px 13px;border-radius:12px}
+@media(prefers-reduced-motion:no-preference){
+ .tool-card,.quick-card{transition:transform 145ms cubic-bezier(.2,.75,.25,1),border-color 130ms,background-color 130ms}
+ .tool-card:hover,.quick-card:hover{transform:translateY(-2px);border-color:var(--blue)}
+ .tool-card:active,.quick-card:active{transform:scale(.985)}
+ .rail,.app-shell,.reader-toolbar,.document-tabs{transition:background-color 170ms,color 140ms}
+}
+.tool-search input:focus-visible{outline:none}
+:root[data-scene=yes] .open-zone{background:linear-gradient(95deg,var(--surface),color-mix(in srgb,var(--surface) 90%,transparent) 32%,transparent 70%);border-color:color-mix(in srgb,var(--surface) 65%,transparent)}
+:root[data-scene=yes] .recent-empty{background:color-mix(in srgb,var(--surface) 76%,transparent)}
+:root[data-scene=yes] .app-shell{background-image:linear-gradient(110deg,color-mix(in srgb,var(--bg) 91%,transparent),color-mix(in srgb,var(--bg) 14%,transparent) 65%,color-mix(in srgb,var(--bg) 44%,transparent)),var(--wallpaper)}

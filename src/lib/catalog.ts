@@ -2,10 +2,10 @@ import type { Tool } from './types';
 export const groups = [
  {id:'organize',zh:'整理页面',en:'Organize pages',color:'violet'},
  {id:'from',zh:'从 PDF 转换',en:'Convert from PDF',color:'blue'},
- {id:'to',zh:'转换为 PDF',en:'Convert to PDF',color:'orange'},
+ {id:'to',zh:'文件转换',en:'File conversion',color:'orange'},
  {id:'optimize',zh:'优化文档',en:'Optimize',color:'green'},
  {id:'protect',zh:'保护与处理',en:'Protect & finish',color:'pink'},
- {id:'other',zh:'其他工具',en:'Other tools',color:'orange'}
+ {id:'edit',zh:'阅读与编辑',en:'Read & edit',color:'blue'}
 ];
 const entries: [string,string,string,string,string,string,string,string[]?,boolean?,string[]?][] = [
  ['merge','organize','合并 PDF','Merge PDF','将多个文档按顺序合为一个','Combine documents in your chosen order','pdf',[],true],
@@ -44,7 +44,14 @@ const entries: [string,string,string,string,string,string,string,string[]?,boole
  ['rasterize','protect','栅格化 PDF','Rasterize PDF','将页面转换为固定图像','Render every page as a fixed image','pdf',['dpi']],
  ['clear_reviews','protect','清除笔记与高亮','Remove notes and highlights','移除选中页的便签和高亮，保留表单与手绘','Clear sticky notes and highlights, keeping forms and ink','pdf',['pages']],
  ['flatten','protect','压平 PDF','Flatten PDF','将表单与批注外观写入页面','Bake forms and annotations into pages','pdf'],
- ['file_images','other','文件转图片','Files to images','将支持的文件逐页导出为图片','Export supported documents as page images','folder',['dpi'],true,['pdf','doc','docx','ppt','pptx','xls','xlsx','png','jpg','jpeg','tif','tiff','bmp','webp','txt','md','html','htm','epub','caj','nh']]
+ ['file_images','to','文件转图片','Files to images','将支持的文件逐页导出为图片','Export supported documents as page images','folder',['dpi'],true,['pdf','doc','docx','ppt','pptx','xls','xlsx','png','jpg','jpeg','tif','tiff','bmp','webp','txt','md','html','htm','epub','caj','nh']]
 ];
-export const tools:Tool[] = entries.map(([id,group,zh,en,desc,descEn,ext,fields,multiple,input])=>({id,group,zh,en,desc,descEn,ext,fields:fields||[],multiple,input:input||['pdf']}));
-export const toolById=(id:string)=>tools.find(t=>t.id===id)!;
+const reader:Tool[] = [
+ {id:'fields',group:'edit',zh:'填写表单',en:'Fill forms',desc:'选中可填写的 PDF 表单字段',descEn:'Fill interactive PDF fields',ext:'pdf'},
+ {id:'note',group:'edit',zh:'文字批注',en:'Add note',desc:'在页面上点击要添加便签的位置',descEn:'Click a point on a page to add a note',ext:'pdf'},
+ {id:'text',group:'edit',zh:'查找文字',en:'Find text',desc:'全文查找，支持模糊匹配',descEn:'Search the entire document with optional fuzzy matching',ext:'pdf'}
+];
+const jobs:Tool[] = entries.map(([id,group,zh,en,desc,descEn,ext,fields,multiple,input])=>({id,group,zh,en,desc,descEn,ext,fields:fields||[],multiple,input:input||['pdf']}));
+export const tools:Tool[] = [...jobs,...reader];
+const byId = new Map(tools.map(tool=>[tool.id,tool]));
+export const toolById=(id:string)=>byId.get(id)!;

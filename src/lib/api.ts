@@ -4,6 +4,21 @@ export const imageUrl=(token:string)=>convertFileSrc(token,'bpdf-image');
 export const native = '__TAURI_INTERNALS__' in window;
 import {WorkQueue,BoundedCache} from './work-queue';
 const renderQueue=new WorkQueue(2),textQueue=new WorkQueue(1);
+// Keep only revision-specific results. Repeated searches no longer cross IPC.
+const searchCache=new BoundedCache<SearchHit[]>(2*1024*1024,16);
+async function findText(id:string,query:string,revision?:number,fuzzy=false){
+ searches.get(id)?.abort();
+ const key=revision===undefined?null:id+':'+revision+':'+Number(fuzzy)+':'+query.trim();
+ const cached=key&&searchCache.get(key);
+ if(cached)return cached;
+ const controller=new AbortController();
+ searches.set(id,controller);
+ try{
+  const hits=await request<SearchHit[]>('search_document',{id,query,revision,fuzzy},controller.signal);
+  if(key&&!controller.signal.aborted&&hits.length<=2000)searchCache.put(key,hits,retainedBytes(hits)+key.length*2);
+  return hits;
+ }finally{if(searches.get(id)===controller)searches.delete(id);}
+}
 const pageCache=new BoundedCache<PageData>(4*1024*1024,24);
 import {SharedWork,retainedBytes} from './shared-work';
 const shared=new SharedWork();const searches=new Map<string,AbortController>();const previews=new Map<string,AbortController>();
@@ -26,10 +41,10 @@ function pageData(id:string,page:number,revision=0,signal?:AbortSignal,includeCh
 }
 export const api = {
  open:(path:string,password='')=>invoke<DocumentSession>('open_document',{path,password}),
- close:(id:string)=>{shared.cancelPrefix(id+':');previews.get(id)?.abort();previews.delete(id);searches.get(id)?.abort();searches.delete(id);pageCache.clearPrefix(id+':');return invoke('close_document',{id});},
+ close:(id:string)=>{shared.cancelPrefix(id+':');previews.get(id)?.abort();previews.delete(id);searches.get(id)?.abort();searches.delete(id);pageCache.clearPrefix(id+':');searchCache.clearPrefix(id+':');return invoke('close_document',{id});},
  render:renderPage,
  page:pageData,
- search:(id:string,query:string,revision?:number,fuzzy=false)=>{searches.get(id)?.abort();const controller=new AbortController();searches.set(id,controller);return request<SearchHit[]>('search_document',{id,query,revision,fuzzy},controller.signal).finally(()=>{if(searches.get(id)===controller)searches.delete(id);});},
+ search:findText,
  cancelSearch:(id:string)=>{searches.get(id)?.abort();searches.delete(id);},
  previewEdit:(id:string,edit:Record<string,unknown>,revision:number)=>{previews.get(id)?.abort();const controller=new AbortController();previews.set(id,controller);return request<string>('preview_edit',{id,edit,revision},controller.signal).then(imageUrl).finally(()=>{if(previews.get(id)===controller)previews.delete(id);});},
  cancelPreview:(id:string)=>{previews.get(id)?.abort();previews.delete(id);},
