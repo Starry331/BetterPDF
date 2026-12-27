@@ -133,7 +133,7 @@ public class Checks extends Instrumentation {
       pdf(output,preset.equals("odd")?(pages+1)/2:preset.equals("even")?pages/2:pages,"");
     }
     for (String id : new String[] {"rotate", "extract", "delete", "repair", "flatten", "gray", "raster",
-             "crop", "resize", "reorder", "watermark", "protect", "pdfa", "ocr"}) {
+             "blank_page", "page_numbers", "crop", "resize", "reorder", "watermark", "protect", "pdfa", "ocr"}) {
       stage = id;
       open(id.equals("ocr") ? "scanned.pdf" : "sample.pdf", false);
       int n = doc.getInt("pages");
@@ -143,6 +143,7 @@ public class Checks extends Instrumentation {
         evidence(f, id + ".pdf");
       pdf(f,
           id.equals("extract")      ? 1
+              : id.equals("blank_page") ? n + 1
               : id.equals("delete") ? n - 1
                                     : n,
           id.equals("protect") ? "Test123" : "");
@@ -245,6 +246,10 @@ public class Checks extends Instrumentation {
     stage = "note";
     doc = request("note", "text", "批注");
     pdf(output(request("save")), 3, "");
+    pass(stage);
+    stage = "clear_reviews";
+    pdf(output(request("export", "kind", stage)), 3, "");
+    check(request("fields").getJSONArray("fields").getJSONObject(0).getString("value").equals("Ada"));
     pass(stage);
     for (String ext : new String[] {"docx", "pptx", "xlsx"}) {
       stage = "edit-" + ext;
@@ -352,7 +357,7 @@ public class Checks extends Instrumentation {
     }
     check(task.get(3, java.util.concurrent.TimeUnit.SECONDS));
     check(request("info").getInt("pages") > 0);
-    check(tools.size() == 37);
+    check(tools.size() == 40);
   }
   // Exercise the real category and tool buttons. Only the external Android picker is
   // intercepted, with the same result as pressing Cancel. No test code ships in Main.

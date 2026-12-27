@@ -87,7 +87,8 @@ def inspect(folder):
             assert f'Page {n}' in run(tools/'mutool','draw','-F','txt',path,str(i+1))
     assert 'Recovery note' in run(tools/'mutool','show',folder/'recovered.pdf','grep')
     for name,n in [('sample',3),('extract',1),('delete',2),('repair',3),('flatten',3),
-                   ('rotate',3),('unlock',3),('mac-host',3),('mobile-host',3),('note',3)]:
+                   ('rotate',3),('unlock',3),('mac-host',3),('mobile-host',3),('note',3),
+                   ('blank_page',4),('page_numbers',3),('clear_reviews',3)]:
         path=folder/(name+'.pdf')
         run(tools/'qpdf','--check',path)
         assert int(run(tools/'qpdf','--show-npages',path))==n, name
@@ -263,7 +264,7 @@ doc.save(scriptArgs[1],'decompress');""")
                     fixtures.mkdir(exist_ok=True)
                     for src in ['sample.pdf','sample.caj','to_txt.txt','to_epub.epub','chart.png','chart.jpg','to_docx.docx','to_pptx.pptx','to_xlsx.xlsx']:
                         shutil.copyfile(folder/src,fixtures/('bpdf-ui-sample'+Path(src).suffix))
-                    for name in ['scan','watermark','scanned','Hans','Hant']:
+                    for name in ['scan','watermark','scanned','Hans','Hant','note']:
                         shutil.copyfile(folder/(name+'.pdf'),fixtures/('bpdf-ui-'+name+'.pdf'))
                 report={'simulator':'iPhone 17 Pro','checks':json.loads((folder/'passed.json').read_text()),
                         'independent_output_checks':True,'original_unchanged':True}
@@ -288,7 +289,7 @@ if options.ui:
     sample=Path(sim('get_app_container',device,bundle,'data'))/'tmp/bpdf-ui-sample.pdf'
     generated=[]
     try:
-        fixtures=['sample.'+ext for ext in ['pdf','caj','txt','epub','png','docx','pptx','xlsx']]+['scan.pdf','watermark.pdf','scanned.pdf']
+        fixtures=['sample.'+ext for ext in ['pdf','caj','txt','epub','png','docx','pptx','xlsx']]+['scan.pdf','watermark.pdf','scanned.pdf','note.pdf']
         for fixture in fixtures:
             f=out/'fixtures'/('bpdf-ui-'+fixture)
             target=sample.with_name(f.name)

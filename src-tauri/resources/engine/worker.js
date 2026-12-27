@@ -184,6 +184,54 @@ function watermarkMatches(d,options){var selected=uniquePages(pages(options.page
   if(boxes.length){matches.push({page:page,rects:boxes});count+=boxes.length;}
  }return {matches:matches,count:count};
 }
+// Use the visible, rotated page bounds. Keep labels independent from user notes.
+function insertBlank(d, index) {
+ if(d.countPages()>=20000)fail('Too many pages');
+ var b=d.loadPage(index).getBounds(), w=b[2]-b[0], h=b[3]-b[1];
+ if(!(w>=1 && h>=1 && w<=14400 && h<=14400))fail('Unsupported page dimensions');
+ d.insertPage(index+1,d.addPage([0,0,w,h],0,{},''));
+}
+function numberPage(page,index) {
+ var b=page.getBounds(),cx=(b[0]+b[2])/2;
+ if(!(b[2]-b[0]>=60 && b[3]-b[1]>=48))fail('Page too small for numbering');
+ var items=page.getAnnotations();
+ for(var j=items.length-1;j>=0;j--){
+  var a=items[j];
+  var marker=a.getObject().get('BPDFPageNumber');
+  if(a.getType()==='FreeText' && marker && marker.asNumber()===1)
+   page.deleteAnnotation(a);
+ }
+ var label=page.createAnnotation('FreeText');
+ label.getObject().put('BPDFPageNumber',1);
+ var r=page.getObject().getInheritable('Rotate'), rotation=r?r.asNumber():0;
+ label.getObject().put('Rotate',(rotation%360+360)%360);
+ label.setRect([cx-28,b[3]-28,cx+28,b[3]-10]);
+ label.setFlags(4);
+ label.setBorderWidth(0);
+ label.setQuadding(1);
+ label.setDefaultAppearance('Helv',10,[0.22,0.26,0.32]);
+ label.setContents(String(index+1));
+ label.update();
+}
+function reviewMarks(d,selected,remove) {
+ var result={affected:0,instances:0,first:-1};
+ for(var i=0;i<selected.length;i++){
+  var p=d.loadPage(selected[i]), items=p.getAnnotations(), count=0;
+  for(var j=items.length-1;j>=0;j--){
+   var type=items[j].getType();
+   if(type!=='Text' && type!=='Highlight')continue;
+   if(remove)p.deleteAnnotation(items[j]);
+   count++;
+  }
+  if(count){
+   if(result.first<0)result.first=selected[i];
+   result.affected++;
+   result.instances+=count;
+  }
+ }
+ if(!result.instances)fail('No sticky notes or highlights on the selected pages');
+ return result;
+}
 function run(r){
  var o=r.options||{},d,i,p,selected;
  if(r.action==='fixture'){d=new PDFDocument();for(i=0;i<(r.pages||3);i++){var f=d.addSimpleFont(new Font('Helvetica'));d.insertPage(-1,d.addPage([0,0,595,842],0,{Font:{F:f}},'BT /F 24 Tf 50 770 Td (BPDF Test '+(i+1)+') Tj /F 12 Tf 0 -35 Td (Local documents. Real editable text.) Tj ET'));}save(d,r.output);return info(d);}
@@ -231,7 +279,16 @@ function run(r){
  if(r.action==='convert'){if(d.layout)d.layout(595,842,12);var writer=new DocumentWriter(r.output,'pdf','compress');for(i=0;i<d.countPages();i++){p=d.loadPage(i);var dev=writer.beginPage(p.getBounds());p.run(dev,[1,0,0,1,0,0]);writer.endPage();}writer.close();return {};}
  selected=pages(o.pages,d.countPages(),r.action!=='delete');
  if(['rotate','crop','resize','watermark'].indexOf(r.action)>=0)selected=uniquePages(selected);
- if(r.action==='extract'||r.action==='reorder'||r.action==='delete'){
+ if(r.action==='review_summary')return reviewMarks(d,uniquePages(selected),false);
+ if(r.action==='clear_reviews'){
+  reviewMarks(d,uniquePages(selected),true);
+ }else if(r.action==='blank_page'){
+  if(selected.length!==1)fail('Choose one page for insertion');
+  insertBlank(d,selected[0]);
+ }else if(r.action==='page_numbers'){
+  if(d.countPages()>20000)fail('Too many pages');
+  for(i=0;i<d.countPages();i++)numberPage(d.loadPage(i),i);
+ }else if(r.action==='extract'||r.action==='reorder'||r.action==='delete'){
   var seq=selected;if(r.action==='delete'){seq=[];var removed={};for(i=0;i<selected.length;i++)removed[selected[i]]=true;for(i=0;i<d.countPages();i++)if(!removed[i])seq.push(i);if(!seq.length)fail('Cannot delete every page');}d.rearrangePages(seq);
  }else if(r.action==='rotate'){var a=number(o.angle,90,-360,360);if(a%90)fail('Rotation must be a multiple of 90');for(i=0;i<selected.length;i++){var po=d.findPage(selected[i]);po.put('Rotate',(po.getInheritable('Rotate')?po.getInheritable('Rotate').asNumber():0)+a);}
  }else if(r.action==='crop'){for(i=0;i<selected.length;i++){p=d.loadPage(selected[i]);var b=p.getBounds(),l=number(o.left,20,0,10000),t=number(o.top,20,0,10000),rr=number(o.right,20,0,10000),bb=number(o.bottom,20,0,10000);p.setPageBox('CropBox',rect([b[0]+l,b[1]+t,b[2]-rr,b[3]-bb]));}

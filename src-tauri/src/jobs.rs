@@ -6,7 +6,7 @@ use std::{fs,path::{Path,PathBuf}};
 use tempfile::TempDir;
 #[derive(Clone,Serialize,Deserialize)]
 pub struct Task{#[serde(default)]pub revision:u64,#[serde(rename="inputBytes",skip_serializing_if="Option::is_none")]pub input_bytes:Option<u64>,#[serde(rename="outputBytes",skip_serializing_if="Option::is_none")]pub output_bytes:Option<u64>,pub id:String,pub tool:String,pub state:String,pub progress:f64,pub message:String,pub outputs:Vec<String>,pub warnings:Vec<String>}
-pub const TOOLS:&[&str]=&["merge","split","rotate","delete","extract","reorder","resize","crop","to_docx","to_pptx","to_xlsx","to_images","to_pdfa","to_txt","to_md","to_epub","word_pdf","ppt_pdf","excel_pdf","images_pdf","epub_pdf","caj_pdf","file_pdf","compress","repair","ocr","grayscale","watermark","remove_watermark","protect","unlock","rasterize","flatten","file_images"];
+pub const TOOLS:&[&str]=&["merge","split","rotate","delete","extract","reorder","blank_page","page_numbers","clear_reviews","resize","crop","to_docx","to_pptx","to_xlsx","to_images","to_pdfa","to_txt","to_md","to_epub","word_pdf","ppt_pdf","excel_pdf","images_pdf","epub_pdf","caj_pdf","file_pdf","compress","repair","ocr","grayscale","watermark","remove_watermark","protect","unlock","rasterize","flatten","file_images"];
 fn ext(p:&Path)->String{p.extension().unwrap_or_default().to_string_lossy().to_lowercase()}
 fn str_opt<'a>(v:&'a Value,k:&str,default:&'a str)->&'a str{v[k].as_str().unwrap_or(default)}
 // Cap continuous-tone image resolution. Never rasterize text or upscale images.
@@ -23,6 +23,9 @@ pub fn validate(tool:&str,inputs:&[PathBuf],options:&Value)->Result<(),String>{
  for p in inputs{if !p.is_file(){return Err("An input file is missing".into())}if !formats.contains(&ext(p).as_str()){return Err(format!("Unsupported input format for {tool}: {}",ext(p)))}}
  if tool=="merge"&&inputs.len()<2{return Err("Choose at least two PDF files".into())}
  if tool=="delete"&&matches!(str_opt(options,"pages","").trim(),""|"all"){return Err("Select at least one page".into())}
+ if tool=="blank_page" && !matches!(str_opt(options,"pages","").parse::<usize>(),Ok(1..=19999)){
+  return Err("Choose one page for insertion".into())
+ }
  if tool=="protect"{
   let password=str_opt(options,"newPassword","");
   if password.is_empty(){return Err("Password required".into())}
@@ -221,6 +224,15 @@ fn merge_page_ranges(engine:&Engine,ranges:Vec<Value>,output:&Path,temp:&Path,ca
 fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<Vec<String>,String>{
  cancelled(cancel)?;let input=&inputs[0];let password=str_opt(options,"password","");let mut warnings=Vec::new();
  match tool{
+ "blank_page"|"page_numbers"|"clear_reviews"=>{
+  let before=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Missing page count")?;
+  let expected=before+u64::from(tool=="blank_page");
+  if expected>20000{return Err("Too many pages".into())}
+  engine.request(json!({"action":tool,"input":input,"password":password,"output":output,"options":options}),cancel)?;
+  let after=engine.request(json!({"action":"page_count","input":output,"password":password}),cancel)?;
+  if after["pages"].as_u64()!=Some(expected){return Err("Output page count mismatch".into())}
+  return Ok(warnings)
+ }
  "merge"|"extract"|"reorder" if tool=="merge"||str_opt(options,"pages","").contains(',')=>{
   let count=engine.request(json!({"action":"page_count","inputs":inputs,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")?;
   // MuPDF rearranges references. When the same page occurs twice,
@@ -403,6 +415,7 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
  let sources=if tool=="merge"{inputs}else{&inputs[..1]};
  let info=engine.request(json!({"action":"page_count","inputs":sources,"password":password}),&cancel)?;
  let count=info["pages"].as_u64().ok_or("Invalid page count")?as usize;let mut selected=selected_pages(str_opt(options,"pages",""),count,tool!="delete")?;
+ if tool=="blank_page" && count>=20000{return Err("Too many pages".into())}
  let mut remaining=None;
  if matches!(tool,"delete"|"rotate"|"resize"|"crop"|"watermark"|"remove_watermark"){
   let mut seen=std::collections::HashSet::new();
@@ -414,11 +427,17 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
  }
  let mut first=*selected.first().ok_or("No pages to preview")?;let mut affected=0;let mut instances=0;
  if let Some((_,kept))=remaining{first=kept-1;}
+ if tool=="clear_reviews"{
+  let summary=engine.request(json!({"action":"review_summary","input":inputs[0],"password":password,"options":options}),&cancel)?;
+  first=summary["first"].as_u64().filter(|v|(*v as usize)<count).ok_or("Invalid review page")? as usize;
+  affected=summary["affected"].as_u64().ok_or("Invalid review summary")? as usize;
+  instances=summary["instances"].as_u64().ok_or("Invalid review count")?;
+ }
  if tool=="remove_watermark"{let result=engine.request(json!({"action":"watermark_matches","input":inputs[0],"password":password,"options":options}),&cancel)?;let matched=result["matches"].as_array().ok_or("Invalid watermark results")?;if matched.is_empty(){return Err("No matching independent watermark found".into())}first=matched[0]["page"].as_u64().ok_or("Invalid matched page")?as usize;affected=matched.len();instances=result["count"].as_u64().unwrap_or(0);}
 
  let dir=tempfile::Builder::new().prefix("preview-").tempdir_in(cache).map_err(|e|e.to_string())?;let image=dir.path().join("preview.png");
  let mut sample_sizes=None;
- let visual=["compress","rotate","crop","resize","watermark","remove_watermark","grayscale","rasterize"];
+ let visual=["page_numbers","clear_reviews","compress","rotate","crop","resize","watermark","remove_watermark","grayscale","rasterize"];
  if visual.contains(&tool){
   let single=dir.path().join("source.pdf");engine.request(json!({"action":"extract","input":inputs[0],"password":password,"output":single,"options":{"pages":(first+1).to_string()}}),&cancel)?;
   let pdf=dir.path().join("preview.pdf");let mut opts=options.clone();opts["pages"]=json!("1");opts["password"]=json!("");

@@ -10,7 +10,7 @@ extern int bpdf_interrupted(const void *);
 #include "recognize.h"
 #include "archive.h"
 #include "objects.h"
-enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, RESERVED_OCR_TEXT, OCR_PDF, ARCHIVE, HIGHLIGHT, OBJECTS, EDIT_LINE, EDIT_IMAGE };
+enum { COUNT, TEXT, ROTATE, EXTRACT, FLATTEN, NOTE, REPAIR, DELETE_PAGE, UNLOCK, LAYOUT, COMPRESS, PROTECT, CROP, REVERSE, MERGE, GRAY, RASTER, WIDGET, FIELDS, RESIZE, REORDER, STAMP, UNSTAMP, MARKS, RESERVED_OCR_TEXT, OCR_PDF, ARCHIVE, HIGHLIGHT, OBJECTS, EDIT_LINE, EDIT_IMAGE, BLANK_PAGE, PAGE_NUMBERS, CLEAR_REVIEWS };
 int bpdf_page_op(const char *path, const char *password, int op, int index,
                  const char *output, const char *note, float x, float y, const void *stop, const char *scratch) {
     fz_context *ctx=fz_new_context(NULL,NULL,32*1024*1024);
@@ -130,6 +130,24 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
         } else {
             pdf_obj *obj=pdf_lookup_page_obj(ctx,doc,index);
             switch (op) {
+            case BLANK_PAGE:
+                if(count>=20000)fz_throw(ctx,FZ_ERROR_LIMIT,"Page budget");
+                insert_blank_sheet(ctx,doc,index);
+                count++;
+                break;
+            case PAGE_NUMBERS: case CLEAR_REVIEWS: {
+                int found=0;
+                for(int i=0;i<count;i++){
+                    if(stop && bpdf_interrupted(stop))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
+                    page=pdf_load_page(ctx,doc,i);
+                    found |= remove_page_marks(ctx,page,op==PAGE_NUMBERS);
+                    if(op==PAGE_NUMBERS)number_sheet(ctx,page,i+1);
+                    fz_drop_page(ctx,(fz_page*)page);
+                    page=NULL;
+                }
+                if(op==CLEAR_REVIEWS && !found)fz_throw(ctx,FZ_ERROR_ARGUMENT,"NO_REVIEWS");
+                break;
+            }
             case RESIZE: fit_sheet(ctx,doc,obj,x,y);break;
             case REORDER: {
                 if (!strcmp(note,"odd") || !strcmp(note,"even") || !strcmp(note,"duplex")) {
@@ -274,7 +292,7 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
         pdf_drop_document(ctx,doc);
     }
     fz_catch(ctx) { const char *why=fz_caught_message(ctx);
-        result=!strcmp(why,"OBJECT_LIMIT")?-5:!strcmp(why,"OBJECT_AMBIGUOUS")?-6:!strcmp(why,"PASSWORD_REQUIRED")?-2:!strcmp(why,"NO_MATCH")?-3:!strcmp(why,"ALREADY_MARKED")?-4:-1; fz_ignore_error(ctx); }
+        result=!strcmp(why,"NO_REVIEWS")?-7:!strcmp(why,"OBJECT_LIMIT")?-5:!strcmp(why,"OBJECT_AMBIGUOUS")?-6:!strcmp(why,"PASSWORD_REQUIRED")?-2:!strcmp(why,"NO_MATCH")?-3:!strcmp(why,"ALREADY_MARKED")?-4:-1; fz_ignore_error(ctx); }
     fz_drop_context(ctx);
     return result;
 }

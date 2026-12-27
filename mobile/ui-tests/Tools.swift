@@ -19,7 +19,7 @@ final class Tools: XCTestCase {
     app.launch()
     let tools = [
       "compress", "merge", "to_docx", "split", "rotate", "extract", "delete", "reorder", "resize",
-      "crop",
+      "crop", "blank_page", "page_numbers", "clear_reviews",
       "to_pptx", "to_xlsx", "png", "pdfa", "to_txt", "to_md", "to_epub", "word_pdf", "ppt_pdf",
       "excel_pdf", "images_pdf", "epub_pdf",
       "caj_pdf", "file_pdf", "file_images", "repair", "ocr", "gray", "watermark",
@@ -35,7 +35,7 @@ final class Tools: XCTestCase {
           let categories: [(String, [String])] = [
             (
               "square.stack.3d.up",
-              ["split", "rotate", "extract", "delete", "reorder", "resize", "crop"]
+              ["split", "rotate", "extract", "delete", "reorder", "resize", "crop", "blank_page", "page_numbers"]
             ),
             ("arrow.up.doc", ["to_pptx", "png", "pdfa", "to_txt", "to_md", "to_epub"]),
             (
@@ -48,7 +48,7 @@ final class Tools: XCTestCase {
             ("wand.and.stars", ["repair", "ocr", "gray"]),
             (
               "lock.shield",
-              ["watermark", "remove_watermark", "protect", "unlock", "raster", "flatten"]
+              ["watermark", "remove_watermark", "protect", "unlock", "raster", "flatten", "clear_reviews"]
             ),
             ("pencil.and.outline", ["fields", "note", "text"]),
           ]

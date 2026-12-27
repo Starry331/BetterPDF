@@ -68,6 +68,9 @@ enum Op {
     Objects,
     EditLine,
     EditImage,
+    BlankPage,
+    PageNumbers,
+    ClearReviews,
 }
 fn path(p: &Path) -> Result<CString, String> {
     CString::new(p.to_str().ok_or("Invalid file name")?).map_err(|_| "Invalid path".into())
@@ -127,6 +130,7 @@ fn run(
         )
     };
     match n {
+        -7 => Err("未找到可移除的便签或高亮".into()),
         -2 => Err("PASSWORD_REQUIRED".into()),
         -3 => Err("本页未找到对应文字".into()),
         -5 => Err("内容超出页面，请缩小字号或调整图片位置".into()),
@@ -362,6 +366,9 @@ impl Document {
         let op = match kind {
             "compress" | "light" | "balanced" | "strong" | "tiny" => Op::Compress,
             "crop" => Op::Crop,
+            "blank_page" => Op::BlankPage,
+            "page_numbers" => Op::PageNumbers,
+            "clear_reviews" => Op::ClearReviews,
             "reverse" => Op::Reverse,
             "ocr" if self.password.as_bytes().is_empty() => Op::Searchable,
             "ocr" => return Err("请先解锁再生成可搜索 PDF".into()),

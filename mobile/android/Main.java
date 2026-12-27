@@ -448,7 +448,8 @@ public class Main extends Activity {
     body.addView(title);
     gap(body, 10);
     categories(body);
-    TextView about = text("Better PDF   ·   dev.8   ·   开源许可", 13, MUTED, false);
+    String version = installedVersion();
+    TextView about = text("Better PDF   ·   " + version + "   ·   开源许可", 13, MUTED, false);
     about.setGravity(Gravity.CENTER);
     pad(about, 4, 12);
     click(about,
@@ -456,13 +457,20 @@ public class Main extends Activity {
             -> new AlertDialog.Builder(this)
                    .setTitle("Better PDF")
                    .setMessage("本地文档工具 · Android "
-                       + "1.0.1\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n"
+                       + version + "\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n"
                        + "\nA"
                        + "GPL-3.0 · 使用 MuPDF 和 Tesseract。许可证和组件清单随应用内置。\n\n源码  "
                        + "github.com/Starry331/BetterPDF")
                    .setPositiveButton("完成", null)
                    .show());
     body.addView(about);
+  }
+  private String installedVersion() {
+    try {
+      return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+    } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) {
+      return "";
+    }
   }
   void categories(LinearLayout into) {
     LinearLayout list = stack(false);

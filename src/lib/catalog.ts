@@ -14,6 +14,8 @@ const entries: [string,string,string,string,string,string,string,string[]?,boole
  ['delete','organize','删除页面','Delete pages','移除不需要的页面','Remove unwanted pages','pdf',['pages']],
  ['extract','organize','提取页面','Extract pages','将选定页面保存为新文档','Save selected pages as a new document','pdf',['pages']],
  ['reorder','organize','整理页面','Reorder pages','重新排列或重复指定页面','Rearrange or duplicate pages','pdf',['pages']],
+ ['blank_page','organize','插入空白页','Insert blank page','在指定页后插入同尺寸的空白页','Insert a blank sheet matching the selected page','pdf',['anchor']],
+ ['page_numbers','organize','添加页码','Add page numbers','在每页底部居中编号，重复执行会更新页码','Number every footer and refresh existing BPDF numbers','pdf'],
  ['resize','organize','调整页面尺寸','Resize pages','等比缩放内容到指定纸张','Fit content to a new page size','pdf',['pages','width','height']],
  ['crop','organize','裁剪 PDF','Crop PDF','调整页面的可见区域','Adjust the visible page area','pdf',['pages','left','top','right','bottom']],
  ['to_docx','from','PDF 转 Word','PDF to Word','重建可编辑的段落与图片','Rebuild editable paragraphs and images','docx'],
@@ -40,6 +42,7 @@ const entries: [string,string,string,string,string,string,string,string[]?,boole
  ['protect','protect','保护 PDF','Protect PDF','使用 AES-256 设置打开密码','Set an opening password with AES-256','pdf',['newPassword']],
  ['unlock','protect','解锁 PDF','Unlock PDF','输入密码，保存无密码副本','Save an unlocked copy using your password','pdf'],
  ['rasterize','protect','栅格化 PDF','Rasterize PDF','将页面转换为固定图像','Render every page as a fixed image','pdf',['dpi']],
+ ['clear_reviews','protect','清除笔记与高亮','Remove notes and highlights','移除选中页的便签和高亮，保留表单与手绘','Clear sticky notes and highlights, keeping forms and ink','pdf',['pages']],
  ['flatten','protect','压平 PDF','Flatten PDF','将表单与批注外观写入页面','Bake forms and annotations into pages','pdf'],
  ['file_images','other','文件转图片','Files to images','将支持的文件逐页导出为图片','Export supported documents as page images','folder',['dpi'],true,['pdf','doc','docx','ppt','pptx','xls','xlsx','png','jpg','jpeg','tif','tiff','bmp','webp','txt','md','html','htm','epub','caj','nh']]
 ];

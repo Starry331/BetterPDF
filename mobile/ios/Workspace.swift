@@ -108,6 +108,7 @@ struct Reader: View {
           switch tool.id {
           case "compress": fixture = "scan.pdf"
           case "remove_watermark": fixture = "watermark.pdf"
+          case "clear_reviews": fixture = "note.pdf"
           case "ocr", "to_docx", "to_xlsx", "to_pptx", "to_md", "to_txt", "to_epub":
             fixture = "scanned.pdf"
           default: fixture = "sample." + ext

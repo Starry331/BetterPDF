@@ -15,7 +15,7 @@ if not re.fullmatch(r'emulator-\d+',args.serial):
     sys.exit('Use a dedicated emulator with only synthetic documents')
 base=root/'work/android'
 tools=root/'src-tauri/resources/runtime/bin'
-apk=base/'app/BPDF-1.0.1-android-arm64.apk'
+apk=base/'app/BPDF-1.0.2-android-arm64.apk'
 out=base/'evidence'
 out.mkdir(exist_ok=True)
 (out/'results.json').unlink(missing_ok=True)
@@ -46,8 +46,8 @@ for line in log.splitlines():
 passed=re.findall(r'INSTRUMENTATION_STATUS: PASS=([a-z0-9_]+)',log)
 with zipfile.ZipFile(apk) as z:
     expected={i[0] for i in json.loads(z.read('assets/tools.json'))}
-    assert len(expected)==37 and expected==set(passed)
-assert 'menu=37' in log and 'verified=37' in log and 'INSTRUMENTATION_CODE: -1' in log
+    assert len(expected)==40 and expected==set(passed)
+assert 'menu=40' in log and 'verified=40' in log and 'INSTRUMENTATION_CODE: -1' in log
 for name in ['png-ocr.pdf','jpg-ocr.pdf','auto-ocr.pdf','Hans-ocr.pdf','Hant-ocr.pdf','Hans.docx','Hant.docx','odd.pdf','even.pdf','duplex.pdf','reverse.pdf','recovered.pdf','pdfa.pdf','ocr.pdf','created.docx','created.xlsx']+['scan.'+ext for ext in ('txt','md','docx','pptx','xlsx','epub')]:
     (out/name).write_bytes(base64.b64decode(''.join(samples[name]),validate=True))
 from ocr_checks import verify_ocr
@@ -76,6 +76,6 @@ for ext in ['txt','md','docx','pptx','xlsx','epub']:
 assert hashlib.sha256(apk.read_bytes()).hexdigest()==apk_hash
 summary=dict(platform=device('shell','getprop','ro.build.version.release'),abi=device('shell','getprop','ro.product.cpu.abi'),
              sha256=apk_hash,bytes=apk.stat().st_size,
-             engine=passed,menu=37,pdfa2b=True,ocrExport=True,correctness='Synthetic fixtures in Android emulator')
+             engine=passed,menu=40,pdfa2b=True,ocrExport=True,correctness='Synthetic fixtures in Android emulator')
 (out/'results.json').write_text(json.dumps(summary,indent=2))
 print(summary)

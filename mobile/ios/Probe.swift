@@ -54,7 +54,7 @@
       try save(request(next(doc, "png")), "page.png")
       try check("out of range", (try? request(next(doc, "render", ["page": 4]))) == nil)
       for kind in [
-        "odd", "even", "duplex", "extract", "rotate", "delete", "repair", "flatten", "reverse", "split", "gray", "raster",
+        "blank_page", "page_numbers", "odd", "even", "duplex", "extract", "rotate", "delete", "repair", "flatten", "reverse", "split", "gray", "raster",
         "crop", "protect", "pdfa", "to_docx",
         "to_pptx", "to_xlsx", "to_txt", "to_md", "to_epub",
       ] {
@@ -218,6 +218,8 @@
       let amended = try request(next(reloaded, "note", ["text": "Mobile note"]))
       try check("stale edit", (try? request(next(fresh, "note", ["text": "Outdated"]))) == nil)
       try save(request(next(amended, "save")), "note.pdf")
+      try save(request(next(amended, "export", ["kind": "clear_reviews"])), "clear_reviews.pdf")
+      checks.append("clear_reviews")
       try check("wrong password", (try? open("protect.pdf", "wrong")) == nil)
       let locked = try open("protect.pdf", "Test123")
       try save(request(next(locked, "export", ["kind": "unlock"])), "unlock.pdf")

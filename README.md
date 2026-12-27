@@ -25,6 +25,16 @@ Desktop includes 34 local tools with five compression levels, OCR and Office con
 
 **Installation and verification** · The Mac app is locally signed and unnotarized. Windows is unsigned. Android uses a development key. The iOS package requires your own signature and provisioning profile. Build, static and file integrity checks plus a Mac home screen version check. No functional or performance suite was run. The 30× animation and 100× OCR goals versus 1.0.0 are unverified.
 
+## New tools in the 1.0.2 source build
+
+The links above still download 1.0.1. In the 1.0.2 build, open **All tools** and search by name. Each tool exports a copy.
+
+| Tool | Behavior |
+|---|---|
+| Insert blank page | On desktop, enter the page after which to insert a sheet. On mobile, navigate to that page first. The sheet matches the visible page size and orientation. |
+| Add page numbers | Adds printable annotations from 1 at the bottom center. Leave room in the footer. Running it again refreshes BPDF labels. Existing printed numbers remain. |
+| Remove notes and highlights | Desktop previews the affected count for the selected pages. Mobile applies to the entire copy. Ink, forms and flattened marks remain. This tool does not redact content. |
+
 ## Security and reliability
 
 Desktop document workers run separately from the reading window. Mobile engines share the app process. LAN sharing uses invitation-pinned TLS, bounded messages, connection deadlines and conflict checks. See the [security review](docs/SECURITY_REVIEW.md) for tested protections and remaining platform limits.

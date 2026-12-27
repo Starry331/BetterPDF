@@ -376,11 +376,39 @@ test('highlight / note / ink annotations',()=>{for(const e of [{kind:'highlight'
 test('reject invalid ranges, unknown CAJ and clobber',()=>{assert.throws(()=>job('delete',[sample],{pages:'0'}));assert.throws(()=>request({mode:'job',tool:'rotate',inputs:[sample],output:sample,options:{angle:90}}),/already exists/);const unknown=join(run,'unknown.caj');writeFileSync(unknown,'not a supported document');assert.throws(()=>job('caj_pdf',[unknown]),/Unsupported/);});
 test('image move, replacement and deletion preserve other pages',()=>{const input=job('images_pdf',[png,png]).output;const before=page(input).images[0];const moved=join(run,'image-moved.pdf');request({action:'edit',input,output:moved,edit:{kind:'image',page:0,rect:before.rect,targetRect:[20,30,220,330]}});assert.deepEqual(page(moved).images[0].rect,[20,30,220,330]);assert.deepEqual(page(moved,1).images[0].rect,before.rect);const replaced=join(run,'image-replaced.pdf');request({action:'edit',input:moved,output:replaced,edit:{kind:'image',page:0,rect:[20,30,220,330],path:png,targetRect:[40,50,240,350]}});assert.deepEqual(page(replaced).images[0].rect,[40,50,240,350]);const deleted=join(run,'image-deleted.pdf');request({action:'edit',input:replaced,output:deleted,edit:{kind:'image',page:0,rect:[40,50,240,350],remove:true}});assert.equal(page(deleted).images.length,0);assert.equal(page(deleted,1).images.length,1);});
 test('font synchronization preserves font, size and color',()=>{const input=join(run,'font-source.pdf');assert.equal(spawnSync(mutool,['run',join(root,'tests/font-fixture.js'),input]).status,0);const l=page(input).lines[0],output=join(run,'font-synced.pdf');const color=l.color;request({action:'edit',input,output,edit:{kind:'text',page:0,rect:l.rect,targetRect:[50,120,500,170],text:'Styled text edited',font:'__original__',size:l.size,color}});const next=page(output).lines[0];assert.equal(next.text,'Styled text edited');assert.equal(next.font.replace(/^[A-Z]{6}\+/,''),'NimbusRoman-BoldItalic');assert.equal(next.size,l.size);assert.deepEqual(next.color,l.color);assert.throws(()=>request({action:'edit',input,output:join(run,'unsupported-font.pdf'),edit:{kind:'text',page:0,rect:l.rect,targetRect:[50,120,500,170],text:'中文',font:'__original__',size:l.size}}),/FONT_SYNC/);});
+test('page finishing: numbered copies, matching blank sheet and scoped review cleanup',()=>{
+ const inspect=join(run,'inspect-marks.js');
+ writeFileSync(inspect,`var d=new PDFDocument(scriptArgs[0]),out=[];
+ for(var i=0;i<d.countPages();i++)out.push(d.loadPage(i).getAnnotations().map(function(a){return [a.getType(),a.getContents()];}));
+ print(JSON.stringify(out));`);
+ const marks=file=>JSON.parse(spawnSync(mutool,['run',inspect,file],{encoding:'utf8'}).stdout);
+ const turned=job('rotate',[simple],{pages:'2',angle:90}).output;
+ const inserted=job('blank_page',[turned],{pages:'2'}).output;
+ assert.equal(info(inserted).pages,4);
+ assert.deepEqual(info(inserted).bounds[2],info(turned).bounds[1]);
+ assert.equal(page(inserted,2).lines.length,0);
+ assert(page(inserted,3).lines[0].text.includes('BPDF Test 3'));
+ assert.throws(()=>job('blank_page',[simple],{pages:'1,2'}));
+ const numbered=job('page_numbers',[inserted]).output;
+ const again=job('page_numbers',[numbered]).output;
+ assert.deepEqual(marks(again),['1','2','3','4'].map(n=>[['FreeText',n]]));
+ let input=again;
+ for(const edit of [{kind:'note',page:1,rect:[50,100,74,124],text:'Review'},{kind:'highlight',page:1,rect:[50,94,192,111]},{kind:'ink',page:1,points:[[50,400],[70,420],[100,405]]},{kind:'note',page:3,rect:[50,100,74,124],text:'Keep'}]){
+  const output=join(run,'review-'+seq+'.pdf');request({action:'edit',input,output,edit});input=output;
+ }
+ const cache=join(run,'review-preview');mkdirSync(cache);
+ const preview=request({mode:'preview',tool:'clear_reviews',inputs:[input],cache,options:{pages:'1-2'}}).data;
+ assert.equal(preview.affected,1);assert.equal(preview.instances,2);assert(statSync(preview.image).size>0);
+ const clean=job('clear_reviews',[input],{pages:'1-2'}).output;
+ assert.deepEqual(marks(clean)[1].map(a=>a[0]).sort(),['FreeText','Ink']);
+ assert.deepEqual(marks(clean)[3],marks(input)[3]);
+ assert.throws(()=>job('clear_reviews',[clean],{pages:'1-2'}));
+});
 if(!process.env.BPDF_TEST_FILTER){
  const catalog=readFileSync(join(root,'src/lib/catalog.ts'),'utf8');
  const ids=[...catalog.matchAll(/^ \['(\w+)',/gm)].map(m=>m[1]);
  test('each tool in the UI has a successful execution',()=>{
-  assert.equal(ids.length,34);
+  assert.equal(ids.length,37);
   assert.deepEqual([...successfulJobs.keys()].sort(),[...ids].sort());
  });
  for(const id of ids)test(id+': preview, cancellation, cleanup and existing destination',()=>{
@@ -400,8 +428,8 @@ if(!process.env.BPDF_TEST_FILTER){
   assert.throws(()=>request({...r,mode:'job'}),/already exists/);
  });
 }
-test('all 34 tools reject missing and unsupported inputs without output',()=>{
- const source=readFileSync(join(root,'src-tauri/src/jobs.rs'),'utf8');const tools=source.match(/pub const TOOLS:&\[&str\]=&\[(.*?)\];/)[1].match(/"([^"]+)"/g).map(s=>JSON.parse(s));assert.equal(tools.length,34);
+test('all 37 tools reject missing and unsupported inputs without output',()=>{
+ const source=readFileSync(join(root,'src-tauri/src/jobs.rs'),'utf8');const tools=source.match(/pub const TOOLS:&\[&str\]=&\[(.*?)\];/)[1].match(/"([^"]+)"/g).map(s=>JSON.parse(s));assert.equal(tools.length,37);
  const unknown=join(run,'unsupported.xyz');writeFileSync(unknown,'not a document');
  for(const tool of tools){const output=join(run,'rejected-'+tool);assert.throws(()=>request({mode:'job',tool,inputs:[join(run,'missing.pdf')],output,options:{}}),/missing/);assert.throws(()=>request({mode:'job',tool,inputs:[unknown],output,options:{}}),/Unsupported/);assert(!existsSync(output));}
 });

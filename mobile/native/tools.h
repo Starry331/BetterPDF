@@ -156,3 +156,71 @@ static void stamp(fz_context *ctx,pdf_page *page,const char *value,float alpha){
     fz_always(ctx){pdf_drop_annot(ctx,a);}
     fz_catch(ctx){fz_rethrow(ctx);}
 }
+
+// Match the visible sheet, including any rotation and crop, without copying resources.
+static void insert_blank_sheet(fz_context *ctx, pdf_document *doc, int index) {
+    pdf_page *source = pdf_load_page(ctx, doc, index);
+    pdf_obj *blank = NULL, *resources = NULL;
+    fz_buffer *contents = NULL;
+    fz_var(blank); fz_var(resources); fz_var(contents);
+    fz_try(ctx) {
+        fz_rect b = fz_bound_page(ctx, (fz_page *)source);
+        float w = b.x1-b.x0, h = b.y1-b.y0;
+        if (!(w >= 1 && h >= 1 && w <= 14400 && h <= 14400))
+            fz_throw(ctx, FZ_ERROR_LIMIT, "Unsupported page dimensions");
+        resources = pdf_new_dict(ctx, doc, 0);
+        contents = fz_new_buffer(ctx, 1);
+        blank = pdf_add_page(ctx, doc, fz_make_rect(0, 0, w, h), 0, resources, contents);
+        pdf_insert_page(ctx, doc, index+1, blank);
+    }
+    fz_always(ctx) {
+        pdf_drop_obj(ctx, blank);
+        pdf_drop_obj(ctx, resources);
+        fz_drop_buffer(ctx, contents);
+        fz_drop_page(ctx, (fz_page *)source);
+    }
+    fz_catch(ctx) { fz_rethrow(ctx); }
+}
+
+// Review cleanup deliberately excludes ink, widgets, free text and redaction marks.
+static int remove_page_marks(fz_context *ctx, pdf_page *page, int numbering) {
+    int removed = 0;
+    for (pdf_annot *a = pdf_first_annot(ctx,page), *next; a; a = next) {
+        next = pdf_next_annot(ctx,a);
+        enum pdf_annot_type type = pdf_annot_type(ctx,a);
+        if (numbering) {
+            if (type != PDF_ANNOT_FREE_TEXT ||
+                pdf_to_int(ctx, pdf_dict_gets(ctx,pdf_annot_obj(ctx,a),"BPDFPageNumber")) != 1)
+                continue;
+        } else if (type != PDF_ANNOT_TEXT && type != PDF_ANNOT_HIGHLIGHT) continue;
+        pdf_delete_annot(ctx, page, a);
+        removed++;
+    }
+    return removed;
+}
+
+static void number_sheet(fz_context *ctx, pdf_page *page, int number) {
+    fz_rect b = fz_bound_page(ctx, (fz_page *)page);
+    if (!(b.x1-b.x0 >= 60 && b.y1-b.y0 >= 48))
+        fz_throw(ctx,FZ_ERROR_LIMIT,"Page too small for numbering");
+    float cx = (b.x0+b.x1)/2;
+    pdf_annot *a = pdf_create_annot(ctx,page,PDF_ANNOT_FREE_TEXT);
+    fz_try(ctx) {
+        char label[16];
+        float color[] = {0.22f,0.26f,0.32f};
+        fz_snprintf(label,sizeof(label),"%d",number);
+        int rotation = pdf_dict_get_inheritable_int(ctx,page->obj,PDF_NAME(Rotate));
+        pdf_obj *obj = pdf_annot_obj(ctx,a);
+        pdf_dict_puts_drop(ctx,obj,"BPDFPageNumber",pdf_new_int(ctx,1));
+        pdf_dict_put_int(ctx,obj,PDF_NAME(Rotate),(rotation%360+360)%360);
+        pdf_set_annot_rect(ctx,a,fz_make_rect(cx-28,b.y1-28,cx+28,b.y1-10));
+        pdf_set_annot_flags(ctx,a,PDF_ANNOT_IS_PRINT);
+        pdf_set_annot_border_width(ctx,a,0);
+        pdf_set_annot_quadding(ctx,a,1);
+        pdf_set_annot_default_appearance(ctx,a,"Helv",10,3,color);
+        pdf_set_annot_contents(ctx,a,label);
+        pdf_update_annot(ctx,a);
+    }
+    fz_always(ctx) { pdf_drop_annot(ctx,a); }
+    fz_catch(ctx) { fz_rethrow(ctx); }
+}

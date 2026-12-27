@@ -3,7 +3,7 @@
  import {onMount,onDestroy,tick,untrack} from 'svelte';
  import {open,save,confirm} from '@tauri-apps/plugin-dialog';
  import {listen} from '@tauri-apps/api/event';import {invoke} from '@tauri-apps/api/core';import {getCurrentWebviewWindow} from '@tauri-apps/api/webviewWindow';import {openUrl,revealItemInDir} from '@tauri-apps/plugin-opener';
- import {Bookmark,Maximize,Users,Github,FileText,Plus,Search,Grid2X2,Clock3,Settings2,PanelLeft,ChevronLeft,ChevronRight,ZoomIn,ZoomOut,Download,Printer,Undo2,Redo2,Highlighter,Type,Image,PenLine,MessageSquare,MousePointer2,List,Layers,Check,CheckCircle2,X,XCircle,ArrowUpRight,ArrowRight,FolderOpen,Sun,Moon,Monitor,Command,ShieldCheck,ScanText,Merge,Scissors,RotateCw,Minimize2,BookOpen,SlidersHorizontal,ChevronDown,AlignLeft,SquareCheck,LoaderCircle,Trash2} from 'lucide-svelte';
+ import {FilePlus2,ListOrdered,Eraser,Bookmark,Maximize,Users,Github,FileText,Plus,Search,Grid2X2,Clock3,Settings2,PanelLeft,ChevronLeft,ChevronRight,ZoomIn,ZoomOut,Download,Printer,Undo2,Redo2,Highlighter,Type,Image,PenLine,MessageSquare,MousePointer2,List,Layers,Check,CheckCircle2,X,XCircle,ArrowUpRight,ArrowRight,FolderOpen,Sun,Moon,Monitor,Command,ShieldCheck,ScanText,Merge,Scissors,RotateCw,Minimize2,BookOpen,SlidersHorizontal,ChevronDown,AlignLeft,SquareCheck,LoaderCircle,Trash2} from 'lucide-svelte';
  import {motion,surfaceTransition} from './lib/motion';
  import {pinchZoom,sidebarWidth} from './lib/reader-interactions';
  import {shortcut} from './lib/shortcuts';
@@ -37,7 +37,7 @@
  const running=$derived(taskList.filter(t=>t.state==='queued'||t.state==='running').length);
  const filteredTools=$derived(tools.filter(x=>(category==='all'||x.group===category)&&`${x.zh} ${x.en} ${x.desc}`.toLowerCase().includes(query.toLowerCase())));
  const popular=['merge','split','compress','to_docx','ocr','images_pdf'];
- const toolIcon=(id:string)=>({merge:Merge,split:Scissors,rotate:RotateCw,compress:Minimize2,ocr:ScanText,to_docx:FileText,images_pdf:Image}[id]||FileText);
+ const toolIcon=(id:string)=>({blank_page:FilePlus2,page_numbers:ListOrdered,clear_reviews:Eraser,merge:Merge,split:Scissors,rotate:RotateCw,compress:Minimize2,ocr:ScanText,to_docx:FileText,images_pdf:Image}[id]||FileText);
  const toolColor=(id:string)=>groups.find(g=>g.id===toolById(id)?.group)?.color||'blue';
  $effect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('bpdf-theme',theme);localStorage.setItem('bpdf-language',lang);}catch{}document.documentElement.lang=lang==='zh'?'zh-CN':'en';});
  $effect(()=>{const identity=active?.id,revision=active?.revision,query=searchQuery,mode=fuzzy;untrack(()=>{searchGeneration++;searched=false;searching=false;hits=[];searchIndex=-1;});return()=>{if(identity)api.cancelSearch(identity);};});
@@ -50,7 +50,7 @@
  let toolSourceName=$state('');let preparingTool=false;
  async function launchTool(tool:Tool,currentPage=false){
   if(preparingTool||selectedTool)return;
-  toolInputs=[];toolSourceName='';toolPages=currentPage?String(page+1):'';
+  toolInputs=[];toolSourceName='';toolPages=(currentPage||tool.id==='blank_page'&&section==='reader')?String(page+1):'';
   if(active&&section==='reader'&&tool.input?.includes('pdf')){
    const {id,revision,name}=active;
    preparingTool=true;
@@ -341,14 +341,14 @@
       {/each}
      {/if}
      <button class="open-zone" onclick={choosePDF}><div class="paper-art"><div class="paper-back"></div><div class="paper-front"><span class="paper-corner"></span><span class="paper-label">PDF</span><i></i><i></i><i></i></div><span class="paper-plus"><Plus size={21}/></span></div><div class="open-copy"><strong>{t('打开文档','Open a document')}</strong><span>{t('PDF、Word、Excel、PowerPoint','PDF, Word, Excel, PowerPoint')}</span><small>{t('默认本地处理，协作由你开启','Local by default. Share only when you choose.')}</small></div><span class="open-button"><FolderOpen size={17}/>{t('选择文件','Choose a file')}<kbd>⌘ O</kbd></span></button>
-     <div class="section-heading"><h2>{t('常用工具','Everyday essentials')}</h2><button class="text-button" onclick={()=>section='tools'}>{t('查看全部 34 个工具','Explore all 34 tools')}<ArrowRight size={15}/></button></div>
+     <div class="section-heading"><h2>{t('常用工具','Everyday essentials')}</h2><button class="text-button" onclick={()=>section='tools'}>{t(`查看全部 ${tools.length} 个工具`,`Explore all ${tools.length} tools`)}<ArrowRight size={15}/></button></div>
      <div class="quick-grid" use:motion={{kind:'item'}}>{#each popular as id}{@const tool=toolById(id)}{@const Icon=toolIcon(id)}<button class="quick-card" onclick={()=>launchTool(tool)}><span class="tool-icon {toolColor(id)}"><Icon size={21}/></span><strong>{tool[lang==='zh'?'zh':'en']}</strong><span>{tool[lang==='zh'?'desc':'descEn']}</span><ArrowUpRight size={15} class="card-arrow"/></button>{/each}</div>
      <div class="section-heading recent-heading"><h2>{t('最近打开','Recently opened')}</h2>{#if recent.length}<button class="text-button subdued" onclick={()=>{recent=[];localStorage.removeItem('bpdf-recent');}}>{t('清空记录','Clear history')}</button>{/if}</div>
      {#if recent.length}<div class="recent-list">{#each recent as file}<button onclick={()=>openPaths([file.path])}><span class="recent-file-icon"><FileText size={19}/></span><span class="recent-name"><strong>{file.name}</strong><small>{file.path}</small></span><time>{new Date(file.date).toLocaleDateString(lang==='zh'?'zh-CN':'en-US',{month:'short',day:'numeric'})}</time><ChevronRight size={16}/></button>{/each}</div>{:else}<div class="recent-empty" use:motion={{kind:'feedback'}}><Clock3 size={18}/><span>{t('打开过的文档会出现在这里','Your recently opened documents will appear here')}</span></div>{/if}
      <footer class="home-footer"><button class="text-button" onclick={openGithub}><Github size={15}/> GitHub</button><small>BPDF · {appVersion}</small></footer>
     </div>
    {:else if section==='tools'}
-    <div class="tools-page"><div class="page-heading"><div><span class="eyebrow">A TOOL FOR EVERY PAGE</span><h1>{t('所有工具','All tools')}</h1><p>{t('小而专注的工具，处理文档的每一种需要。','Purposeful tools for every part of your document workflow.')}</p></div><label class="tool-search"><Search size={17}/><input bind:value={query} placeholder={t('搜索工具…','Search tools…')}/><kbd>⌘ K</kbd></label></div><div class="filter-chips"><button class:chosen={category==='all'} onclick={()=>category='all'}>{t('全部','All')} <small>34</small></button>{#each groups as g}<button class:chosen={category===g.id} onclick={()=>category=g.id}>{g[lang==='zh'?'zh':'en']}</button>{/each}</div>
+    <div class="tools-page"><div class="page-heading"><div><span class="eyebrow">A TOOL FOR EVERY PAGE</span><h1>{t('所有工具','All tools')}</h1><p>{t('小而专注的工具，处理文档的每一种需要。','Purposeful tools for every part of your document workflow.')}</p></div><label class="tool-search"><Search size={17}/><input bind:value={query} placeholder={t('搜索工具…','Search tools…')}/><kbd>⌘ K</kbd></label></div><div class="filter-chips"><button class:chosen={category==='all'} onclick={()=>category='all'}>{t('全部','All')} <small>{tools.length}</small></button>{#each groups as g}<button class:chosen={category===g.id} onclick={()=>category=g.id}>{g[lang==='zh'?'zh':'en']}</button>{/each}</div>
      <div class="tool-results" use:motion={{key:category,kind:'item',initial:false}}>
      {#each groups as group}{@const items=filteredTools.filter(t=>t.group===group.id)}{#if items.length}<section class="tool-group"><h2><span class="group-dot {group.color}"></span>{group[lang==='zh'?'zh':'en']}<small>{items.length}</small></h2><div class="tools-grid">{#each items as tool (tool.id)}{@const Icon=toolIcon(tool.id)}<button class="tool-card" onclick={()=>launchTool(tool)}><span class="tool-icon {group.color}"><Icon size={20}/></span><div><strong>{tool[lang==='zh'?'zh':'en']}</strong><p>{tool[lang==='zh'?'desc':'descEn']}</p></div><ChevronRight size={15}/></button>{/each}</div></section>{/if}{/each}{#if !filteredTools.length}<div class="empty-state" use:motion={{kind:'feedback'}}><Search size={35}/><h2>{t('没有找到匹配的工具','No matching tools')}</h2><button class="text-button" onclick={()=>{query='';category='all';}}>{t('清除筛选','Clear filters')}</button></div>{/if}
      </div>
