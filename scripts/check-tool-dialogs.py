@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
     base=temp/'local'
     shutil.copytree(cwd/'dist',base)
     setup="""<script>
+    localStorage.setItem('bpdf-welcome','done')
     const lang=location.search.slice(1)
     localStorage.setItem('bpdf-language',lang)
     localStorage.setItem('bpdf-theme',lang==='zh'?'light':'dark')
@@ -38,18 +39,23 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
         await wait(220);
         all('.rail-button')[1].click();await wait(250);
         const cards=all('.tool-card');
-        assert(cards.length===34,'tool count '+cards.length);
-        let compress;let recognized=0;
+        assert(cards.length===40 && new Set(cards.map(b=>b.dataset.tool)).size===40,'tool count '+cards.length);
+        let compress;let recognized=0, reader=0;
         for(const b of cards){
           b.click();await wait(180);
+          if(['text','fields','note'].includes(b.dataset.tool)){
+            const notice=all('.toast')[0]?.textContent;
+            assert(notice && notice.includes('PDF'),'reader '+b.dataset.tool);
+            all('.toast button')[0].click();await wait(220);reader++;continue;
+          }
           const h=all('.tool-dialog h2')[0]?.textContent;
           assert(h && b.textContent.includes(h),'dialog '+h);
           if(all('.sizes').length) {
             compress=b;
-            const choices=all('.sizes button');
+            const choices=all('.sizes[role=group] button');
             assert(choices.map(c=>c.textContent).join(',')===(lang==='zh'?'无损,大,中,小,极小':'Lossless,Large,Medium,Small,Smallest'),'labels');
             assert(choices[2].getAttribute('aria-pressed')==='true','default size');
-            for(const c of choices){c.click();await wait(30);assert(c.getAttribute('aria-pressed')==='true'&&all('.sizes [aria-pressed=true]').length===1,'choice');}
+            for(const c of choices){c.click();await wait(30);assert(c.getAttribute('aria-pressed')==='true'&&all('.sizes[role=group] [aria-pressed=true]').length===1,'choice');}
           }
           const ocr=all('.tool-options select').find(s=>s.options[0]?.value==='chi_sim+chi_tra+eng');
           if(ocr){
@@ -68,6 +74,7 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
           assert(box.scrollWidth<=box.clientWidth+1,'overflow '+h);
           all('.tool-dialog header button')[0].click();await wait(220);
         }
+        assert(reader===3,'reader count '+reader);
         assert(recognized===7,'ocr count '+recognized);
         compress.click();await wait(250);
         document.body.dataset.result='ok-'+lang+'-'+cards.length+'-'+recognized;
@@ -86,12 +93,12 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
                 chrome, '--headless', '--no-first-run', '--no-default-browser-check',
                 '--disable-background-networking', '--disable-component-update',
                 '--user-data-dir=' + str(temp / ('profile-' + lang)),
-                '--window-size=1180,800', '--virtual-time-budget=25000', '--dump-dom',
+                '--force-prefers-reduced-motion','--window-size=1180,800', '--virtual-time-budget=25000', '--dump-dom',
                 '--screenshot=' + str(dest / (lang + '.png')),
                 f'http://127.0.0.1:{www.server_port}/?{lang}'
             ], capture_output=True, timeout=60, encoding='utf-8', errors='replace')
             msg = p.stdout.partition('data-result="')[2].partition('"')[0][:120]
-            if p.returncode or msg != f'ok-{lang}-34-7':
+            if p.returncode or msg != f'ok-{lang}-40-7':
                 raise SystemExit(f'{lang} dialog test failed ({p.returncode}) {msg or "no result"}')
             print(msg, flush=True)
         www.shutdown()

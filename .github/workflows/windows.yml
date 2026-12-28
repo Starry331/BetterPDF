@@ -64,7 +64,7 @@ jobs:
       - run: npm run test:ui
         if: inputs.package_only != true
       - run: npm run build
-      - name: Check all 34 tool dialogs in Chinese and English
+      - name: Check all 40 tool entries in Chinese and English
         if: inputs.package_only != true
         run: python scripts/check-tool-dialogs.py
       - name: Build isolated workers for Windows tool checks
