@@ -40,6 +40,31 @@ final class Profile {
     });
   }
 
+  private String size(JSONObject r,String key) {
+    return android.text.format.Formatter.formatFileSize(host,r.optLong(key));
+  }
+  private void storage(boolean clear){
+    host.worker.execute(()->{
+      try {
+        JSONObject r=Core.call(host,Core.obj("op","storage","clearCache",clear));
+        host.runOnUiThread(()->{
+          if(dialog==null||!dialog.isShowing())return;
+          LinearLayout content=panel(Words.get("本机存储"),true);
+          content.addView(host.text(Words.get("预览和识别缓存"),16,host.INK,true));
+          TextView clean=host.button(Words.get("清理缓存"),false,()->storage(true));
+          clean.setEnabled(r.optLong("cacheBytes")>0);
+          content.addView(host.text(size(r,"cacheBytes"),15,host.MUTED,false));
+          content.addView(clean);
+          content.addView(host.text(Words.get("输入草稿"),16,host.INK,true));
+          content.addView(host.text(r.optInt("drafts")+" · "+size(r,"draftBytes"),15,host.MUTED,false));
+          content.addView(host.button(Words.get("清除未应用的输入草稿"),false,()->InputRecord.clear(host,()->storage(false))));
+          content.addView(host.text(Words.get("自动恢复副本"),16,host.INK,true));
+          content.addView(host.text(r.optInt("recoveries")+" · "+size(r,"recoveryBytes"),15,host.MUTED,false));
+          content.addView(host.text(Words.get("清理缓存保留原件与草稿。恢复副本请在主页单独管理。"),13,host.MUTED,false));
+        });
+      } catch(Exception e) {host.runOnUiThread(()->host.toast(Words.get("无法读取本机存储")));}
+    });
+  }
   private View homeAvatar;
 
   private View portrait(int size) {
@@ -69,7 +94,7 @@ final class Profile {
 
   View button() {
     homeAvatar = portrait(44);
-    homeAvatar.setContentDescription("我的");
+    homeAvatar.setContentDescription(Words.get("我的"));
     host.click(homeAvatar,this::show);
     return homeAvatar;
   }
@@ -111,7 +136,7 @@ final class Profile {
           if (dialog!=null && dialog.isShowing()) show();
         });
       } catch (Exception e) {
-        host.runOnUiThread(() -> host.toast("头像未更改，请选择其他图片"));
+        host.runOnUiThread(() -> host.toast(Words.get("头像未更改，请选择其他图片")));
       }
     });
   }
@@ -134,12 +159,12 @@ final class Profile {
     LinearLayout nav=host.stack(true);
     host.pad(nav,16,12);
     if(back){
-      nav.addView(host.button("‹ 我的",false,this::show));
+      nav.addView(host.button(Words.get("‹ 我的"),false,this::show));
       host.gap(nav,12);
       dialog.setOnCancelListener(d->show());
     }
     host.flex(nav,host.text(title,back?19:25,host.INK,true));
-    nav.addView(host.button("完成",false,this::close));
+    nav.addView(host.button(Words.get("完成"),false,this::close));
     container.addView(nav);
     ScrollView scroll=new ScrollView(host);
     LinearLayout content=host.stack(false);
@@ -180,8 +205,8 @@ final class Profile {
   }
 
   private void customize() {
-    LinearLayout content = panel("常用工具",true);
-    content.addView(host.text("选择首页的四个快捷入口，重复选择可交换位置。",14,host.MUTED,false));
+    LinearLayout content = panel(Words.get("常用工具"),true);
+    content.addView(host.text(Words.get("选择首页的四个快捷入口，重复选择可交换位置。"),14,host.MUTED,false));
     host.gap(content,16);
     LinearLayout slots = card(content);
     String[] selected = shortcuts();
@@ -191,7 +216,7 @@ final class Profile {
     for (int n=0;n<selected.length;n++) {
       final int index = n;
       menu(slots, (n+1)+"   "+host.catalog.get(selected[n]).optString(1), selected[n], host.colors[n],
-          () -> host.options("选择工具",names,i -> {
+          () -> host.options(Words.get("选择工具"),names,i -> {
             for (int j=0;j<selected.length;j++)
               if (selected[j].equals(ids[i])) selected[j] = selected[index];
             selected[index] = ids[i];
@@ -200,7 +225,7 @@ final class Profile {
             customize();
           }));
     }
-    content.addView(host.button("恢复默认顺序",false,() -> {
+    content.addView(host.button(Words.get("恢复默认顺序"),false,() -> {
       prefs.edit().remove("quickTools").apply();
       host.home();
       customize();
@@ -208,32 +233,32 @@ final class Profile {
   }
 
   void show() {
-    LinearLayout content=panel("我的",false);
+    LinearLayout content=panel(Words.get("我的"),false);
     LinearLayout identity=card(content), header=host.stack(true);
     host.pad(header,16,16);
     header.addView(portrait(72));
     host.gap(header,16);
     LinearLayout title=host.stack(false);
-    title.addView(host.text(prefs.getString("name","我的工作区"),18,host.INK,true));
+    title.addView(host.text(prefs.getString("name",Words.get("我的工作区")),18,host.INK,true));
     host.gap(title,4);
-    title.addView(host.text("更换头像",14,host.MUTED,false));
+    title.addView(host.text(Words.get("更换头像"),14,host.MUTED,false));
     host.flex(header,title);
     host.click(header,this::choosePhoto);
     identity.addView(header);
-    if (avatar!=null) identity.addView(host.button("恢复默认头像",false,()->setPhoto(null)));
+    if (avatar!=null) identity.addView(host.button(Words.get("恢复默认头像"),false,()->setPhoto(null)));
     LinearLayout files=card(content);
-    menu(files,"历史记录","text",host.colors[1],()->activity(false));
-    menu(files,"处理记录与保存路径","extract",host.colors[2],()->activity(true));
-    menu(files,"恢复自动保存","repair",host.colors[3],()->{close();host.recoveryList();});
+    menu(files,Words.get("历史记录"),"text",host.colors[1],()->activity(false));
+    menu(files,Words.get("处理记录与保存路径"),"extract",host.colors[2],()->activity(true));
+    menu(files,Words.get("恢复自动保存"),"repair",host.colors[3],()->{close();host.recoveryList();});
     LinearLayout options=card(content);
-    menu(options,"设置","resize",host.BLUE,this::settings);
-    menu(options,"自定义常用工具","merge",host.colors[2],this::customize);
-    menu(options,"个性化","images_pdf",host.colors[4],()->{close();host.appearance.picker();});
-    menu(options,"新手教程","to_epub",host.colors[0],()->{close();host.appearance.tour();});
-    content.addView(host.button("清除未应用的输入草稿",false,()->InputRecord.clear(host)));
-    content.addView(host.button("清空全部记录",false,()->confirm(true,this::show)));
+    menu(options,Words.get("设置"),"resize",host.BLUE,this::settings);
+    menu(options,Words.get("自定义常用工具"),"merge",host.colors[2],this::customize);
+    menu(options,Words.get("个性化"),"images_pdf",host.colors[4],()->{close();host.appearance.picker();});
+    menu(options,Words.get("新手教程"),"to_epub",host.colors[0],()->{close();host.appearance.tour();});
+    menu(options,Words.get("本机存储与草稿"),"compress",host.BLUE,()->storage(false));
+    content.addView(host.button(Words.get("清空全部记录"),false,()->confirm(true,this::show)));
     host.gap(content,12);
-    content.addView(host.text("头像和记录仅保存在本机。可在设置中关闭记录。",13,host.MUTED,false));
+    content.addView(host.text(Words.get("头像和记录仅保存在本机。可在设置中关闭记录。"),13,host.MUTED,false));
   }
 
   private void switchRow(LinearLayout card,String name,boolean checked,
@@ -249,17 +274,18 @@ final class Profile {
   }
 
   private void settings() {
-    LinearLayout content=panel("设置",true);
+    LinearLayout content=panel(Words.get("设置"),true);
+    content.addView(host.button("简体中文 / English",false,()->{close();Words.toggle(host);}));
     LinearLayout switches=card(content);
-    menu(switches,"本机昵称","text",host.BLUE,() -> host.ask("本机昵称","最多 24 个字",prefs.getString("name",""),false,v -> {
+    menu(switches,Words.get("本机昵称"),"text",host.BLUE,() -> host.ask(Words.get("本机昵称"),Words.get("最多 24 个字"),prefs.getString("name",""),false,v -> {
       String name = v.trim();
-      if (name.codePointCount(0,name.length())>24) { host.toast("昵称最多 24 个字"); return; }
+      if (name.codePointCount(0,name.length())>24) { host.toast(Words.get("昵称最多 24 个字")); return; }
       prefs.edit().putString("name",name.isEmpty()?null:name).apply();
     }));
-    if (prefs.contains("name")) menu(switches,"恢复默认昵称","repair",host.MUTED,() -> { prefs.edit().remove("name").apply(); settings(); });
-    switchRow(switches,"记录打开和处理历史",history.enabled(),history::recording);
-    switchRow(switches,"首页显示最近打开",history.visible(),value->{history.showRecent(value);host.home();});
-    content.addView(host.text("关闭记录后，已有记录保留，不再新增文件名和保存位置。自动保存仍会保护未完成的编辑。",14,host.MUTED,false));
+    if (prefs.contains("name")) menu(switches,Words.get("恢复默认昵称"),"repair",host.MUTED,() -> { prefs.edit().remove("name").apply(); settings(); });
+    switchRow(switches,Words.get("记录打开和处理历史"),history.enabled(),history::recording);
+    switchRow(switches,Words.get("首页显示最近打开"),history.visible(),value->{history.showRecent(value);host.home();});
+    content.addView(host.text(Words.get("关闭记录后，已有记录保留，不再新增文件名和保存位置。自动保存仍会保护未完成的编辑。"),14,host.MUTED,false));
     host.gap(content,28);
     content.addView(host.text("Better PDF   ·   "+host.installedVersion()+"   ·   AGPL-3.0",13,host.MUTED,false));
   }
@@ -276,9 +302,9 @@ final class Profile {
   }
 
   private void confirm(boolean all,Runnable done) {
-    new AlertDialog.Builder(host).setTitle(all?"清空全部记录？":"清空最近打开？")
-        .setMessage("只移除本机记录。原文件、导出文件、自动保存副本和头像都会保留。")
-        .setNegativeButton("取消",null).setPositiveButton("清空",(d,w)->forget(null,all,done)).show();
+    new AlertDialog.Builder(host).setTitle(all?Words.get("清空全部记录？"):Words.get("清空最近打开？"))
+        .setMessage(Words.get("只移除本机记录。原文件、导出文件、自动保存副本和头像都会保留。"))
+        .setNegativeButton(Words.get("取消"),null).setPositiveButton(Words.get("清空"),(d,w)->forget(null,all,done)).show();
   }
 
   private String time(JSONObject row) {
@@ -291,13 +317,13 @@ final class Profile {
     JSONArray rows=history.recent();
     if(rows.length()==0)return;
     LinearLayout header=host.stack(true);
-    host.flex(header,host.text("最近打开",19,host.INK,true));
-    header.addView(host.button("清空记录",false,()->confirm(false,null)));
+    host.flex(header,host.text(Words.get("最近打开"),19,host.INK,true));
+    header.addView(host.button(Words.get("清空记录"),false,()->confirm(false,null)));
     content.addView(header);
     host.gap(content,10);
     LinearLayout list=card(content);
     recent(list,rows,expanded?12:3);
-    if(rows.length()>3) list.addView(host.button(expanded?"收起":"查看全部（"+rows.length()+"）",
+    if(rows.length()>3) list.addView(host.button(expanded?Words.get("收起"):Words.get("查看全部（")+rows.length()+"）",
         false,()->{expanded=!expanded;host.home();}));
   }
 
@@ -317,23 +343,23 @@ final class Profile {
       host.click(info,()->{close();host.reopen(Uri.parse(uri));});
       host.flex(line,info);
       TextView remove=host.button("×",false,()->forget(uri,false,()->activity(false)));
-      remove.setContentDescription("从最近打开移除 "+name);
+      remove.setContentDescription(Words.get("从最近打开移除 ")+name);
       line.addView(remove,host.dp(48),host.dp(48));
       list.addView(line);
     }
   }
 
   private void activity(boolean processed) {
-    LinearLayout content=panel("历史记录",true);
+    LinearLayout content=panel(Words.get("历史记录"),true);
     LinearLayout tabs=host.stack(true);
-    host.flex(tabs,host.button("最近打开",!processed,()->activity(false)));
+    host.flex(tabs,host.button(Words.get("最近打开"),!processed,()->activity(false)));
     host.gap(tabs,8);
-    host.flex(tabs,host.button("处理记录",processed,()->activity(true)));
+    host.flex(tabs,host.button(Words.get("处理记录"),processed,()->activity(true)));
     content.addView(tabs);
     host.gap(content,14);
     JSONArray rows=processed?history.results():history.recent();
     if(rows.length()==0){
-      content.addView(host.text(processed?"暂无处理记录":"暂无打开记录",16,host.MUTED,false));
+      content.addView(host.text(processed?Words.get("暂无处理记录"):Words.get("暂无打开记录"),16,host.MUTED,false));
     }else{
       LinearLayout list=card(content);
       if (!processed) recent(list,rows,12);
@@ -344,8 +370,8 @@ final class Profile {
         host.pad(result,16,14);
         result.addView(host.text(row.optString("operation")+"   ·   "+time(row),15,host.INK,true));
         result.addView(host.text(row.optString("source"),15,host.INK,false));
-        String detail = row.has("location") ? "已保存 · "+row.optString("location")
-            : row.optString("output")+"\n已生成 · 未确认保存位置";
+        String detail = row.has("location") ? Words.get("已保存 · ")+row.optString("location")
+            : row.optString("output")+Words.get("\n已生成 · 未确认保存位置");
         TextView destination=host.text(detail,14,host.MUTED,false);
         destination.setTextIsSelectable(true);
         result.addView(destination);
@@ -353,6 +379,6 @@ final class Profile {
       }
     }
     host.gap(content,16);
-    content.addView(host.button("清空全部记录",false,()->confirm(true,()->activity(processed))));
+    content.addView(host.button(Words.get("清空全部记录"),false,()->confirm(true,()->activity(processed))));
   }
 }

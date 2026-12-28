@@ -23,13 +23,13 @@ struct PageSelection: View {
     NavigationStack {
       VStack {
         HStack {
-          Button("上一组") { start -= 12 }.disabled(start == 0)
+          Button(ui("上一组")) { start -= 12 }.disabled(start == 0)
           Spacer()
           Text("\(start+1)–\(min(count,start+12)) / \(count)").monospacedDigit()
           Spacer()
-          Button("下一组") { start += 12 }.disabled(start + 12 >= count)
+          Button(ui("下一组")) { start += 12 }.disabled(start + 12 >= count)
         }
-        if failed { Text("预览不可用，仍可按页码选择").font(.caption) }
+        if failed { Text(ui("预览不可用，仍可按页码选择")).font(.caption) }
         ScrollView {
           LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))],spacing: 12) {
             ForEach(start..<min(count, start + 12), id: \.self) { i in
@@ -48,27 +48,27 @@ struct PageSelection: View {
                         .background(Color.accentColor,in:Circle())
                     }
                   }.frame(height:115)
-                  Text("第 \(i+1) 页").font(.caption)
+                  Text((inEnglish ? "Page \(i+1)" : "第 \(i+1) 页")).font(.caption)
                 }.padding(4).background(Color.accentColor.opacity(index == nil ? 0 : 0.16),in:RoundedRectangle(cornerRadius:10))
               }.accessibilityAddTraits(index == nil ? [] : .isSelected)
             }
           }
         }
-        Text("按选择顺序提取或导出，原文件保持不变").font(.caption).foregroundStyle(.secondary)
+        Text(ui("按选择顺序提取或导出，原文件保持不变")).font(.caption).foregroundStyle(.secondary)
         HStack {
-          Button("全选") { selection = Array(1...count) }
-          Button("清空") { selection.removeAll() }
+          Button(ui("全选")) { selection = Array(1...count) }
+          Button(ui("清空")) { selection.removeAll() }
           Spacer()
-          Menu("处理 \(selection.count) 页") {
-            Button("提取为 PDF") { export("batch_extract",selection,"提取页面") }
-            Button("导出图片 ZIP") { export("batch_images",selection,"导出图片") }
-            Button("顺时针旋转 90°") { export("batch_rotate",selection,"旋转页面") }
-            Button("删除选中页",role:.destructive) { export("batch_delete",selection,"删除页面") }
+          Menu((inEnglish ? "Process \(selection.count) pages" : "处理 \(selection.count) 页")) {
+            Button(ui("提取为 PDF")) { export("batch_extract",selection,ui("提取页面")) }
+            Button(ui("导出图片 ZIP")) { export("batch_images",selection,ui("导出图片")) }
+            Button(ui("顺时针旋转 90°")) { export("batch_rotate",selection,ui("旋转页面")) }
+            Button(ui("删除选中页"),role:.destructive) { export("batch_delete",selection,ui("删除页面")) }
               .disabled(selection.count == count)
           }.buttonStyle(.borderedProminent).disabled(selection.isEmpty)
         }.controlSize(.large)
-      }.padding().navigationTitle("选择页面").navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("取消") { dismiss() } }
+      }.padding().navigationTitle(ui("选择页面")).navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button(ui("取消")) { dismiss() } }
         .task(id:start) {
           images = []
           failed = false
@@ -94,9 +94,9 @@ struct PageComparison: View {
   @State private var images: [UIImage] = []
   var body: some View {
     VStack {
-      Picker("画质对比",selection:$side) {
-        Text("原件").tag(0)
-        Text("压缩后").tag(1)
+      Picker(ui("画质对比"),selection:$side) {
+        Text(ui("原件")).tag(0)
+        Text(ui("压缩后")).tag(1)
       }.pickerStyle(.segmented)
       if images.count == 2 {
         GeometryReader { geo in
@@ -121,23 +121,23 @@ struct ConversionReview: View {
   @State private var image:UIImage?
   @State private var expanded=false
   var body:some View {
-    DisclosureGroup(items.first?["office"] as? Bool == true ? "核对输出首页" : "核对问题页 · \(items.count)", isExpanded:$expanded) {
+    DisclosureGroup(items.first?["office"] as? Bool == true ? ui("核对输出首页") : (inEnglish ? "Review · \(items.count)" : "核对问题页 · \(items.count)"), isExpanded:$expanded) {
       if expanded {
         let item=items[index]
         VStack(alignment:.leading, spacing:10){
-          Picker("选择问题页",selection:$index){
+          Picker(ui("选择问题页"),selection:$index){
             ForEach(items.indices,id:\.self){ n in
-              Text("第 \(items[n]["page"] as? Int ?? 0) 页").tag(n)
+              Text((inEnglish ? "Page \(items[n]["page"] as? Int ?? 0)" : "第 \(items[n]["page"] as? Int ?? 0) 页")).tag(n)
             }
           }
-          Text(item["reason"] as? String ?? "").font(.footnote)
+          Text(ui(item["reason"] as? String ?? "")).font(.footnote)
           if let image { Image(uiImage:image).resizable().scaledToFit() }
           ForEach(["source","output"],id:\.self){ key in
-            Text(key=="source" ? "原页提取内容":"导出文件回读").font(.headline)
+            Text(key=="source" ? ui("原页提取内容"):ui("导出文件回读")).font(.headline)
             let text=item[key] as? String ?? ""
-            Text(text.isEmpty ? "没有对应文字":text).font(.footnote).textSelection(.enabled)
+            Text(text.isEmpty ? ui("没有对应文字"):text).font(.footnote).textSelection(.enabled)
           }
-          Text("最多显示 1,000 字，请在 Office 中核对最终排版。").font(.caption).foregroundStyle(.secondary)
+          Text(ui("最多显示 1,000 字，请在 Office 中核对最终排版。")).font(.caption).foregroundStyle(.secondary)
         }.task(id:index){
           image=nil
           if item["office"] as? Bool == true {

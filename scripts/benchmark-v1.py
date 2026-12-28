@@ -10,6 +10,8 @@ import subprocess as sp
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV9 = "ddd0f171ebc06131858e48937ead97657fdf250a"
+BASELINES = {"dev9": DEV9, "1.0.2":"cf0119ac90cb6856f630cce0b0677f2d895169ac"}
+BASELINE = "dev9"
 WORK = ROOT / "work/v1"
 MUPDF = ROOT / "work/mobile-build/mupdf-1.28.6-source"
 
@@ -27,11 +29,11 @@ def fixture_for(pages):
 def build_tree(name, test):
     if name == "candidate":
         return ROOT
-    tree = WORK / "dev9"
+    tree = WORK / BASELINE
     tree.mkdir(exist_ok=True)
     # Original production code and lockfile. Only copy the test harness from this checkout.
     archive = sp.check_output(
-        ["git", "archive", DEV9, "mobile", "src-tauri/src", "src-tauri/crates", "native"],
+        ["git", "archive", BASELINES[BASELINE], "mobile", "src-tauri/src", "src-tauri/crates", "native"],
         cwd=ROOT,
     )
     sp.run(["tar", "xf", "-", "-C", tree], input=archive, check=True)
@@ -80,12 +82,17 @@ def measure(name, pdf, pages, lan):
 
 
 def main():
+    global BASELINE, WORK
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=("baseline", "candidate"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--pages", type=int, choices=(100, 1000), default=100)
     mode.add_argument("--lan", action="store_true", help="Three-page local TLS exchange")
+    parser.add_argument("--baseline",choices=BASELINES,default="dev9")
     options = parser.parse_args()
+    BASELINE=options.baseline
+    if BASELINE!="dev9":
+        WORK=WORK/BASELINE
     WORK.mkdir(parents=True, exist_ok=True)
     pages = 3 if options.lan else options.pages
     pdf = fixture_for(pages)

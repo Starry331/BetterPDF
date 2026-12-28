@@ -1,10 +1,10 @@
-# Better PDF for Android · 1.0.2
+# Better PDF for Android · 1.0.3
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-**Local build 16** · Tap the circular avatar at the top left of Home to open **我的**. Select a picture or restore the default icon. **历史记录** lists up to 12 recently opened documents. **处理记录与保存路径** lists up to 50 generated outputs and shows the last destination confirmed by the system, when available. Reopening a document requires a valid system grant. If the grant expires, select the original file again.
+**Build 18** · Tap the circular avatar at the top left of Home to open **我的**. Select a picture or restore the default icon. **历史记录** lists up to 12 recently opened documents. **处理记录与保存路径** lists up to 50 generated outputs and shows the last destination confirmed by the system, when available. Reopening a document requires a valid system grant. If the grant expires, select the original file again.
 
 In this local build, use **我的 → 自定义常用工具** to set four Home shortcuts. Choosing an existing shortcut swaps the two positions. Set a local nickname under **设置**. The nickname does not change your collaboration identity.
 
@@ -15,9 +15,9 @@ Tap a paragraph or cell to type in the bottom bar. In a PDF, tap **编辑** and 
 **我的 → 设置** has separate switches for recording new activity and showing recent files on Home. Disabling recording preserves existing entries. **清空全部记录** removes recent and processing history, including saved locations. It keeps your avatar, source files, saved outputs and recovery copies. History is local and does not sync. Earlier builds have no records to import.
 
 
-On Home, tap **个性化主题** to preview the ten themes and choose an accent. Search by name, format or purpose. Tap **新手教程** to replay the tour. See [1.0.2 coverage](UPDATE-1.0.2.md).
+On Home, tap **个性化主题** to preview the ten themes and choose an accent. Search by name, format or purpose. Tap **新手教程** to replay the tour. See [1.0.3 coverage](UPDATE-1.0.3.md).
 
-[Download the ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-android-arm64.apk) · [Checksums and release notes](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.2)
+[Download the ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-android-arm64.apk) · [Checksums and release notes](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.3)
 
 Build for Android 10+ on 64-bit ARM. The interface is in Simplified Chinese. Compare the APK with SHA256SUMS.txt on the release page, then open it in the system installer. The development signing certificate has SHA-256 fingerprint `e574c221537a35e8125557b8f4ab8532b6267ef634b9e9e4389e1d4e1b57ea57`.
 
@@ -50,13 +50,13 @@ scripts/android-native.sh
 python3 scripts/android-apk.py
 ```
 
-Output goes to `work/android/app/BPDF-1.0.2-android-arm64.apk`. The first build creates a private development keystore under `~/.local/share/BPDF/android-dev/`. Keep it private and retain it to sign updates. A locally generated key cannot update a differently signed installation.
+Output goes to `work/android/app/BPDF-1.0.3-android-arm64.apk`. The first build creates a private development keystore under `~/.local/share/BPDF/android-dev/`. Keep it private and retain it to sign updates. A locally generated key cannot update a differently signed installation.
 
 To repeat the tests on a Mac, generate the shared synthetic fixtures with [the iOS lab](IOS.md), including its desktop runtime and veraPDF. Start a dedicated ARM64 emulator and run `python3 scripts/check-android.py emulator-5554` with its serial. This installs the signed APK and a separate instrumentation package. The report goes to `work/android/evidence/results.json`. Run `python3 scripts/check-android-lan.py emulator-5554` after that to verify both collaboration roles against the desktop application over emulator loopback.
 
 ## 简体中文
 
-**本地构建 16**　首页点左上角圆形头像进入「我的」，可以选择图片或恢复默认头像。「历史记录」最多保留最近打开的 12 份文件。「处理记录与保存路径」最多保留 50 条生成副本的记录，保存后显示系统确认的最后一个位置。部分文件提供方只返回文件名。打开权限失效时，请重新选择原文件。
+**构建 18**　首页点左上角圆形头像进入「我的」，可以选择图片或恢复默认头像。「历史记录」最多保留最近打开的 12 份文件。「处理记录与保存路径」最多保留 50 条生成副本的记录，保存后显示系统确认的最后一个位置。部分文件提供方只返回文件名。打开权限失效时，请重新选择原文件。
 
 在本地构建中，进入「我的 → 自定义常用工具」可设置四个首页入口，选择已有工具会交换位置。「设置」中的昵称仅在本机显示，不会改变协作身份。
 
@@ -67,9 +67,9 @@ To repeat the tests on a Mac, generate the shared synthetic fixtures with [the i
 「我的 → 设置」可分别关闭记录和首页展示。关闭记录后不会新增条目，已有记录保留。「清空全部记录」移除打开和处理记录及保存路径，保留头像、原文件、导出副本和自动保存。记录仅保存在本机，不跨设备同步。旧版没有记录的文件无法补回。
 
 
-首页点「个性化主题」可预览十套主题、设置强调色。可按名称、格式或用途查找工具。点「新手教程」可再次查看引导。详见 [1.0.2 验证范围](UPDATE-1.0.2.md#简体中文)。
+首页点「个性化主题」可预览十套主题、设置强调色。可按名称、格式或用途查找工具。点「新手教程」可再次查看引导。详见 [1.0.3 验证范围](UPDATE-1.0.3.md#简体中文)。
 
-[下载 ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-android-arm64.apk) · [校验值与发布说明](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.2)
+[下载 ARM64 APK](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-android-arm64.apk) · [校验值与发布说明](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.3)
 
 意外中断后，从首页点“恢复自动保存”找回已经应用的修改。主动放弃会删除恢复文件。
 

@@ -123,7 +123,7 @@ struct AppearancePanel: View {
       ScrollView {
         VStack(spacing:20) {
           Button { choice="system" } label: {
-            Label("跟随系统",systemImage:choice=="system" ? "checkmark.circle.fill":"circle")
+            Label(ui("跟随系统"),systemImage:choice=="system" ? "checkmark.circle.fill":"circle")
               .frame(maxWidth:.infinity,alignment:.leading).padding().background(skin.surface,in:.rect(cornerRadius:16))
           }
           LazyVGrid(columns:[GridItem(.adaptive(minimum:135),spacing:14)],spacing:18) {
@@ -136,23 +136,23 @@ struct AppearancePanel: View {
                     else { Text("Aa").font(.title.bold()).foregroundStyle(item.dark ? Color.white : Color.black) }
                   }.frame(height:92).clipShape(.rect(cornerRadius:15))
                     .overlay(RoundedRectangle(cornerRadius:15).stroke(choice==item.id ? skin.accent : Color.secondary.opacity(0.2),lineWidth:choice==item.id ? 3:1))
-                  HStack { Text(item.zh); if choice==item.id {Image(systemName:"checkmark.circle.fill").foregroundStyle(.tint)} }
+                  HStack { Text(ui(item.zh)); if choice==item.id {Image(systemName:"checkmark.circle.fill").foregroundStyle(.tint)} }
                 }
               }.buttonStyle(.plain).accessibilityAddTraits(choice==item.id ? .isSelected:[])
             }
           }
           VStack {
-            Picker("风景光线",selection:$lighting) { Text("随时间").tag("auto");Text("日景").tag("day");Text("夜景").tag("night") }.pickerStyle(.segmented)
-            LabeledContent("强调色") {
-              Picker("强调色",selection:$accent) {
-                Text("跟随主题").tag("auto");Text("蓝色").tag("blue");Text("青绿").tag("jade");Text("紫罗兰").tag("iris");Text("玫瑰").tag("rose")
+            Picker(ui("风景光线"),selection:$lighting) { Text(ui("随时间")).tag("auto");Text(ui("日景")).tag("day");Text(ui("夜景")).tag("night") }.pickerStyle(.segmented)
+            LabeledContent(ui("强调色")) {
+              Picker(ui("强调色"),selection:$accent) {
+                Text(ui("跟随主题")).tag("auto");Text(ui("蓝色")).tag("blue");Text(ui("青绿")).tag("jade");Text(ui("紫罗兰")).tag("iris");Text(ui("玫瑰")).tag("rose")
               }.labelsHidden()
             }
-            Text("自动模式使用当地时间，早 6 点切换到日景，晚 6 点切换到夜景。").font(.footnote).foregroundStyle(.secondary)
+            Text(ui("自动模式使用当地时间，早 6 点切换到日景，晚 6 点切换到夜景。")).font(.footnote).foregroundStyle(.secondary)
           }.padding().background(skin.surface,in:.rect(cornerRadius:16))
         }.padding()
-      }.background(skin.bg).navigationTitle("个性化主题").navigationBarTitleDisplayMode(.inline)
-        .toolbar { Button("完成"){dismiss()} }
+      }.background(skin.bg).navigationTitle(ui("个性化主题")).navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button(ui("完成")){dismiss()} }
     }
   }
 }
@@ -162,12 +162,13 @@ struct TourPanel: View {
   @Environment(\.skin) var skin
   @Environment(\.accessibilityReduceMotion) var reduce
   private let cards=[
-    ("folder","打开第一份文档","点「打开文档」选择本机 PDF、Word、Excel 或 PPT。PDF 可双指缩放、左右翻页。"),
-    ("magnifyingglass","搜索你要做的事","试试「减小体积」「去水印」或「扫描件」。选好工具和文件，核对页面及参数。"),
-    ("square.and.arrow.up","保存可带走的副本","点「导出副本」，再选择「存储到文件」。首页可重看教程，也可以换主题。")]
+    ("folder",ui("打开第一份文档"),ui("点「打开文档」选择本机 PDF、Word、Excel 或 PPT。PDF 可双指缩放、左右翻页。")),
+    ("magnifyingglass",ui("搜索你要做的事"),ui("试试「减小体积」「去水印」或「扫描件」。选好工具和文件，核对页面及参数。")),
+    ("square.and.arrow.up",ui("保存可带走的副本"),ui("点「导出副本」，再选择「存储到文件」。首页可重看教程，也可以换主题。"))]
   var body: some View {
     VStack {
-      HStack { Text("Better PDF").font(.headline);Spacer();Button("跳过",action:finish) }
+      HStack { Text("Better PDF").font(.headline);Spacer();Button(ui("跳过"),action:finish) }
+      LanguageSwitch()
       TabView(selection:$step) {
         ForEach(cards.indices,id:\.self) { index in
           ScrollView {
@@ -182,11 +183,11 @@ struct TourPanel: View {
         }
       }.tabViewStyle(.page(indexDisplayMode:.never))
       HStack {
-        if step>0 { Button("上一步"){withAnimation(reduce ? nil:.easeOut(duration:0.18)){step-=1}} }
+        if step>0 { Button(ui("上一步")){withAnimation(reduce ? nil:.easeOut(duration:0.18)){step-=1}} }
         Spacer()
         Text("\(step+1) / 3").monospacedDigit().foregroundStyle(.secondary)
         Spacer()
-        Button(step==2 ? "开始使用":"下一步") {
+        Button(step==2 ? ui("开始使用"):ui("下一步")) {
           if step==2 { finish() } else { withAnimation(reduce ? nil:.easeOut(duration:0.18)){step+=1} }
         }.buttonStyle(.borderedProminent).controlSize(.large).foregroundStyle(skin.dark ? Color.black:Color.white)
       }

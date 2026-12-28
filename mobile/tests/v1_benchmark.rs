@@ -95,3 +95,27 @@ fn user_operations() {
         println!("METRIC {name} {} {}", values[5], values[10]);
     }
 }
+
+#[test]
+#[ignore = "run scripts/bench-scan.py"]
+fn scan_export() {
+    use std::io::Read;
+    let Ok(path) = std::env::var("BPDF_SCAN_TEST") else {return};
+    let mut times = vec![];
+    for i in 0..6 {
+        let doc = request(json!({"op":"open","path":path}));
+        assert_eq!(doc["pages"],8);
+        let now=Instant::now();
+        let out=request(json!({"op":"export","documentId":doc["documentId"],"revision":doc["revision"],
+            "page":0,"kind":"to_docx","language":"eng"}));
+        if i>0 { times.push(now.elapsed().as_micros()); }
+        let file=std::fs::File::open(out["path"].as_str().unwrap()).unwrap();
+        let mut archive=zip::ZipArchive::new(file).unwrap();
+        let mut xml=String::new();
+        archive.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+        assert_eq!(xml.matches("Approved").count(),8);
+        request(json!({"op":"close","documentId":doc["documentId"],"revision":doc["revision"]}));
+    }
+    times.sort_unstable();
+    println!("SCAN median_us={} samples={times:?}",times[2]);
+}

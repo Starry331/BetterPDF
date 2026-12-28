@@ -2,9 +2,9 @@
 
 [English](README.md) · **简体中文**
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-android-arm64.apk)** · **[iOS · 需自行签名](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-iOS-resign.ipa)**
 
-[1.0.2 下载与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.2) · [更新说明与性能目标](docs/UPDATE-1.0.2.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
+[1.0.3 下载与校验值](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.3) · [更新说明与性能目标](docs/UPDATE-1.0.3.md#简体中文) · [iOS 签名](docs/IOS.md#简体中文) · [Android 安装](docs/ANDROID.md#简体中文)
 
 ### macOS 首次安装 · Apple 芯片，macOS 14 及以上
 
@@ -17,13 +17,15 @@
 
 ## 使用说明
 
-**1.0.2 在四个平台统一了 40 个工具入口。** 首次打开会显示三步引导。试着搜索「减小体积」「扫描件」或「xlsx」。桌面端的查找文字、文字批注、填写表单也能在工具页直接找到。
+**1.0.3 更新**　连续编辑 Word 段落，查看本机占用并管理缓存与草稿。手机新增英文界面和系统打印。
+
+四端各有 40 个工具入口。 首次打开会显示三步引导。试着搜索「减小体积」「扫描件」或「xlsx」。桌面端的查找文字、文字批注、填写表单也能在工具页直接找到。
 
 桌面端打开「偏好设置 → 个性化主题」，iOS 首页点「主题」，Android 首页点「个性化主题」。可选黑、白、灰、米黄和[六套风景](docs/UPDATE-1.0.2.md#gallery)，支持自定义强调色和日夜切换。主题只改变工作区，PDF 页面和导出文件保持原色。首页可重看新手教程。
 
-手机端支持简体中文界面和英文关键词搜索。旧版 Office 文件、更多输入格式和批量任务请使用桌面端。手机转换 Office 会重新排版，请核对结果并在关闭前导出副本。局域网协作断线后，可用仍有效的原邀请重新加入并核对待确认修改。
+手机端可在引导或「我的 → 设置」切换中英文界面。旧版 Office 文件、更多输入格式和批量任务请使用桌面端。手机转换 Office 会重新排版，请核对结果并在关闭前导出副本。局域网协作断线后，可用仍有效的原邀请重新加入并核对待确认修改。
 
-**安装与验证**　Mac 使用本地签名，未经 Apple 公证。Windows 安装程序未签名，Android 使用开发签名，iOS 需自行签名并嵌入有效描述文件。详见[检查结果、提速数据及限制](docs/UPDATE-1.0.2.md#简体中文)。
+**安装与验证**　Mac 使用本地签名，未经 Apple 公证。Windows 安装程序未签名，Android 使用开发签名，iOS 需自行签名并嵌入有效描述文件。详见[检查结果、提速数据及限制](docs/UPDATE-1.0.3.md#简体中文)。
 
 ## 页面和批注新工具
 

@@ -3,6 +3,18 @@ import XCTest
 final class Tools: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "org.bpdf.mobile.engine-lab")
 
+  func testEnglishHomeAndReader() {
+    continueAfterFailure=false
+    app.launchArguments += ["-interfaceEnglish","YES","-tourFinished","YES"]
+    app.launchEnvironment["BPDF_UI_FIXTURE"]="1"
+    app.launch()
+    let card=app.buttons["tool-compress"]
+    XCTAssertTrue(card.waitForExistence(timeout:8))
+    XCTAssertTrue(card.label.contains("Compress"),card.label)
+    card.tap()
+    XCTAssertTrue(app.buttons["print-document"].waitForExistence(timeout:8))
+  }
+
   func testGuideThemesAndLookup() {
     continueAfterFailure = false
     app.launchArguments += ["-tourFinished", "NO"]

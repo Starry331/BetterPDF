@@ -23,6 +23,12 @@ def load_catalog(root: Path):
 
 def bundle_interface(root: Path, destination: Path):
     rows, info = load_catalog(root)
+    translations = json.loads((root/'mobile/en.json').read_text())
+    missing = {s for _, title, _, detail in rows for s in (title, detail) if not translations.get(s)}
+    if missing:
+        raise ValueError(f'Missing mobile translations: {sorted(missing)}')
+    destination.mkdir(exist_ok=True, parents=True)
+    (destination/'en.json').write_bytes((root/'mobile/en.json').read_bytes())
     assets = destination/'themes'
     assets.mkdir(exist_ok=True, parents=True)
     themes = json.loads((root/'src/lib/themes.json').read_text())

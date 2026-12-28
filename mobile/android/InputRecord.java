@@ -24,7 +24,7 @@ final class InputRecord {
     this.h=h;this.location=location;this.original=original;this.input=input;this.status=status;
     source=h.typingSource;session=h.doc.optString("documentId");revision=h.doc.optLong("revision");
     if(source.isEmpty() || h.doc.optBoolean("guest") || h.doc.optBoolean("hosting") ||
-        location.startsWith("高亮")){status.setText("本次输入不暂存");return;}
+        location.startsWith(Words.get("高亮"))){status.setText(Words.get("本次输入不暂存"));return;}
     input.setEnabled(false);
     io.execute(()->{
       try{
@@ -32,14 +32,14 @@ final class InputRecord {
         h.runOnUiThread(()->{
           if(!input.isAttachedToWindow() || h.isFinishing())return;
           if(prior.has("text")&&!prior.optString("text").equals(input.getText().toString())){
-            new AlertDialog.Builder(h).setTitle(prior.optBoolean("changed")?"原文或修订有变化，请核对":"上次未应用的输入")
-                .setMessage("原文  "+original+"\n草稿  "+prior.optString("text"))
-                .setPositiveButton("恢复到输入框",(d,w)->{input.setText(prior.optString("text"));resume();})
-                .setNegativeButton("放弃草稿",(d,w)->{resume();save(null);})
-                .setNeutralButton("稍后",(d,w)->h.dismissDock()).setCancelable(false).show();
+            new AlertDialog.Builder(h).setTitle(prior.optBoolean("changed")?Words.get("原文或修订有变化，请核对"):Words.get("上次未应用的输入"))
+                .setMessage(Words.get("原文  ")+original+Words.get("\n草稿  ")+prior.optString("text"))
+                .setPositiveButton(Words.get("恢复到输入框"),(d,w)->{input.setText(prior.optString("text"));resume();})
+                .setNegativeButton(Words.get("放弃草稿"),(d,w)->{resume();save(null);})
+                .setNeutralButton(Words.get("稍后"),(d,w)->h.dismissDock()).setCancelable(false).show();
           }else resume();
         });
-      }catch(Exception e){h.runOnUiThread(()->{resume();status.setText("无法读取草稿");});}
+      }catch(Exception e){h.runOnUiThread(()->{resume();status.setText(Words.get("无法读取草稿"));});}
     });
   }
   private void resume(){
@@ -50,7 +50,7 @@ final class InputRecord {
       public void onTextChanged(CharSequence s,int a,int b,int c){}
       public void afterTextChanged(Editable s){
         if(pending!=null)input.removeCallbacks(pending);
-        status.setText("输入中…");
+        status.setText(Words.get("输入中…"));
         pending=()->{String text=input.getText().toString();save(original.equals(text)?null:text);};
         input.postDelayed(pending,250);
       }
@@ -71,17 +71,17 @@ final class InputRecord {
     io.execute(()->{
       try{
         send(text==null?"drop":"save",text);
-        h.runOnUiThread(()->{if(n==version)status.setText(text==null?"":"草稿已保存到本机");});
+        h.runOnUiThread(()->{if(n==version)status.setText(text==null?"":Words.get("草稿已保存到本机"));});
       }catch(Exception e){
-        h.runOnUiThread(()->{if(n==version){status.setText("草稿写入失败，请勿关闭");h.toast("草稿写入失败");}});
+        h.runOnUiThread(()->{if(n==version){status.setText(Words.get("草稿写入失败，请勿关闭"));h.toast(Words.get("草稿写入失败"));}});
       }
     });
   }
-  static void clear(Main h){
-    new AlertDialog.Builder(h).setTitle("删除所有输入草稿？").setMessage("历史和已应用的修改将保留。")
-      .setNegativeButton("取消",null).setPositiveButton("删除",(d,w)->io.execute(()->{
-        try{Core.call(h,obj("op","typing","action","clear"));h.runOnUiThread(()->h.toast("输入草稿已清除"));}
-        catch(Exception e){h.runOnUiThread(()->h.toast("清除失败"));}
+  static void clear(Main h,Runnable refresh){
+    new AlertDialog.Builder(h).setTitle(Words.get("删除所有输入草稿？")).setMessage(Words.get("历史和已应用的修改将保留。"))
+      .setNegativeButton(Words.get("取消"),null).setPositiveButton(Words.get("删除"),(d,w)->io.execute(()->{
+        try{Core.call(h,obj("op","typing","action","clear"));h.runOnUiThread(()->{h.toast(Words.get("输入草稿已清除"));refresh.run();});}
+        catch(Exception e){h.runOnUiThread(()->h.toast(Words.get("清除失败")));}
       })).show();
   }
 }

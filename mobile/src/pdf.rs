@@ -257,24 +257,11 @@ impl Document {
         }
         Ok(())
     }
-    pub fn render(
-        &self,
-        revision: u64,
-        page: u32,
-        scale: f32,
-        cancel: &Cancel,
-    ) -> Result<Arc<[u8]>, String> {
+    // Native shells decode from disk. Hand them the original checked render
+    // instead of loading it into a Vec and immediately writing a second PNG.
+    pub(crate) fn render_file(&self, revision:u64,page:u32,scale:f32,cancel:&Cancel)->Result<TempPath,String>{
         cancelled(cancel)?;
-        let file = self.pin(revision, page)?;
-        let key = (page, scale.to_bits());
-        {
-            let mut state = self.state.lock();
-            if state.revision == revision {
-                if let Some(data) = state.rendered.get(&key) {
-                    return Ok(data);
-                }
-            }
-        }
+        let file = self.pin(revision,page)?;
         let out = temporary(self.folder.path(), ".png")?;
         let input = path(&file)?;
         let output = path(&out)?;
@@ -295,6 +282,27 @@ impl Document {
         }
         cancelled(cancel)?;
         self.pin(revision, page)?;
+        Ok(out)
+    }
+    pub fn render(
+        &self,
+        revision: u64,
+        page: u32,
+        scale: f32,
+        cancel: &Cancel,
+    ) -> Result<Arc<[u8]>, String> {
+        cancelled(cancel)?;
+        self.pin(revision, page)?;
+        let key = (page, scale.to_bits());
+        {
+            let mut state = self.state.lock();
+            if state.revision == revision {
+                if let Some(data) = state.rendered.get(&key) {
+                    return Ok(data);
+                }
+            }
+        }
+        let out=self.render_file(revision,page,scale,cancel)?;
         let data: Arc<[u8]> = fs::read(out).map_err(|_| "Cannot read rendered image")?.into();
         cancelled(cancel)?;
         let mut state = self.state.lock();

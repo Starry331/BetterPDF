@@ -12,6 +12,17 @@ use std::{
     sync::Arc,
 };
 
+// The C caller holds a contiguous grayscale pixmap and 32 writable bytes.
+// Use the existing platform-accelerated digest instead of hashing row by row.
+#[no_mangle]
+unsafe extern "C" fn bpdf_scan_digest(samples: *const u8, len: usize, output: *mut u8) -> i32 {
+    if samples.is_null() || output.is_null() || len == 0 || len > 8_020_000 { return 0; }
+    let image = std::slice::from_raw_parts(samples, len);
+    let hash = ring::digest::digest(&ring::digest::SHA256, image);
+    std::ptr::copy_nonoverlapping(hash.as_ref().as_ptr(), output, 32);
+    1
+}
+
 #[no_mangle]
 unsafe extern "C" fn bpdf_interrupted(stop: *const AtomicBool) -> i32 {
     (*stop).load(Ordering::Acquire) as i32

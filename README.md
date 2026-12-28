@@ -4,9 +4,9 @@
 
 Make PDF better. A lightweight, local-first PDF workspace.
 
-**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-iOS-resign.ipa)**
+**[macOS · Apple Silicon](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-macOS-arm64.dmg)** · **[Windows · x64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-Windows-x64-setup.exe)** · **[Android · ARM64](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-android-arm64.apk)** · **[iOS · requires signing](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-iOS-resign.ipa)**
 
-[1.0.2 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.2) · [Update notes and performance goals](docs/UPDATE-1.0.2.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
+[1.0.3 downloads and checksums](https://github.com/Starry331/BetterPDF/releases/tag/v1.0.3) · [Update notes and performance goals](docs/UPDATE-1.0.3.md) · [iOS signing](docs/IOS.md) · [Android installation](docs/ANDROID.md)
 
 ### Installing on macOS 14+ · Apple Silicon
 
@@ -19,13 +19,15 @@ If the checksum differs, the app is damaged or macOS reports malware, stop. Keep
 
 ## Using BPDF
 
-**1.0.2 brings 40 tool entries to all four platforms.** Start with the three-step tour, then search for a task such as `shrink`, a format such as `xlsx`, or a tool name. Find text, add a note and fill a form are available from the desktop catalogue as well as the reader.
+**New in 1.0.3** · Edit adjacent Word paragraphs together, review device storage and clear drafts. Mobile now includes English and system printing.
 
-Choose **Settings → Appearance** on desktop or **主题** (iOS) / **个性化主题** (Android) on Home. Pick white, black, gray, sand or [six original landscapes](docs/UPDATE-1.0.2.md#gallery), change the accent and set the light to day, night or local time. Themes leave the PDF and exported files unchanged. The tour can be replayed from Home.
+Explore 40 tools on all four platforms. Start with the three-step tour, then search for a task such as `shrink`, a format such as `xlsx`, or a tool name. Find text, add a note and fill a form are available from the desktop catalogue as well as the reader.
 
-Mobile uses a Simplified Chinese interface with English search aliases. Use desktop for legacy Office files, broader input formats and batch work. Mobile Office conversion reflows content. Check the layout and export a copy before closing. If LAN editing is interrupted, use the same valid invitation to review unconfirmed edits.
+Choose **Settings → Appearance** on desktop or **Theme** (iOS) / **Themes** (Android) on Home. Pick white, black, gray, sand or [six original landscapes](docs/UPDATE-1.0.2.md#gallery), change the accent and set the light to day, night or local time. Themes leave the PDF and exported files unchanged. The tour can be replayed from Home.
 
-**Installation and checks** · macOS uses a local signature without notarization. Windows is unsigned. Android uses a development key. The iOS archive needs your own signature and provisioning profile. See [checks, timings and limitations](docs/UPDATE-1.0.2.md).
+Switch between English and Simplified Chinese in the mobile tour or Profile → Settings. Use desktop for legacy Office files, broader input formats and batch work. Mobile Office conversion reflows content. Check the layout and export a copy before closing. If LAN editing is interrupted, use the same valid invitation to review unconfirmed edits.
+
+**Installation and checks** · macOS uses a local signature without notarization. Windows is unsigned. Android uses a development key. The iOS archive needs your own signature and provisioning profile. See [checks, timings and limitations](docs/UPDATE-1.0.3.md).
 
 ## New page and review tools
 
@@ -91,7 +93,7 @@ Text editing removes the original content before writing the replacement. Image 
 
 Use **Share** in the sidebar to host a copy of the current document or join with an invitation. Select the host's local IPv4 address; both devices need BPDF with its complete runtime. Connections use TLS and invitation certificate verification. The host commits edits and reports conflicts explicitly.
 
-macOS and Windows share the Rust networking implementation, but Windows device and installer validation remain pending. See the [status report](docs/STATUS.md) for limitations.
+macOS and Windows share the Rust networking implementation, but physical Windows device validation remains pending. See the [status report](docs/STATUS.md) for limitations.
 
 ```sh
 cargo test --manifest-path src-tauri/Cargo.toml lan_roundtrip -- --ignored

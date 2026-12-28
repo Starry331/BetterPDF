@@ -15,7 +15,7 @@ final class InputRecord: ObservableObject, @unchecked Sendable {
   @Published var loading = true
   init(_ args: Payload) {
     fields = args
-    guard !args.isEmpty else { loading=false; status="本次输入不暂存";return }
+    guard !args.isEmpty else { loading=false; status=ui("本次输入不暂存");return }
     Self.queue.async {
       do {
         let result = try self.send("load")
@@ -24,7 +24,7 @@ final class InputRecord: ObservableObject, @unchecked Sendable {
           self.changed = result["changed"] as? Bool == true
           self.loading = false
         }
-      } catch { DispatchQueue.main.async { self.status="草稿读取失败"; self.loading=false } }
+      } catch { DispatchQueue.main.async { self.status=ui("草稿读取失败"); self.loading=false } }
     }
   }
   private func send(_ action:String,_ text:String? = nil) throws -> Payload {
@@ -39,13 +39,13 @@ final class InputRecord: ObservableObject, @unchecked Sendable {
     pending?.cancel()
     generation += 1
     let version = generation
-    status = text == nil ? "" : "输入中…"
+    status = text == nil ? "" : ui("输入中…")
     let job = DispatchWorkItem { [self] in
       let ok = (try? send(text == nil ? "drop":"save",text)) != nil
       DispatchQueue.main.async { [self] in
         guard version == generation else {return}
         pending = nil
-        status = ok ? (text == nil ? "" : "草稿已保存到本机") : "草稿写入失败，请勿关闭"
+        status = ok ? (text == nil ? "" : ui("草稿已保存到本机")) : ui("草稿写入失败，请勿关闭")
       }
     }
     pending = job
@@ -79,18 +79,18 @@ struct QuickInput: View {
   var body: some View {
     VStack(spacing:2) {
       if let saved=record.saved {
-        Text(record.changed ? "原文或修订有变化，请核对后再应用" : "上次未应用的输入").font(.caption.bold())
+        Text(record.changed ? ui("原文或修订有变化，请核对后再应用") : ui("上次未应用的输入")).font(.caption.bold())
         ScrollView {
-          Text("原文  "+initial+"\n草稿  "+saved).font(.footnote).frame(maxWidth:.infinity,alignment:.leading)
+          Text(ui("原文  ")+initial+ui("\n草稿  ")+saved).font(.footnote).frame(maxWidth:.infinity,alignment:.leading)
         }.frame(maxHeight:95)
         HStack {
-          Button("放弃草稿",role:.destructive) {record.saved=nil;record.store(nil);focused=true}
+          Button(ui("放弃草稿"),role:.destructive) {record.saved=nil;record.store(nil);focused=true}
           Spacer()
-          Button("恢复到输入框") {text=saved;record.saved=nil;focused=true}
+          Button(ui("恢复到输入框")) {text=saved;record.saved=nil;focused=true}
         }
       } else if !record.status.isEmpty { Text(record.status).font(.caption).foregroundStyle(.secondary) }
       HStack(alignment:.bottom,spacing:6) {
-        Button("取消",systemImage:"xmark") {
+        Button(ui("取消"),systemImage:"xmark") {
           if record.saved == nil {record.store(nil)}
           cancel()
         }.labelStyle(.iconOnly).frame(width:34,height:44)
@@ -99,13 +99,13 @@ struct QuickInput: View {
             .focused($focused).textFieldStyle(.roundedBorder).padding(.vertical,5)
             .accessibilityIdentifier("quick-input")
           if let more {
-            Button("更多格式",systemImage:"textformat",action:{more(text)}).labelStyle(.iconOnly).frame(minWidth:34,minHeight:44)
+            Button(ui("更多格式"),systemImage:"textformat",action:{more(text)}).labelStyle(.iconOnly).frame(minWidth:34,minHeight:44)
           }
           if canAdvance {
-            Button("应用并编辑下一项",systemImage:"arrow.right") { apply(true) }
+            Button(ui("应用并编辑下一项"),systemImage:"arrow.right") { apply(true) }.keyboardShortcut(.return,modifiers:.command)
               .accessibilityIdentifier("quick-next").labelStyle(.iconOnly).frame(width:34,height:44)
           }
-          Button("应用",systemImage:"checkmark") {apply(false)}
+          Button(ui("应用"),systemImage:"checkmark") {apply(false)}
             .accessibilityIdentifier("quick-apply").labelStyle(.iconOnly).buttonStyle(.borderedProminent)
             .frame(minHeight:44).disabled((more == nil || singleLine) && text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }.disabled(record.loading || record.saved != nil)

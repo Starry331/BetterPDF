@@ -21,10 +21,12 @@ enum SectionKind: String, CaseIterable {
 
 struct Tool: Identifiable, Equatable {
   let id: String
-  let title: String
+  private let sourceTitle: String
+  var title: String { ui(sourceTitle) }
   let icon: String
   let group: SectionKind
-  let detail: String
+  private let sourceDetail: String
+  var detail: String { ui(sourceDetail) }
   let searchable: String
   static let aliases: [String:String] = resource("tool-terms") ?? [:]
   static func normalized(_ value: String) -> String {
@@ -33,10 +35,10 @@ struct Tool: Identifiable, Equatable {
   }
   init(_ id: String, _ title: String, _ icon: String, _ group: SectionKind, _ detail: String) {
     self.id = id
-    self.title = title
+    self.sourceTitle = title
     self.icon = UIImage(systemName:icon) == nil ? "doc" : icon
     self.group = group
-    self.detail = detail
+    self.sourceDetail = detail
     searchable = Self.normalized([title, detail, id, group.rawValue, Self.aliases[id] ?? ""].joined(separator:"|"))
   }
   var pageSpecific: Bool {
@@ -117,18 +119,18 @@ struct Tool: Identifiable, Equatable {
     return (saved.split(separator: ",").map(String.init) + featured)
       .filter { seen.insert($0).inserted }.compactMap { byID[$0] }.prefix(4).map { $0 }
   }
-  static let levels = [
-    ("compress", "无损"), ("light", "大"), ("balanced", "中"), ("strong", "小"), ("tiny", "极小"),
-  ]
+  static var levels: [(String,String)] { [
+    ("compress", ui("无损")), ("light", ui("大")), ("balanced", ui("中")), ("strong", ui("小")), ("tiny", ui("极小")),
+  ] }
   var action: String {
     switch id {
-    case "resize", "crop", "rotate", "watermark", "reorder": return "设置参数"
-    case "remove_watermark": return "检查水印"
-    case "merge": return "选择第二份 PDF"
-    case "note", "protect": return "填写内容"
-    case "fields", "text": return "查看"
-    case "compress": return "开始压缩"
-    default: return "导出副本"
+    case "resize", "crop", "rotate", "watermark", "reorder": return ui("设置参数")
+    case "remove_watermark": return ui("检查水印")
+    case "merge": return ui("选择第二份 PDF")
+    case "note", "protect": return ui("填写内容")
+    case "fields", "text": return ui("查看")
+    case "compress": return ui("开始压缩")
+    default: return ui("导出副本")
     }
   }
 }
@@ -146,12 +148,12 @@ extension SectionKind {
   }
   var subtitle: String {
     switch self {
-    case .pages: return "合并、拆分、旋转与裁剪"
-    case .export: return "Word、表格、图片与更多格式"
-    case .input: return "将文档和图片转为 PDF"
-    case .optimize: return "压缩、修复和文字识别"
-    case .protect: return "密码、水印与压平"
-    case .edit: return "全文查找、批注与表单"
+    case .pages: return ui("合并、拆分、旋转与裁剪")
+    case .export: return ui("Word、表格、图片与更多格式")
+    case .input: return ui("将文档和图片转为 PDF")
+    case .optimize: return ui("压缩、修复和文字识别")
+    case .protect: return ui("密码、水印与压平")
+    case .edit: return ui("全文查找、批注与表单")
     }
   }
 }
@@ -184,43 +186,43 @@ struct Toolbox: View {
           HStack {
             if let group {
               Button { self.group = nil; query = "" } label: { Image(systemName:"chevron.backward").frame(width:38,height:42).background(surface,in:Circle()) }
-                .accessibilityLabel("返回分类").accessibilityIdentifier("categories")
-              Text(group.rawValue).font(.title2.bold())
+                .accessibilityLabel(ui("返回分类")).accessibilityIdentifier("categories")
+              Text(ui(group.rawValue)).font(.title2.bold())
             } else {
               if open != nil {
                 Button { overlay = .profile } label: { LocalAvatar(size: 40).frame(width: 44, height: 44) }
-                  .accessibilityLabel("我的").accessibilityIdentifier("profile")
+                  .accessibilityLabel(ui("我的")).accessibilityIdentifier("profile")
               }
-              Text(open == nil ? "全部工具" : "Better PDF")
+              Text(open == nil ? ui("全部工具") : "Better PDF")
                 .font(.system(size: 26, weight: .bold, design: .rounded))
                 .lineLimit(1).minimumScaleFactor(0.65)
             }
             Spacer()
             if let create, group == nil {
               Menu {
-                Button("个性化主题",systemImage:"paintpalette") { overlay = .appearance }
-                Button("新手教程",systemImage:"book") { overlay = .guide }
-                Button("新建 Word 文档",systemImage:"doc.badge.plus") { create("docx") }
+                Button(ui("个性化主题"),systemImage:"paintpalette") { overlay = .appearance }
+                Button(ui("新手教程"),systemImage:"book") { overlay = .guide }
+                Button(ui("新建 Word 文档"),systemImage:"doc.badge.plus") { create("docx") }
                 if let recover {
-                  Button("恢复自动保存", systemImage: "clock.arrow.circlepath", action: recover)
+                  Button(ui("恢复自动保存"), systemImage: "clock.arrow.circlepath", action: recover)
                 }
-                Button("新建 Excel 表格",systemImage:"tablecells") { create("xlsx") }
+                Button(ui("新建 Excel 表格"),systemImage:"tablecells") { create("xlsx") }
               } label: {
                 Image(systemName:"plus").font(.headline).frame(width:44,height:44).background(surface,in:Circle())
-              }.accessibilityLabel("新建").accessibilityIdentifier("new-document")
+              }.accessibilityLabel(ui("新建")).accessibilityIdentifier("new-document")
             }
             if let join,group == nil {
-              Button(action:join){Label("协作",systemImage:"person.2").font(.subheadline.weight(.medium)).padding(.horizontal,14).frame(minHeight:44).background(surface,in:.capsule)}
+              Button(action:join){Label(ui("协作"),systemImage:"person.2").font(.subheadline.weight(.medium)).padding(.horizontal,14).frame(minHeight:44).background(surface,in:.capsule)}
             }
           }.id("top")
           if let open,group == nil && query.isEmpty {
             Button(action:open) {
               HStack {
                 VStack(alignment:.leading,spacing:6) {
-                  Text("打开文档").font(.title.bold())
+                  Text(ui("打开文档")).font(.title.bold())
                   Text("PDF  ·  Word  ·  Excel  ·  PPT").font(.subheadline).opacity(0.9)
                   Spacer(minLength:17)
-                  Label("从设备中选择",systemImage:"folder").font(.subheadline.weight(.medium))
+                  Label(ui("从设备中选择"),systemImage:"folder").font(.subheadline.weight(.medium))
                 }
                 Spacer()
                 ZStack {
@@ -237,8 +239,8 @@ struct Toolbox: View {
             if let scan {
               Button(action:scan) {
                 HStack{Image(systemName:"document.viewfinder").foregroundStyle(.tint)
-                  Text("智能扫描").font(.headline);Spacer()
-                  Text("拍摄 · 照片转 PDF").font(.footnote).foregroundStyle(.secondary)
+                  Text(ui("智能扫描")).font(.headline);Spacer()
+                  Text(ui("拍摄 · 照片转 PDF")).font(.footnote).foregroundStyle(.secondary)
                   Image(systemName:"chevron.right").font(.footnote).foregroundStyle(.secondary)
                 }.padding(.horizontal).frame(height:52).background(surface,in:.rect(cornerRadius:16))
               }.accessibilityIdentifier("scanner")
@@ -246,8 +248,8 @@ struct Toolbox: View {
           }
           HStack {
             Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索工具或格式",text:$query).submitLabel(.search).onSubmit { if let tool = Tool.results(query, group:query.isEmpty ? group:nil,allowed:groups).first, !query.isEmpty { choose(tool) } }.textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("tool-search")
-            if !query.isEmpty { Button("清空",systemImage:"xmark.circle.fill"){query=""}.labelStyle(.iconOnly) }
+            TextField(ui("搜索工具或格式"),text:$query).submitLabel(.search).onSubmit { if let tool = Tool.results(query, group:query.isEmpty ? group:nil,allowed:groups).first, !query.isEmpty { choose(tool) } }.textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("tool-search")
+            if !query.isEmpty { Button(ui("清空"),systemImage:"xmark.circle.fill"){query=""}.labelStyle(.iconOnly) }
           }.padding(.horizontal,15).frame(minHeight:48).background(surface,in:.rect(cornerRadius:15))
           if query.isEmpty && group == nil {
             if open != nil {
@@ -256,7 +258,7 @@ struct Toolbox: View {
                 Button { choose(t) } label: {
                   VStack(spacing:10) {
                     icon(t.icon,t.group.tint)
-                    Text(["compress":"压缩","to_docx":"转 Word","merge":"合并","to_xlsx":"转 Excel"][t.id] ?? t.title)
+                    Text(["compress":ui("压缩"),"to_docx":ui("转 Word"),"merge":ui("合并"),"to_xlsx":ui("转 Excel")][t.id] ?? t.title)
                       .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
                   }.frame(maxWidth:.infinity,minHeight:98).background(surface,in:.rect(cornerRadius:18))
                 }.accessibilityIdentifier("tool-"+t.id)
@@ -265,16 +267,16 @@ struct Toolbox: View {
             if let reopen, !hideRecents { RecentSection(reopen: reopen).id(revision) }
             }
             HStack {
-              Text("全部工具 · \(Tool.all.count)").font(.title3.bold())
+              Text((inEnglish ? "All tools · \(Tool.all.count)" : "全部工具 · \(Tool.all.count)")).font(.title3.bold())
               Spacer()
               if open != nil {
-                Button("主题",systemImage:"paintpalette") { overlay = .appearance }.foregroundStyle(.tint).frame(minHeight:44)
+                Button(ui("主题"),systemImage:"paintpalette") { overlay = .appearance }.foregroundStyle(.tint).frame(minHeight:44)
               }
             }
             ToolShelf(standalone: open == nil, shortcuts: Tool.shortcuts(pins).map(\.id),
                       inspect: { group = $0 }, choose: choose)
             if open != nil {
-              Button("新手教程", systemImage:"book") { overlay = .guide }.foregroundStyle(.tint).frame(minHeight:44)
+              Button(ui("新手教程"), systemImage:"book") { overlay = .guide }.foregroundStyle(.tint).frame(minHeight:44)
             }
           } else {
             let matches=Tool.results(query,group:query.isEmpty ? group:nil,allowed:groups)
@@ -362,53 +364,53 @@ struct ToolOptions: View {
       HStack {
         Label(tool.title, systemImage: tool.icon).font(.headline)
         Spacer()
-        if tool.pageSpecific { Text("第 \(page+1) 页").font(.caption) }
-        Button("取消", systemImage: "xmark.circle.fill", action: cancel).labelStyle(.iconOnly)
+        if tool.pageSpecific { Text((inEnglish ? "Page \(page+1)" : "第 \(page+1) 页")).font(.caption) }
+        Button(ui("取消"), systemImage: "xmark.circle.fill", action: cancel).labelStyle(.iconOnly)
           .foregroundStyle(.secondary)
       }
       if tool.id != "compress" {
         Text(tool.detail).font(.subheadline).foregroundStyle(.secondary)
       } else {
         HStack {
-          Text("输出大小").font(.subheadline.weight(.medium))
+          Text(ui("输出大小")).font(.subheadline.weight(.medium))
           Spacer()
           if let bytes {
-            Text("原件 " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).font(
+            Text(ui("原件 ") + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)).font(
               .footnote
             ).foregroundStyle(.secondary).accessibilityIdentifier("source-size")
           }
         }
         Menu {
-          Button("不限") { target = "" }
+          Button(ui("不限")) { target = "" }
           ForEach(["2","5","10"],id: \.self) { n in Button(n+" MB") { target = n } }
-          Button("自定义…") { custom = target; entering = true }
+          Button(ui("自定义…")) { custom = target; entering = true }
         } label: {
-          Label("文件上限 · " + (target.isEmpty ? "不限" : target+" MB"), systemImage:"chevron.down.circle")
-        }.alert("文件上限（0.01–2048 MB）",isPresented:$entering) {
+          Label(ui("文件上限 · ") + (target.isEmpty ? ui("不限") : target+" MB"), systemImage:"chevron.down.circle")
+        }.alert(ui("文件上限（0.01–2048 MB）"),isPresented:$entering) {
           TextField("MB",text:$custom).keyboardType(.decimalPad)
-          Button("取消",role:.cancel) {}
-          Button("确定") { target = custom.replacingOccurrences(of:",",with:".") }.disabled(!valid)
+          Button(ui("取消"),role:.cancel) {}
+          Button(ui("确定")) { target = custom.replacingOccurrences(of:",",with:".") }.disabled(!valid)
         }
-        if !target.isEmpty { Text("从无损尝试到所选档位，未达标会提示。").font(.caption) }
-        Picker("输出大小", selection: $level) {
+        if !target.isEmpty { Text(ui("从无损尝试到所选档位，未达标会提示。")).font(.caption) }
+        Picker(ui("输出大小"), selection: $level) {
           ForEach(Tool.levels, id: \.0) { entry in Text(entry.1).tag(entry.0) }
         }.pickerStyle(.segmented)
         Text(
           [
-            "compress": "保留原图质量，文件大小可能不变。", "light": "保留更多图片细节，适合打印。",
-            "balanced": "兼顾画质和大小，适合日常阅读。", "strong": "进一步缩小图片，适合分享。", "tiny": "优先减小体积，小字可能模糊。",
+            "compress": ui("保留原图质量，文件大小可能不变。"), "light": ui("保留更多图片细节，适合打印。"),
+            "balanced": ui("兼顾画质和大小，适合日常阅读。"), "strong": ui("进一步缩小图片，适合分享。"), "tiny": ui("优先减小体积，小字可能模糊。"),
           ][level] ?? ""
         ).font(.footnote).foregroundStyle(.secondary)
       }
       if tool.id == "ocr" || tool.id.hasPrefix("to_") {
         HStack {
-          Text("扫描页识别").font(.subheadline)
+          Text(ui("扫描页识别")).font(.subheadline)
           Spacer()
-          Picker("扫描页识别", selection: $language) {
-            Text("自动").tag("auto")
-            Text("简体中文 + 英文").tag("chi_sim+eng")
-            Text("繁體中文 + 英文").tag("chi_tra+eng")
-            Text("英文").tag("eng")
+          Picker(ui("扫描页识别"), selection: $language) {
+            Text(ui("自动")).tag("auto")
+            Text(ui("简体中文 + 英文")).tag("chi_sim+eng")
+            Text(ui("繁體中文 + 英文")).tag("chi_tra+eng")
+            Text(ui("英文")).tag("eng")
           }.labelsHidden()
         }
       }
@@ -433,14 +435,14 @@ private struct ToolShelf: View {
         VStack(spacing: 6) {
           Button { inspect(group) } label: {
             HStack {
-              Text(group.rawValue).font(.headline)
+              Text(ui(group.rawValue)).font(.headline)
               Text(String(tools.count)).foregroundStyle(.secondary).font(.caption)
               Spacer()
               Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
             }.padding(.horizontal,14).frame(minHeight: 44).contentShape(Rectangle())
           }.accessibilityIdentifier("group-"+group.symbol)
           if standalone && group == .input {
-            Text("另选文件转换，当前文档不变。文件转图片导出首页。")
+            Text(ui("另选文件转换，当前文档不变。文件转图片导出首页。"))
               .font(.footnote).foregroundStyle(.secondary).padding(.horizontal,12)
           }
           LazyVGrid(columns: [GridItem(.adaptive(minimum: type.isAccessibilitySize ? 155 : 91),spacing: 4)], spacing: 6) {

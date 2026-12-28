@@ -6,7 +6,10 @@ struct MobileLab: App {
   init() {
     setenv("TESSDATA_PREFIX", Bundle.main.bundleURL.appendingPathComponent("tessdata").path, 1)
   }
-  var body: some Scene { WindowGroup { ThemedReader() } }
+  @AppStorage("interfaceEnglish") var english=false
+  var body: some Scene {
+    WindowGroup { ThemedReader().environment(\.locale,Locale(identifier:english ? "en" : "zh-Hans")).id(english) }
+  }
 }
 
 struct Share: UIViewControllerRepresentable {
@@ -36,6 +39,8 @@ struct Reader: View {
   @State private var outputID: UUID?
   @State private var panel = ""
   @State private var error = ""
+  @State private var cacheLabel = ""
+  @State private var showingCache = false
   @State private var value = ""
   @State private var password = ""
   @State private var code = ""
@@ -51,7 +56,7 @@ struct Reader: View {
   @State private var typingSource = ""
   @State private var quick = ""
   @State private var editMode = false
-  @State private var editHint = "点按页面中的文字或图片"
+  @State private var editHint = ui("点按页面中的文字或图片")
   @State private var auxiliary: Tool?
   @State private var auxiliaryURL: URL?
   @State private var warnings = ""
@@ -236,7 +241,7 @@ struct Reader: View {
         let scoped = resolved?.startAccessingSecurityScopedResource() ?? false
         defer { if scoped { resolved?.stopAccessingSecurityScopedResource() } }
         if recent != nil, let file = resolved, !FileManager.default.isReadableFile(atPath: file.path) {
-          throw Problem("文件已移动或访问权限已过期，请重新选择文件。")
+          throw Problem(ui("文件已移动或访问权限已过期，请重新选择文件。"))
         }
         var data = try request(requestBody)
         if input["op"] as? String == "open", RecentFiles.enabled, let file = resolved {
@@ -271,7 +276,7 @@ struct Reader: View {
             panel = "打开密码"
           } else if problem.localizedDescription != "CANCELLED" {
             error = problem.localizedDescription.contains("FUZZY_QUERY_TOO_LONG")
-              ? "模糊查找最多支持 63 个字符" : problem.localizedDescription
+              ? ui("模糊查找最多支持 63 个字符") : problem.localizedDescription
           }
         }
       }
@@ -317,7 +322,7 @@ struct Reader: View {
         case .failure(let issue):
           if issue.localizedDescription == "Busy" { return }
           if issue.localizedDescription.contains("COLLAB_CONFLICT") {
-            error = "请在协作面板查看待确认修改，核对最新文档后再提交。"
+            error = ui("请在协作面板查看待确认修改，核对最新文档后再提交。")
             syncFailures = 0
             return
           }
@@ -347,7 +352,7 @@ struct Reader: View {
     call(["op":"recover","key":key,"password":password]) { data in
       adopt(data)
       dirty = true
-      title = "已恢复." + (data["format"] as? String ?? "pdf")
+      title = ui("已恢复.") + (data["format"] as? String ?? "pdf")
       password = ""
       recoveryKey = ""
     }
@@ -399,14 +404,14 @@ struct Reader: View {
     call(next(doc, "render", ["page": target])) { result in
       guard let path = result["path"] as? String, let nextImage = UIImage(contentsOfFile: path)
       else {
-        error = "无法读取此页"
+        error = ui("无法读取此页")
         return
       }
       page = target
       picture = nextImage
     }
   }
-  func list(_ n: Int) {
+  func list(_ n: Int, advance: Bool = false) {
     run("list", ["offset": n, "query": query, "part": part]) { result in
       doc["total"] = result["total"]
       if n > 0 && (result["total"] as? Int ?? 0) <= n {
@@ -415,6 +420,7 @@ struct Reader: View {
       }
       rows = result["items"] as? [Payload] ?? []
       offset = n
+      if advance, let row=rows.first(where: { $0["editable"] as? Bool == true }) { editItem(row) }
     }
   }
   var isSheet: Bool { doc["format"] as? String == "xlsx" }
@@ -422,6 +428,22 @@ struct Reader: View {
   var parts: [String] { doc["parts"] as? [String] ?? [] }
   var labels: [String: String] { doc["labels"] as? [String: String] ?? [:] }
   var scope: String { part.isEmpty && parts.count == 1 ? parts[0] : part }
+  func groupSize(_ i: Int) -> Int {
+    guard isWord,query.isEmpty,rows.indices.contains(i) else {return 1}
+    let size = min(rows.count-i, rows[i]["flow"] as? Int ?? 1)
+    let lines = rows[i..<(i+size)].compactMap { $0["text"] as? String }
+    guard lines.count == size, lines.allSatisfy({ $0.rangeOfCharacter(from: .newlines) == nil && !$0.contains("\t") }),
+          lines.joined(separator:"\n").utf8.count<32768 else { return 1 }
+    return size
+  }
+  func editTogether(_ i:Int) {
+    let count=groupSize(i)
+    guard count>1 else {return}
+    editItem(rows[i])
+    editingKind="paragraph_flow"
+    item["count"]=count
+    value=rows[i..<(i+count)].compactMap { $0["text"] as? String }.joined(separator:"\n")
+  }
   func editItem(_ row: Payload) {
     item = row
     value = row["text"] as? String ?? ""
@@ -455,7 +477,7 @@ struct Reader: View {
   func pickObject(_ x: CGFloat, _ y: CGFloat) {
     run("pick_object",["x":Double(x),"y":Double(y)]) { result in
       guard let row = result["item"] as? Payload else {
-        editHint = "未选中，请点按文字或使用对象列表"
+        editHint = ui("未选中，请点按文字或使用对象列表")
         return
       }
       if row["kind"] as? String == "text" {
@@ -474,19 +496,19 @@ struct Reader: View {
       if !guest && !hosting { Text(editHint).font(.caption).foregroundStyle(.secondary) }
       HStack(spacing: 16) {
         if !guest && !hosting {
-          Button("对象列表",systemImage:"list.bullet") {
+          Button(ui("对象列表"),systemImage:"list.bullet") {
             run("objects") { result in
               objects = result["items"] as? [Payload] ?? []
               panel = "编辑文字与图片"
             }
           }.labelStyle(.iconOnly)
         }
-        Button("批注") { value = ""; quick = "note" }
-        if !guest { Button("高亮") { value = search; quick = "highlight" } }
+        Button(ui("批注")) { value = ""; quick = "note" }
+        if !guest { Button(ui("高亮")) { value = search; quick = "highlight" } }
         if !guest && !hosting {
-          Button("撤销",systemImage:"arrow.uturn.backward") { run("undo",[:],updated) }
+          Button(ui("撤销"),systemImage:"arrow.uturn.backward") { run("undo",[:],updated) }
             .disabled(doc["canUndo"] as? Bool != true).labelStyle(.iconOnly)
-          Button("重做",systemImage:"arrow.uturn.forward") { run("redo",[:],updated) }
+          Button(ui("重做"),systemImage:"arrow.uturn.forward") { run("redo",[:],updated) }
             .disabled(doc["canRedo"] as? Bool != true).labelStyle(.iconOnly)
         }
       }.frame(minHeight:44)
@@ -497,16 +519,19 @@ struct Reader: View {
     let office = quick == "office"
     let pdfText = quick == "editObject"
     let highlight = quick == "highlight"
-    let hint = pdfText ? "单行文字" : office ? (isSheet ? address : "编辑内容") : (highlight ? "高亮本页匹配文字" : "输入批注")
+    let flow=office && editingKind=="paragraph_flow"
+    let count=flow ? item["count"] as? Int ?? 1 : 1
+    let hint = flow ? ui("连续编辑，每段一行") : pdfText ? ui("单行文字") : office ? (isSheet ? address : ui("编辑内容")) : (highlight ? ui("高亮本页匹配文字") : ui("输入批注"))
     let id = (office || pdfText) ? (item["id"] as? Int ?? -1) : -1
-    let location = "\(quick):\(page):\(id):" + (office ? (item["part"] as? String ?? scope) + ":" + address : "")
+    let location = (flow ? "flow-\(count):" : "") + "\(quick):\(page):\(id):" + (office ? (item["part"] as? String ?? scope) + ":" + address : "")
     let source = typingSource.isEmpty && title.hasPrefix("扫描") ? (doc["documentId"] as? String ?? "") : typingSource
     let args: Payload = (guest || hosting || highlight || source.isEmpty) ? [:] :
       ["source":source,"session":doc["documentId"] ?? "","location":location,"original":value,"revision":doc["revision"] ?? 0]
-    let after = rows.firstIndex { $0["id"] as? Int == id }.map { $0+1 } ?? rows.count
+    let after = rows.firstIndex { $0["id"] as? Int == id }.map { $0+count } ?? rows.count
+    let moreRows = office && offset+rows.count < (doc["total"] as? Int ?? 0)
     let following = office ? rows.dropFirst(after).first { $0["editable"] as? Bool == true } : nil
-    return QuickInput(label:hint, initial:value, singleLine:pdfText,fields:args,canAdvance:following != nil,
-      more: (office || pdfText) ? { draftText in
+    return QuickInput(label:hint, initial:value, singleLine:pdfText,fields:args,canAdvance:following != nil || moreRows,
+      more: ((office && !flow) || pdfText) ? { draftText in
         value = draftText
         if office && isSheet && draftText.hasPrefix("=") { editingKind = "formula" }
         if pdfText {
@@ -524,13 +549,17 @@ struct Reader: View {
           quick = ""
           value = ""
           if advance, let following { editItem(following) }
+          else if advance && moreRows { list(offset+80,advance:true) }
           return
         }
         var fields: Payload = [highlight ? "query":"text": draft]
         if office {
           fields["id"] = item["id"]
           fields["kind"] = isSheet ? "auto" : editingKind
-          fields["style"] = ["address":address,"part":item["part"] as? String ?? scope]
+          if flow && draft.components(separatedBy:"\n").count != count {
+            error=ui("每个段落请保留一行");return
+          }
+          fields["style"] = ["count":count, "address":address,"part":item["part"] as? String ?? scope]
         }
         if pdfText {
           fields["id"] = item["id"]
@@ -543,6 +572,7 @@ struct Reader: View {
           updated(data)
           if advance, let target = following?["id"] as? Int,
              let next = rows.first(where:{ $0["id"] as? Int == target }) { editItem(next) }
+          else if advance && moreRows && following == nil { list(offset+80,advance:true) }
         }
       }).id(location)
   }
@@ -551,17 +581,17 @@ struct Reader: View {
     VStack(spacing: 0) {
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-        TextField(isSheet ? "内容、@A1 或 @A1:C8" : "在文档中查找", text: $query)
+        TextField(isSheet ? ui("内容、@A1 或 @A1:C8") : ui("在文档中查找"), text: $query)
           .submitLabel(.search).onSubmit { list(0) }
         if !query.isEmpty {
-          Button("清空", systemImage: "xmark.circle.fill") {
+          Button(ui("清空"), systemImage: "xmark.circle.fill") {
             query = ""
             list(0)
           }.labelStyle(.iconOnly)
         }
         if !isWord {
           Menu {
-            Button("全部") {
+            Button(ui("全部")) {
               part = ""
               list(0)
             }
@@ -573,7 +603,7 @@ struct Reader: View {
             }
           } label: {
             Label(
-              part.isEmpty ? (isSheet ? "工作表" : "幻灯片") : labels[part] ?? part,
+              part.isEmpty ? (isSheet ? ui("工作表") : ui("幻灯片")) : labels[part] ?? part,
               systemImage: "chevron.down"
             ).lineLimit(1)
           }
@@ -591,7 +621,7 @@ struct Reader: View {
         ScrollViewReader { proxy in
           List {
             if rows.isEmpty {
-              ContentUnavailableView("暂无内容", systemImage: "doc.text.magnifyingglass")
+              ContentUnavailableView(ui("暂无内容"), systemImage: "doc.text.magnifyingglass")
             }
             ForEach(rows.indices, id: \.self) { i in
               let row = rows[i]
@@ -610,7 +640,7 @@ struct Reader: View {
                   }
                   Text(
                     (row["text"] as? String ?? "").isEmpty
-                      ? "点按输入正文" : (row["text"] as? String ?? "")
+                      ? ui("点按输入正文") : (row["text"] as? String ?? "")
                   ).foregroundStyle(.primary).lineSpacing(4)
                     .frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(
                       .leading)
@@ -618,22 +648,31 @@ struct Reader: View {
                     .font(.caption).foregroundStyle(.tertiary)
                 }.padding(.vertical, 6).contentShape(Rectangle())
               }.buttonStyle(.plain).disabled(row["editable"] as? Bool != true).id(i)
+                .swipeActions {
+                  if groupSize(i)>1 {
+                    Button(ui("连续编辑"),systemImage:"text.alignleft"){editTogether(i)}.tint(.blue)
+                  }
+                }
+              if i == 0 && groupSize(i)>1 {
+                Button(ui("连续编辑，每段一行"),systemImage:"text.alignleft"){editTogether(i)}
+                  .accessibilityIdentifier("word-flow")
+              }
             }
           }.listStyle(.plain).onChange(of: offset) { proxy.scrollTo(0, anchor: .top) }
         }
       }
       let count = doc["total"] as? Int ?? 0
       HStack {
-        Button("上一组", systemImage: "chevron.left") { list(offset - 80) }.disabled(offset == 0)
+        Button(ui("上一组"), systemImage: "chevron.left") { list(offset - 80) }.disabled(offset == 0)
         Text("\(rows.isEmpty ? 0 : offset+1)–\(offset+rows.count) / \(count)").font(
           .footnote.monospacedDigit())
-        Button("下一组", systemImage: "chevron.right") { list(offset + 80) }.disabled(
+        Button(ui("下一组"), systemImage: "chevron.right") { list(offset + 80) }.disabled(
           offset + rows.count >= count)
         Spacer()
         if isSheet {
-          Button("新增单元格", systemImage: "plus.square") {
+          Button(ui("新增单元格"), systemImage: "plus.square") {
             if scope.isEmpty {
-              error = "请先选择一个工作表"
+              error = ui("请先选择一个工作表")
             } else {
               editItem(["id": 100000, "part": scope])
             }
@@ -642,12 +681,12 @@ struct Reader: View {
       }.labelStyle(.iconOnly).padding(.horizontal).frame(minHeight: 44)
       Divider()
       HStack(spacing: 24) {
-        Button("撤销", systemImage: "arrow.uturn.backward") { run("undo", [:], updated) }.disabled(
+        Button(ui("撤销"), systemImage: "arrow.uturn.backward") { run("undo", [:], updated) }.disabled(
           doc["canUndo"] as? Bool != true)
-        Button("重做", systemImage: "arrow.uturn.forward") { run("redo", [:], updated) }.disabled(
+        Button(ui("重做"), systemImage: "arrow.uturn.forward") { run("redo", [:], updated) }.disabled(
           doc["canRedo"] as? Bool != true)
         Spacer()
-        Button("导出 PDF") { run("office_pdf", [:], publish) }.buttonStyle(.borderedProminent)
+        Button(ui("导出 PDF")) { run("office_pdf", [:], publish) }.buttonStyle(.borderedProminent)
       }.labelStyle(.iconOnly).padding(.horizontal).padding(.vertical, 8)
     }
   }
@@ -660,12 +699,40 @@ struct Reader: View {
     let parameters: Payload = ["page": start, "query": query, "backward": backward, "fuzzy": mode]
     call(next(doc, "find", parameters)) { answer in
       guard let target = answer["page"] as? Int else {
-        error = "未找到匹配文字"
+        error = ui("未找到匹配文字")
         return
       }
       lastMatch = (query, mode, target, answer["match"] as? String ?? "")
       panel = ""
       turn(target - page)
+    }
+  }
+  func printCurrent(){
+    run("print") { result in
+      let finish = {
+        let id=result["printId"] as? String ?? ""
+        DispatchQueue.global(qos:.utility).async { _ = try? request(["op":"finishPrint","printId":id]) }
+      }
+      guard let path=result["path"] as? String,
+            UIPrintInteractionController.isPrintingAvailable,
+            UIPrintInteractionController.canPrint(URL(fileURLWithPath:path)) else {
+        finish();error=ui("无法打印此文件，请检查打印服务或先解锁文件");return
+      }
+      let controller=UIPrintInteractionController.shared
+      let info=UIPrintInfo(dictionary:nil)
+      info.jobName=title
+      info.outputType = .general
+      controller.printInfo=info
+      controller.printingItem=URL(fileURLWithPath:path)
+      let completion:UIPrintInteractionController.CompletionHandler = { _,_,problem in
+        finish();if problem != nil {error=ui("无法完成打印")}
+      }
+      if UIDevice.current.userInterfaceIdiom == .pad,
+         let scene=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).first(where:{$0.activationState == .foregroundActive}),
+         let view=scene.keyWindow?.rootViewController?.view {
+        let anchor=CGRect(x:view.bounds.maxX-72,y:view.safeAreaInsets.top+4,width:40,height:40)
+        controller.present(from:anchor,in:view,animated:true,completionHandler:completion)
+      } else {controller.present(animated:true,completionHandler:completion)}
     }
   }
   func publish(_ data: Payload) {
@@ -679,9 +746,9 @@ struct Reader: View {
     let stem = String((sourceName as NSString).deletingPathExtension.prefix(48))
     let label = Tool.levels.first(where: { $0.0 == data["compression"] as? String })?.1
     let suffix =
-      label.map { "-压缩-" + $0 }
+      label.map { ui("-压缩-") + $0 }
       ?? (staged.pathExtension.lowercased() == (sourceName as NSString).pathExtension.lowercased()
-        ? "-副本" : "")
+        ? ui("-副本") : "")
     let name = stem + suffix + "." + staged.pathExtension
     let destination = staged.deletingLastPathComponent().appendingPathComponent(name)
     if !stem.isEmpty && !stem.contains("/")
@@ -695,7 +762,7 @@ struct Reader: View {
     outputID = nil
     if RecentFiles.enabled, let file = share {
       let row = ProcessedFile(id: UUID(), source: sourceName,
-        operation: data["operation"] as? String ?? "导出副本", output: file.lastPathComponent, date: Date())
+        operation: data["operation"] as? String ?? ui("导出副本"), output: file.lastPathComponent, date: Date())
       outputID = row.id
       Task { try? await RecentFiles.shared.record(row) }
     }
@@ -722,7 +789,7 @@ struct Reader: View {
               queued = nil
               call(["op": "create", "format": type]) { data in
                 adopt(data)
-                title = type == "docx" ? "新建文档.docx" : "新建表格.xlsx"
+                title = type == "docx" ? ui("新建文档.docx") : ui("新建表格.xlsx")
                 dirty = true
                 if type == "docx", let first = rows.first { editItem(first) }
               }
@@ -737,9 +804,9 @@ struct Reader: View {
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
           if quick.isEmpty {
             HStack(spacing: 6) {
-              Button("多选页面",systemImage:"square.stack.3d.up") { batch = true }
+              Button(ui("多选页面"),systemImage:"square.stack.3d.up") { batch = true }
                 .frame(width:44,height:44).accessibilityIdentifier("batch-pages")
-              Button("上一页", systemImage: "chevron.left") { turn(-1) }.disabled(page == 0).frame(
+              Button(ui("上一页"), systemImage: "chevron.left") { turn(-1) }.disabled(page == 0).frame(
                 width: 50, height: 44)
               Button {
                 jump = String(page + 1)
@@ -748,7 +815,7 @@ struct Reader: View {
                 Text("\(page+1) / \(pages)").font(.subheadline.weight(.medium)).monospacedDigit()
                   .frame(minWidth: 72, minHeight: 44)
               }.foregroundStyle(.primary)
-              Button("下一页", systemImage: "chevron.right") { turn(1) }.disabled(page + 1 == pages)
+              Button(ui("下一页"), systemImage: "chevron.right") { turn(1) }.disabled(page + 1 == pages)
                 .frame(width: 50, height: 44)
             }.labelStyle(.iconOnly)
             if editMode { editStrip }
@@ -763,19 +830,19 @@ struct Reader: View {
             }
             Divider()
             HStack(spacing: 0) {
-              ActionButton(title: "查找", symbol: "magnifyingglass") {
+              ActionButton(title: ui("查找"), symbol: "magnifyingglass") {
                 run("text") {
                   extracted = $0["text"] as? String ?? ""
                   panel = "本页文字"
                 }
               }
-              ActionButton(title: editMode ? "完成" : "编辑", symbol: editMode ? "checkmark" : "pencil.tip") {
-                editHint = "点按页面中的文字或图片"
+              ActionButton(title: editMode ? ui("完成") : ui("编辑"), symbol: editMode ? "checkmark" : "pencil.tip") {
+                editHint = ui("点按页面中的文字或图片")
                 selected = nil
                 withAnimation(reduceMotion ? nil : .easeOut(duration:0.14)) { editMode.toggle() }
               }.accessibilityIdentifier("edit-mode")
-              ActionButton(title: "协作", symbol: "person.2") { panel = "协作" }
-              ActionButton(title: "全部工具", symbol: "square.grid.2x2.fill") { choosing = true }
+              ActionButton(title: ui("协作"), symbol: "person.2") { panel = "协作" }
+              ActionButton(title: ui("全部工具"), symbol: "square.grid.2x2.fill") { choosing = true }
                 .accessibilityIdentifier("reader-tools").foregroundStyle(Color.accentColor)
             }.padding(.horizontal, 8).padding(.top, 4)
           }
@@ -787,7 +854,21 @@ struct Reader: View {
       .transition(.opacity)
 
       .toolbar(doc.isEmpty ? .hidden : .visible, for: .navigationBar)
-      .navigationTitle(doc.isEmpty ? "" : ((guest || hosting) && syncFailures > 0 ? "连接中断 · 自动重试" : title))
+      .toolbarTitleMenu {
+        if !doc.isEmpty {
+          Button(ui("预览和识别缓存"),systemImage:"internaldrive") {
+            run("storage") { result in
+              cacheLabel=ByteCountFormatter.string(fromByteCount:(result["cacheBytes"] as? NSNumber)?.int64Value ?? 0,countStyle:.file)
+              showingCache=true
+            }
+          }
+        }
+      }
+      .alert(ui("预览和识别缓存"),isPresented:$showingCache) {
+        Button(ui("取消"),role:.cancel){}
+        Button(ui("清理缓存")){run("storage",["clearCache":true]){_ in}}
+      } message:{Text(cacheLabel)}
+      .navigationTitle(doc.isEmpty ? "" : ((guest || hosting) && syncFailures > 0 ? ui("连接中断 · 自动重试") : title))
       .task(id: (guest || hosting) && scene == .active) {
         guard (guest || hosting) && scene == .active else { return }
         syncFailures = 0
@@ -804,17 +885,18 @@ struct Reader: View {
       .toolbar {
         if !doc.isEmpty && quick.isEmpty {
           ToolbarItem(placement: .topBarLeading) {
-            Button("主页", systemImage: "house") {
+            Button(ui("主页"), systemImage: "house") {
               if dirty || guest || hosting { closing = true } else { close() }
             }.accessibilityIdentifier("home")
-            Button("打开", systemImage: "folder") {
+            Button(ui("打开"), systemImage: "folder") {
               queued = nil
               merging = false
               if dirty || guest || hosting { replacing = true } else { picking = true }
             }
           }
           ToolbarItem(placement: .topBarTrailing) {
-            Button("导出副本", systemImage: "square.and.arrow.up") { run("save", [:], publish) }
+            Button(ui("打印"),systemImage:"printer",action:printCurrent).accessibilityIdentifier("print-document")
+            Button(ui("导出副本"), systemImage: "square.and.arrow.up") { run("save", [:], publish) }
           }
         }
       }
@@ -823,27 +905,27 @@ struct Reader: View {
       }
       .sheet(isPresented:$scanning){
         ScanStudio { result in
-          scanning=false;queued=nil;typingSource=result["documentId"] as? String ?? "";adopt(result);dirty=true;title="扫描文档.pdf"
+          scanning=false;queued=nil;typingSource=result["documentId"] as? String ?? "";adopt(result);dirty=true;title=ui("扫描文档.pdf")
         }
       }
       .sheet(isPresented: $choosing, onDismiss: {
         if auxiliary != nil { picking = true }
       }) {
         NavigationStack {
-          Toolbox(choose: choose).toolbar { Button("完成") { choosing = false } }
+          Toolbox(choose: choose).toolbar { Button(ui("完成")) { choosing = false } }
         }.presentationDetents([.large]).presentationDragIndicator(.visible)
       }
       .confirmationDialog(
-        "请先导出要保留的副本，返回主页会关闭当前工作区", isPresented: $closing, titleVisibility: .visible
+        ui("请先导出要保留的副本，返回主页会关闭当前工作区"), isPresented: $closing, titleVisibility: .visible
       ) {
-        Button("导出副本") { run("save", [:], publish) }
-        Button("放弃并关闭", role: .destructive) { close() }
-        Button("取消", role: .cancel) {}
+        Button(ui("导出副本")) { run("save", [:], publish) }
+        Button(ui("放弃并关闭"), role: .destructive) { close() }
+        Button(ui("取消"), role: .cancel) {}
       }
       .confirmationDialog(
-        "当前工作区会关闭，请先导出需要保留的副本", isPresented: $replacing, titleVisibility: .visible
+        ui("当前工作区会关闭，请先导出需要保留的副本"), isPresented: $replacing, titleVisibility: .visible
       ) {
-        Button("放弃工作区并打开", role: .destructive) { picking = true }
+        Button(ui("放弃工作区并打开"), role: .destructive) { picking = true }
       }
       .fileImporter(
         isPresented: $picking,
@@ -910,28 +992,28 @@ struct Reader: View {
           Form { controls }.environment(
             \.editMode, .constant(panel == "整理页面" ? .active : .inactive)
           )
-          .navigationTitle(panel).navigationBarTitleDisplayMode(.inline)
+          .navigationTitle(ui(panel)).navigationBarTitleDisplayMode(.inline)
           .toolbar {
-            Button("完成") {
+            Button(ui("完成")) {
               if panel == "打开密码" { auxiliary = nil; auxiliaryURL = nil }
               panel = ""
               password = ""
             }
           }
           .disabled(!busy.isEmpty).overlay { progress }
-          .alert("无法完成", isPresented: .constant(!error.isEmpty)) {
-            Button("好") { error = "" }
+          .alert(ui("无法完成"), isPresented: .constant(!error.isEmpty)) {
+            Button(ui("好")) { error = "" }
           } message: {
-            Text(error)
+            Text(ui(error))
           }
         }.presentationDetents(panel == "编辑文字与图片" || panel == "编辑内容" ? [.large] : [.medium, .large])
       }
     }
     .disabled(!busy.isEmpty).overlay { progress }
-    .alert("无法完成", isPresented: .constant(!error.isEmpty && panel.isEmpty)) {
-      Button("好") { error = "" }
+    .alert(ui("无法完成"), isPresented: .constant(!error.isEmpty && panel.isEmpty)) {
+      Button(ui("好")) { error = "" }
     } message: {
-      Text(error)
+      Text(ui(error))
     }
     .onAppear {
       #if targetEnvironment(simulator) && DEBUG
@@ -949,13 +1031,13 @@ struct Reader: View {
     if !busy.isEmpty {
       HStack {
         ProgressView()
-        Button("取消") { busy.withCString { bpdf_cancel($0) } }
+        Button(ui("取消")) { busy.withCString { bpdf_cancel($0) } }
       }
       .padding().background(.regularMaterial, in: .capsule)
     }
   }
   func exportButton(_ kind: String, _ options: Payload) -> some View {
-    Button("确认并导出") {
+    Button(ui("确认并导出")) {
       panel = ""
       var args = options
       args["kind"] = kind
@@ -967,22 +1049,22 @@ struct Reader: View {
       "edit", ["id": item["id"] as? Int ?? -1, "kind": kind, "style": style, "text": ""], updated)
   }
   @ViewBuilder var paragraphMenu: some View {
-    Menu("段落排版", systemImage: "text.alignleft") {
-      Button("左对齐") { paragraph("paragraph_align", ["alignment": "left"]) }
-      Button("居中") { paragraph("paragraph_align", ["alignment": "center"]) }
-      Button("右对齐") { paragraph("paragraph_align", ["alignment": "right"]) }
-      Button("两端对齐") { paragraph("paragraph_align", ["alignment": "both"]) }
+    Menu(ui("段落排版"), systemImage: "text.alignleft") {
+      Button(ui("左对齐")) { paragraph("paragraph_align", ["alignment": "left"]) }
+      Button(ui("居中")) { paragraph("paragraph_align", ["alignment": "center"]) }
+      Button(ui("右对齐")) { paragraph("paragraph_align", ["alignment": "right"]) }
+      Button(ui("两端对齐")) { paragraph("paragraph_align", ["alignment": "both"]) }
       Divider()
-      Button("项目符号") { paragraph("paragraph_list", ["list": "bullet"]) }
-      Button("编号列表") { paragraph("paragraph_list", ["list": "decimal"]) }
-      Button("移除列表") { paragraph("paragraph_list", ["list": "none"]) }
-      Button("删除整个段落", role: .destructive) { paragraphDelete = true }
+      Button(ui("项目符号")) { paragraph("paragraph_list", ["list": "bullet"]) }
+      Button(ui("编号列表")) { paragraph("paragraph_list", ["list": "decimal"]) }
+      Button(ui("移除列表")) { paragraph("paragraph_list", ["list": "none"]) }
+      Button(ui("删除整个段落"), role: .destructive) { paragraphDelete = true }
     }.disabled(
       value != item["text"] as? String || pointSize != 0 || !color.isEmpty
         || styles.values.contains(where: { $0 != 0 })
     )
-    .confirmationDialog("删除该段落及其中的对象？", isPresented: $paragraphDelete) {
-      Button("删除整个段落", role: .destructive) { paragraph("paragraph_delete") }
+    .confirmationDialog(ui("删除该段落及其中的对象？"), isPresented: $paragraphDelete) {
+      Button(ui("删除整个段落"), role: .destructive) { paragraph("paragraph_delete") }
     }
   }
   @ViewBuilder var cellTools: some View {
@@ -991,7 +1073,7 @@ struct Reader: View {
     let col = String(label.prefix(while: { $0.isLetter }))
     let row = Int(label.dropFirst(col.count)) ?? 0
     if !col.isEmpty && row > 1 {
-      Menu("上方单元格统计", systemImage: "sum") {
+      Menu(ui("上方单元格统计"), systemImage: "sum") {
         ForEach(["SUM", "AVERAGE", "COUNT", "MAX", "MIN"], id: \.self) { op in
           Button(op) {
             editingKind = "formula"
@@ -1001,26 +1083,26 @@ struct Reader: View {
       }
     }
     if item["id"] as? Int != 100000 {
-      Picker("数字格式", selection: $format) {
-        Text("保留").tag("")
-        Text("常规").tag("general")
-        Text("两位小数").tag("decimal")
-        Text("千分位").tag("thousands")
-        Text("百分比").tag("percent")
-        Text("日期").tag("date")
+      Picker(ui("数字格式"), selection: $format) {
+        Text(ui("保留")).tag("")
+        Text(ui("常规")).tag("general")
+        Text(ui("两位小数")).tag("decimal")
+        Text(ui("千分位")).tag("thousands")
+        Text(ui("百分比")).tag("percent")
+        Text(ui("日期")).tag("date")
       }
-      Picker("单元格底色", selection: $fill) {
-        Text("保留").tag("")
-        Text("浅黄").tag("#FFF2CC")
-        Text("浅蓝").tag("#DBEAFE")
-        Text("浅绿").tag("#DCFCE7")
+      Picker(ui("单元格底色"), selection: $fill) {
+        Text(ui("保留")).tag("")
+        Text(ui("浅黄")).tag("#FFF2CC")
+        Text(ui("浅蓝")).tag("#DBEAFE")
+        Text(ui("浅绿")).tag("#DCFCE7")
       }
     }
   }
   @ViewBuilder var controls: some View {
     switch panel {
     case "恢复自动保存":
-      if recoveries.isEmpty { Text("没有待恢复的本机副本") }
+      if recoveries.isEmpty { Text(ui("没有待恢复的本机副本")) }
       ForEach(recoveries.indices, id: \.self) { i in
         let entry = recoveries[i]
         let key = entry["key"] as? String ?? ""
@@ -1029,7 +1111,7 @@ struct Reader: View {
           Label((key as NSString).pathExtension.uppercased() + " · " + time.formatted(),
             systemImage: "doc.badge.clock")
         }
-        Button(removing == key ? "确认永久删除" : "删除副本", role: .destructive) {
+        Button(removing == key ? ui("确认永久删除") : ui("删除副本"), role: .destructive) {
           if removing == key {
             call(["op":"forgetRecovery","key":key]) { _ in removing = ""; listRecoveries() }
           } else { removing = key }
@@ -1043,73 +1125,73 @@ struct Reader: View {
       }
     case "跳转到页面":
       TextField("1 – \(pages)", text: $jump).keyboardType(.numberPad)
-      Button("前往") {
+      Button(ui("前往")) {
         if let target = Int(jump) {
           panel = ""
           turn(target - 1 - page)
         }
       }.disabled(!(1...max(1, pages)).contains(Int(jump) ?? 0))
     case "整理页面":
-      Menu("快速导出") {
-        Button("仅奇数页") { panel = ""; run("export", ["kind":"odd"], publish) }
-        Button("仅偶数页") { panel = ""; run("export", ["kind":"even"], publish) }.disabled(pages < 2)
-        Button("交错合并正面与逆序背面") { panel = ""; run("export", ["kind":"duplex"], publish) }
+      Menu(ui("快速导出")) {
+        Button(ui("仅奇数页")) { panel = ""; run("export", ["kind":"odd"], publish) }
+        Button(ui("仅偶数页")) { panel = ""; run("export", ["kind":"even"], publish) }.disabled(pages < 2)
+        Button(ui("交错合并正面与逆序背面")) { panel = ""; run("export", ["kind":"duplex"], publish) }
       }
-      Button("全部倒序") { order.reverse() }
-      ForEach(order, id: \.self) { number in Text("原第 \(number) 页") }.onMove { from, to in
+      Button(ui("全部倒序")) { order.reverse() }
+      ForEach(order, id: \.self) { number in Text((inEnglish ? "Original page \(number)" : "原第 \(number) 页")) }.onMove { from, to in
         order.move(fromOffsets: from, toOffset: to)
       }
       exportButton("reorder", ["order": order])
     case "旋转页面":
-      Picker("顺时针", selection: $angle) { ForEach([90, 180, 270], id: \.self) { Text("\($0)°") } }
+      Picker(ui("顺时针"), selection: $angle) { ForEach([90, 180, 270], id: \.self) { Text("\($0)°") } }
         .pickerStyle(.segmented)
       exportButton("rotate", ["angle": angle])
     case "裁剪页面":
-      Stepper("四边各裁剪 \(inset) pt", value: $inset, in: 1...144)
+      Stepper((inEnglish ? "Crop per edge \(inset) pt" : "四边各裁剪 \(inset) pt"), value: $inset, in: 1...144)
       exportButton("crop", ["inset": inset])
     case "纸张尺寸":
-      Picker("尺寸", selection: $sheetSize) {
+      Picker(ui("尺寸"), selection: $sheetSize) {
         ForEach(["A4", "A5", "Letter"], id: \.self) { Text($0) }
       }.pickerStyle(.segmented)
       exportButton("resize", ["size": sheetSize])
     case "添加水印":
-      TextField("水印文字", text: $watermark)
-      Text("不透明度 \(Int(opacity*100))%")
+      TextField(ui("水印文字"), text: $watermark)
+      Text((inEnglish ? "Opacity \(Int(opacity*100))%" : "不透明度 \(Int(opacity*100))%"))
       Slider(value: $opacity, in: 0.1...0.8, step: 0.05)
       exportButton("watermark", ["text": watermark, "opacity": opacity]).disabled(
         watermark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || watermark.count > 48)
     case "移除水印":
       if marks.isEmpty {
-        Text("没有找到可单独移除的水印。与扫描图合并的内容会保留。")
+        Text(ui("没有找到可单独移除的水印。与扫描图合并的内容会保留。"))
       } else {
-        Text("将移除 \(marks.count) 个独立水印，请核对影响范围。")
-        Text("页码 " + Set(marks).sorted().map(String.init).joined(separator: "、"))
+        Text((inEnglish ? "Review \(marks.count) watermarks before removal." : "将移除 \(marks.count) 个独立水印，请核对影响范围。"))
+        Text(ui("页码 ") + Set(marks).sorted().map(String.init).joined(separator: "、"))
         exportButton("remove_watermark", ["confirmed": marks])
       }
     case "协作":
       if guest || hosting {
         if hosting {
-          Text("邀请链接仅分享给信任的成员")
-          ShareLink(item: code) { Label("分享邀请", systemImage: "square.and.arrow.up") }
+          Text(ui("邀请链接仅分享给信任的成员"))
+          ShareLink(item: code) { Label(ui("分享邀请"), systemImage: "square.and.arrow.up") }
         }
         if guest {
-          Text("待确认操作加密保存在本机。使用同一邀请重新加入时会重试，冲突需手动核对。")
+          Text(ui("待确认操作加密保存在本机。使用同一邀请重新加入时会重试，冲突需手动核对。"))
             .font(.footnote).foregroundStyle(.secondary)
-          Button("查看待确认修改") {
+          Button(ui("查看待确认修改")) {
             run("draft") { data in
               let status: String
               switch data["status"] as? String {
-              case "pending": status = "等待主持端确认。重新连接后会用原操作编号重试。"
-              case "conflict": status = "请先核对并保存草稿内容，再提交新修改。"
-              case "cleanup": status = "修改已确认，请检查本机存储空间以便清理草稿。"
-              default: status = "没有待确认的修改"
+              case "pending": status = ui("等待主持端确认。重新连接后会用原操作编号重试。")
+              case "conflict": status = ui("请先核对并保存草稿内容，再提交新修改。")
+              case "cleanup": status = ui("修改已确认，请检查本机存储空间以便清理草稿。")
+              default: status = ui("没有待确认的修改")
               }
               roomDraft = status + ((data["text"] as? String).map { "\n\n" + $0 } ?? "")
             }
           }
           if let roomDraft { Text(roomDraft).textSelection(.enabled) }
         }
-        Button("同步修订") {
+        Button(ui("同步修订")) {
           run(guest ? "sync" : "info") { data in
             syncFailures = 0
             if (data["revision"] as? Int ?? 0) > (doc["revision"] as? Int ?? 0) { dirty = true }
@@ -1117,7 +1199,7 @@ struct Reader: View {
             display(data)
           }
         }
-        Button("结束协作", role: .destructive) {
+        Button(ui("结束协作"), role: .destructive) {
           run("leave") { data in
             code = ""
             panel = ""
@@ -1125,20 +1207,20 @@ struct Reader: View {
           }
         }
       } else if pages > 0 {
-        TextField("本机局域网 IP", text: $ip).keyboardType(.numbersAndPunctuation)
-        Button("主持协作") {
+        TextField(ui("本机局域网 IP"), text: $ip).keyboardType(.numbersAndPunctuation)
+        Button(ui("主持协作")) {
           run("host", ["ip": ip]) { data in
             code = data["code"] as? String ?? ""
             doc["hosting"] = true
           }
         }
       } else {
-        TextField("粘贴邀请", text: $code, axis: .vertical).textInputAutocapitalization(.never)
+        TextField(ui("粘贴邀请"), text: $code, axis: .vertical).textInputAutocapitalization(.never)
           .autocorrectionDisabled()
-        Button("加入") { call(["op": "join", "code": code], then: adopt) }
+        Button(ui("加入")) { call(["op": "join", "code": code], then: adopt) }
       }
     case "本页表单":
-      if fields.isEmpty { Text("本页没有可填写的文本字段") }
+      if fields.isEmpty { Text(ui("本页没有可填写的文本字段")) }
       ForEach(fields.indices, id: \.self) { index in
         let f = fields[index]
         Button((f["label"] as? String ?? "") + " · " + (f["value"] as? String ?? "")) {
@@ -1148,8 +1230,8 @@ struct Reader: View {
         }
       }
     case "填写字段":
-      TextField("字段值", text: $fieldValue)
-      Button("应用") {
+      TextField(ui("字段值"), text: $fieldValue)
+      Button(ui("应用")) {
         run("widget", ["widget": item["id"] ?? -1, "value": fieldValue]) { data in
           panel = ""
           dirty = true
@@ -1158,8 +1240,8 @@ struct Reader: View {
         }
       }
     case "打开密码", "加密副本":
-      SecureField("密码", text: $password)
-      Button("确认") {
+      SecureField(ui("密码"), text: $password)
+      Button(ui("确认")) {
         if panel == "打开密码", let auxiliary, let auxiliaryURL {
           panel = ""
           convert(auxiliary,auxiliaryURL)
@@ -1180,32 +1262,32 @@ struct Reader: View {
         }
       }.disabled(password.isEmpty)
     case "高亮本页文字":
-      Section("输入要标记的原文") {
-        TextField("文字或短语", text: $value).autocorrectionDisabled()
-        Button("高亮本页全部匹配文字") {
+      Section(ui("输入要标记的原文")) {
+        TextField(ui("文字或短语"), text: $value).autocorrectionDisabled()
+        Button(ui("高亮本页全部匹配文字")) {
           run("highlight", ["query": value]) { data in
             value = ""
             updated(data)
           }
         }.disabled(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
-      Text("已有高亮的区域会跳过，扫描页需先识别文字。").foregroundStyle(.secondary)
+      Text(ui("已有高亮的区域会跳过，扫描页需先识别文字。")).foregroundStyle(.secondary)
     case "本页文字":
-      Section("全文查找") {
-        Toggle("模糊查找", isOn: $fuzzy)
+      Section(ui("全文查找")) {
+        Toggle(ui("模糊查找"), isOn: $fuzzy)
         if fuzzy {
-          Text("忽略空格和连字符，允许少量错字，最多 63 个字符。").font(.footnote).foregroundStyle(.secondary)
+          Text(ui("忽略空格和连字符，允许少量错字，最多 63 个字符。")).font(.footnote).foregroundStyle(.secondary)
         }
-        TextField("查找文字", text: $search).submitLabel(.search).onSubmit {
+        TextField(ui("查找文字"), text: $search).submitLabel(.search).onSubmit {
           if !search.isEmpty { findText(false) }
         }
         HStack {
-          Button("上一个匹配页") { findText(true) }
+          Button(ui("上一个匹配页")) { findText(true) }
           Spacer()
-          Button("下一个匹配页") { findText(false) }
+          Button(ui("下一个匹配页")) { findText(false) }
         }.buttonStyle(.borderless).disabled(search.trimmingCharacters(in: .whitespaces).isEmpty)
       }
-      Section("第 \(page+1) 页") {
+      Section((inEnglish ? "Page \(page+1)" : "第 \(page+1) 页")) {
         if let hit = lastMatch, hit.page == page, hit.query == search, hit.fuzzy == fuzzy {
           Text(hit.line).foregroundStyle(Color.accentColor).textSelection(.enabled)
         }
@@ -1219,24 +1301,24 @@ struct Reader: View {
       if panel == "编辑内容" {
         if isSheet {
           if item["id"] as? Int == 100000 {
-            TextField("单元格地址，例如 D12", text: $address).textInputAutocapitalization(.characters)
+            TextField(ui("单元格地址，例如 D12"), text: $address).textInputAutocapitalization(.characters)
           }
-          Picker("类型", selection: $editingKind) {
-            Text("文字").tag("text")
-            Text("数字").tag("number")
-            Text("公式").tag("formula")
+          Picker(ui("类型"), selection: $editingKind) {
+            Text(ui("文字")).tag("text")
+            Text(ui("数字")).tag("number")
+            Text(ui("公式")).tag("formula")
           }.pickerStyle(.segmented)
         } else if isWord {
-          Picker("操作", selection: $editingKind) {
-            Text("修改文字").tag("text")
-            Text("插入段落").tag("paragraph_after")
+          Picker(ui("操作"), selection: $editingKind) {
+            Text(ui("修改文字")).tag("text")
+            Text(ui("插入段落")).tag("paragraph_after")
           }.pickerStyle(.segmented).onChange(of: editingKind) { _, _ in
             swap(&originalDraft, &value)
           }
         }
       }
       if panel == "编辑内容", let label = item["label"] as? String, !label.isEmpty {
-        Label(isSheet ? label : "文字内容", systemImage: isSheet ? "tablecells" : "textformat")
+        Label(isSheet ? label : ui("文字内容"), systemImage: isSheet ? "tablecells" : "textformat")
           .font(.subheadline.bold()).foregroundStyle(isSheet ? Color.green : Color.blue)
       }
       TextEditor(text: $value).frame(minHeight: 100)
@@ -1245,41 +1327,41 @@ struct Reader: View {
         if isSheet { cellTools }
         if isWord && editingKind == "text" { paragraphMenu }
         if !query.isEmpty && value.contains(query) && editingKind == "text" {
-          TextField("替换为", text: $replacement)
-          Button("在当前草稿内替换") { value = value.replacingOccurrences(of: query, with: replacement) }
+          TextField(ui("替换为"), text: $replacement)
+          Button(ui("在当前草稿内替换")) { value = value.replacingOccurrences(of: query, with: replacement) }
             .disabled(
               replacement.utf8.count * value.utf8.count / max(1, query.utf8.count) > 32767
                 || value.utf8.count > 32767)
         }
       }
       if panel == "编辑内容" && item["id"] as? Int != 100000 {
-        DisclosureGroup("文字格式") {
+        DisclosureGroup(ui("文字格式")) {
           ForEach(["bold", "italic", "underline"], id: \.self) { key in
             Picker(
-              ["bold": "加粗", "italic": "斜体", "underline": "下划线"][key]!,
+              ["bold": ui("加粗"), "italic": ui("斜体"), "underline": ui("下划线")][key]!,
               selection: Binding(get: { styles[key] ?? 0 }, set: { styles[key] = $0 })
             ) {
-              Text("保留").tag(0)
-              Text("开启").tag(1)
-              Text("关闭").tag(2)
+              Text(ui("保留")).tag(0)
+              Text(ui("开启")).tag(1)
+              Text(ui("关闭")).tag(2)
             }
           }
-          Picker("文字颜色", selection: $color) {
-            Text("保留").tag("")
-            Text("黑色").tag("#111827")
-            Text("蓝色").tag("#2563EB")
-            Text("红色").tag("#DC2626")
-            Text("绿色").tag("#15803D")
+          Picker(ui("文字颜色"), selection: $color) {
+            Text(ui("保留")).tag("")
+            Text(ui("黑色")).tag("#111827")
+            Text(ui("蓝色")).tag("#2563EB")
+            Text(ui("红色")).tag("#DC2626")
+            Text(ui("绿色")).tag("#15803D")
           }
-          Picker("字号", selection: $pointSize) {
-            Text("保留").tag(0)
+          Picker(ui("字号"), selection: $pointSize) {
+            Text(ui("保留")).tag(0)
             ForEach([9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 44, 48], id: \.self) { n in
               Text("\(n) pt").tag(n)
             }
           }
         }
       }
-      Button("应用") {
+      Button(ui("应用")) {
         var args: Payload = ["text": value]
         if panel == "编辑内容" {
           args["id"] = item["id"]

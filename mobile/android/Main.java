@@ -219,6 +219,7 @@ public class Main extends Activity {
     return v;
   }
   void toast(String s) {
+    s=Words.get(s);
     Toast.makeText(this, s, Toast.LENGTH_LONG).show();
   }
   void screen() {
@@ -243,7 +244,7 @@ public class Main extends Activity {
   }
   void bar(String name, String right, Runnable fn) {
     LinearLayout l = stack(true);
-    l.addView(button("‹ 返回", false, this::back));
+    l.addView(button(Words.get("‹ 返回"), false, this::back));
     gap(l, 10);
     TextView t = text(name, 17, INK, true);
     t.setSingleLine();
@@ -251,6 +252,20 @@ public class Main extends Activity {
     t.setGravity(Gravity.CENTER);
     flex(l, t);
     gap(l, 10);
+    if(doc!=null && Words.get("导出").equals(right)){
+      TextView more=button("•••",false,()->options(Words.get("更多"),
+        new String[]{Words.get("打印"),Words.get("预览和识别缓存")},i->{
+          if(i==0)op("print",r->SystemPrint.start(this,r,title));
+          else op("storage",r->new AlertDialog.Builder(this)
+            .setTitle(Words.get("预览和识别缓存"))
+            .setMessage(android.text.format.Formatter.formatFileSize(this,r.optLong("cacheBytes")))
+            .setNegativeButton(Words.get("取消"),null)
+            .setPositiveButton(Words.get("清理缓存"),(d,w)->op("storage",cleared->
+              toast(android.text.format.Formatter.formatFileSize(this,cleared.optLong("cacheBytes"))),"clearCache",true)).show());
+        }));
+      more.setContentDescription(Words.get("更多"));
+      l.addView(more);
+    }
     l.addView(button(right, false, fn));
     root.addView(l);
     gap(root, 12);
@@ -290,14 +305,14 @@ public class Main extends Activity {
           if(next.has("error")){
             if(next.optString("error").contains("COLLAB_CONFLICT")) {
               syncFailures=0;
-              toast("请在协作面板查看待确认修改，核对最新文档后再提交");
+              toast(Words.get("请在协作面板查看待确认修改，核对最新文档后再提交"));
               return;
             }
-            else if(syncFailures==0) toast("协作暂时中断，保留当前文档并自动重试");
+            else if(syncFailures==0) toast(Words.get("协作暂时中断，保留当前文档并自动重试"));
             syncFailures=Math.min(5,syncFailures+1);
             return;
           }
-          if(syncFailures>0) toast("协作已恢复");
+          if(syncFailures>0) toast(Words.get("协作已恢复"));
           syncFailures=0;
           if(active.isEmpty() && !tools && hasWindowFocus() && next.optLong("revision")>doc.optLong("revision")){
             doc=next;dirty=true;render(Math.min(page,doc.optInt("pages")-1),()->{});
@@ -315,6 +330,7 @@ public class Main extends Activity {
   }
   protected void onCreate(Bundle b) {
     super.onCreate(b);
+    Words.load(this);
     getWindow().setStatusBarColor(BG);
     getWindow().setNavigationBarColor(BG);
     frame = new FrameLayout(this);
@@ -336,8 +352,10 @@ public class Main extends Activity {
       for (int i = 0; i < a.length(); i++) {
         JSONArray t = a.getJSONArray(i);
         String id=t.getString(0);
+        String sourceTitle=t.optString(1);
+        t.put(1,Words.get(sourceTitle)).put(3,Words.get(t.optString(3)));
         catalog.put(id,t);
-        toolIndex.put(id,normalizeTool(id+"|"+t.optString(1)+"|"+t.optString(3)+"|"+t.optString(4)));
+        toolIndex.put(id,normalizeTool(id+"|"+sourceTitle+"|"+t.optString(1)+"|"+t.optString(3)+"|"+t.optString(4)));
         iconIDs.put(id,getResources().getIdentifier("tool_"+id,"drawable",getPackageName()));
       }
     } catch (Exception e) {
@@ -353,7 +371,7 @@ public class Main extends Activity {
     pending = null;
     execute(() -> send(obj("op","recoveries")), r -> {
       JSONArray rows = r.optJSONArray("entries");
-      if (rows == null || rows.length() == 0) {toast("没有待恢复的本机副本"); return;}
+      if (rows == null || rows.length() == 0) {toast(Words.get("没有待恢复的本机副本")); return;}
       String[] labels = new String[rows.length()];
       for (int i = 0; i < labels.length; i++) {
         JSONObject item = rows.optJSONObject(i);
@@ -361,14 +379,14 @@ public class Main extends Activity {
         labels[i] = key.substring(key.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT) + " · "
             + java.text.DateFormat.getDateTimeInstance().format(new Date(item.optLong("modified")*1000));
       }
-      options("恢复自动保存", labels, i -> {
+      options(Words.get("恢复自动保存"), labels, i -> {
         String key = rows.optJSONObject(i).optString("key");
         new AlertDialog.Builder(this).setTitle(labels[i])
-          .setPositiveButton("恢复",(d,w) -> recover(key,""))
-          .setNegativeButton("取消",null)
-          .setNeutralButton("删除副本",(d,w) -> new AlertDialog.Builder(this)
-            .setTitle("永久删除本机副本？").setNegativeButton("取消",null)
-            .setPositiveButton("删除",(a,b) -> execute(() -> send(obj("op","forgetRecovery","key",key)),
+          .setPositiveButton(Words.get("恢复"),(d,w) -> recover(key,""))
+          .setNegativeButton(Words.get("取消"),null)
+          .setNeutralButton(Words.get("删除副本"),(d,w) -> new AlertDialog.Builder(this)
+            .setTitle(Words.get("永久删除本机副本？")).setNegativeButton(Words.get("取消"),null)
+            .setPositiveButton(Words.get("删除"),(a,b) -> execute(() -> send(obj("op","forgetRecovery","key",key)),
               ignored -> recoveryList())).show()).show();
       });
     });
@@ -379,7 +397,7 @@ public class Main extends Activity {
     execute(() -> send(obj("op","recover","key",key,"password",password)), r -> {
       recoveryKey = "";
       typingSource=password.isEmpty()?r.optString("documentId"):"";
-      title = "已恢复." + r.optString("format");
+      title = Words.get("已恢复.") + r.optString("format");
       doc = r;
       dirty = true;
       page = offset = 0;
@@ -401,11 +419,11 @@ public class Main extends Activity {
     brand.setAutoSizeTextTypeUniformWithConfiguration(15,24,1,android.util.TypedValue.COMPLEX_UNIT_SP);
     flex(top,brand);
     TextView create =
-        button("＋", false, () -> options("新建", new String[] {"Word 文档", "Excel 表格"}, i -> {
+        button("＋", false, () -> options(Words.get("新建"), new String[] {Words.get("Word 文档"), Words.get("Excel 表格")}, i -> {
           execute(() -> send(obj("op", "create", "format", i == 0 ? "docx" : "xlsx")), r -> {
             doc = r;
             typingSource=r.optString("documentId");
-            title = i == 0 ? "新建文档.docx" : "新建表格.xlsx";
+            title = i == 0 ? Words.get("新建文档.docx") : Words.get("新建表格.xlsx");
             dirty = true;
             page = offset = 0;
             part = query = search = queued = "";
@@ -414,14 +432,14 @@ public class Main extends Activity {
               editor(doc.optJSONArray("items").optJSONObject(0));
           });
         }));
-    create.setContentDescription("新建");
+    create.setContentDescription(Words.get("新建"));
     top.addView(create);
     gap(top, 6);
-    top.addView(button("协作", false, this::collab));
+    top.addView(button(Words.get("协作"), false, this::collab));
     root.addView(top);
     gap(root, 15);
     scroll();
-    TextView findTool=button("搜索工具、格式或用途",false,()->menu("",true));
+    TextView findTool=button(Words.get("搜索工具、格式或用途"),false,()->menu("",true));
     findTool.setTextColor(MUTED);findTool.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
     findTool.setCompoundDrawablesRelativeWithIntrinsicBounds(android.R.drawable.ic_menu_search,0,0,0);
     findTool.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(MUTED));
@@ -431,11 +449,11 @@ public class Main extends Activity {
     pad(hero, 21, 23);
     heroView=hero;appearance.paintHero(hero);
     LinearLayout left = stack(false);
-    left.addView(text("打开文档", 25, Color.WHITE, true));
+    left.addView(text(Words.get("打开文档"), 25, Color.WHITE, true));
     gap(left, 5);
     left.addView(text("PDF  ·  Word  ·  Excel  ·  PPT", 13, 0xffe3ebff, false));
     gap(left, 20);
-    left.addView(text("从设备中选择   →", 15, Color.WHITE, true));
+    left.addView(text(Words.get("从设备中选择   →"), 15, Color.WHITE, true));
     flex(hero, left);
     View paper = new View(this) {
       protected void onDraw(Canvas c) {
@@ -463,14 +481,14 @@ public class Main extends Activity {
     click(hero, () -> pick("", false));
     body.addView(hero);
     gap(body,10);
-    body.addView(button("智能扫描    ·    拍摄或导入照片",false,()->{scanner=new ScanStudio(this);scanner.show();}));
+    body.addView(button(Words.get("智能扫描    ·    拍摄或导入照片"),false,()->{scanner=new ScanStudio(this);scanner.show();}));
     gap(body, 23);
     LinearLayout extras=stack(true);
-    flex(extras,button("恢复自动保存",false,this::recoveryList));
-    gap(extras,8);flex(extras,button("个性化主题",false,appearance::picker));
+    flex(extras,button(Words.get("恢复自动保存"),false,this::recoveryList));
+    gap(extras,8);flex(extras,button(Words.get("个性化主题"),false,appearance::picker));
     body.addView(extras);
     gap(body, 12);
-    body.addView(text("常用工具", 19, INK, true));
+    body.addView(text(Words.get("常用工具"), 19, INK, true));
     gap(body, 12);
     LinearLayout quick = stack(true);
     String[] ids = profile.shortcuts();
@@ -482,7 +500,7 @@ public class Main extends Activity {
       pad(tile, 0, 13);
       tile.addView(mark(id, colors[Arrays.asList(groups).indexOf(catalog.get(id).optString(2))]), dp(40), dp(40));
       gap(tile, 7);
-      String label = catalog.get(id).optString(1).replace("PDF 转 ", "转 ").replace(" PDF", "");
+      String label = catalog.get(id).optString(1).replace(Words.get("PDF 转 "), Words.get("转 ")).replace(" PDF", "");
       TextView caption = text(label, 13, INK, true);
       caption.setMaxLines(2);
       caption.setEllipsize(TextUtils.TruncateAt.END);
@@ -497,26 +515,26 @@ public class Main extends Activity {
     gap(body, 22);
     profile.home(body);
     LinearLayout title = stack(true);
-    flex(title, text("工具分类 · "+catalog.size(), 19, INK, true));
-    title.addView(button("全部工具  ›", false, () -> menu("")));
+    flex(title, text(Words.get("工具分类 · ")+catalog.size(), 19, INK, true));
+    title.addView(button(Words.get("全部工具  ›"), false, () -> menu("")));
     body.addView(title);
     gap(body, 10);
     categories(body);
-    body.addView(button("新手教程",false,appearance::tour));
+    body.addView(button(Words.get("新手教程"),false,appearance::tour));
     String version = installedVersion();
-    TextView about = text("Better PDF   ·   " + version + "   ·   开源许可", 13, MUTED, false);
+    TextView about = text("Better PDF   ·   " + version + Words.get("   ·   开源许可"), 13, MUTED, false);
     about.setGravity(Gravity.CENTER);
     pad(about, 4, 12);
     click(about,
         ()
             -> new AlertDialog.Builder(this)
                    .setTitle("Better PDF")
-                   .setMessage("本地文档工具 · Android "
-                       + version + "\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n"
+                   .setMessage(Words.get("本地文档工具 · Android ")
+                       + version + Words.get("\n\n文件保留在设备上。使用协作功能时，会通过局域网向加入者共享文档。\n")
                        + "\nA"
-                       + "GPL-3.0 · 使用 MuPDF 和 Tesseract。许可证和组件清单随应用内置。\n\n源码  "
+                       + Words.get("GPL-3.0 · 使用 MuPDF 和 Tesseract。许可证和组件清单随应用内置。\n\n源码  ")
                        + "github.com/Starry331/BetterPDF")
-                   .setPositiveButton("完成", null)
+                   .setPositiveButton(Words.get("完成"), null)
                    .show());
     body.addView(about);
   }
@@ -536,12 +554,12 @@ public class Main extends Activity {
       list.setBackground(shape(WHITE,18));
       LinearLayout heading=stack(true);
       pad(heading,14,10);
-      flex(heading,text(names[i],16,INK,true));
+      flex(heading,text(Words.get(names[i]),16,INK,true));
       heading.addView(text("›",22,MUTED,false));
       click(heading,()->menu(groups[k]));
       list.addView(heading);
       if (doc!=null && groups[i].equals("input")) {
-        TextView hint=text("另选文件转换，当前文档不变。文件转图片导出首页。",13,MUTED,false);
+        TextView hint=text(Words.get("另选文件转换，当前文档不变。文件转图片导出首页。"),13,MUTED,false);
         pad(hint,14,6);list.addView(hint);
       }
       LinearLayout line=null;
@@ -577,8 +595,8 @@ public class Main extends Activity {
     group = category;
     screen();
     int pos = Arrays.asList(groups).indexOf(category);
-    bar(pos < 0 ? "全部工具" : names[pos], "完成", this::showDocument);
-    EditText filter = field("搜索工具或格式", "");
+    bar(pos < 0 ? Words.get("全部工具") : Words.get(names[pos]), Words.get("完成"), this::showDocument);
+    EditText filter = field(Words.get("搜索工具或格式"), "");
     filter.setFilters(new InputFilter[]{new InputFilter.LengthFilter(96)});
     filter.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
     root.addView(filter);
@@ -605,7 +623,7 @@ public class Main extends Activity {
             rows.put(id,list.getChildAt(list.getChildCount()-1));
           }
         }else for(View r:rows.values())list.addView(r);
-        TextView empty=text("没有匹配的工具，试试「压缩」或「扫描件」",15,MUTED,false);
+        TextView empty=text(Words.get("没有匹配的工具，试试「压缩」或「扫描件」"),15,MUTED,false);
         pad(empty,18,18);list.addView(empty);
       }
       boolean found=false;
@@ -683,9 +701,9 @@ public class Main extends Activity {
       pad(banner, 20, 15);
       banner.addView(new ProgressBar(this), dp(30), dp(30));
       gap(banner, 12);
-      flex(banner, text(canCancel ? "正在处理…" : "正在保存…", 16, INK, true));
+      flex(banner, text(canCancel ? Words.get("正在处理…") : Words.get("正在保存…"), 16, INK, true));
       if (canCancel)
-        banner.addView(button("取消", false, () -> {
+        banner.addView(button(Words.get("取消"), false, () -> {
           canceled = true;
           Core.cancel(key);
         }));
@@ -706,7 +724,7 @@ public class Main extends Activity {
         data = work.run();
       } catch (Exception e) {
         String msg = e.getMessage();
-        data = obj("error", msg == null || msg.contains("/") ? "无法处理此文件" : msg);
+        data = obj("error", msg == null || msg.contains("/") ? Words.get("无法处理此文件") : msg);
       }
       JSONObject r = data;
       runOnUiThread(() -> {
@@ -721,9 +739,9 @@ public class Main extends Activity {
           if (retry != null)
             retry.run();
           String s = r.optString("error");
-          if (s.equals("FUZZY_QUERY_TOO_LONG")) s = "模糊查找最多支持 63 个字符";
+          if (s.equals("FUZZY_QUERY_TOO_LONG")) s = Words.get("模糊查找最多支持 63 个字符");
           if (s.equals("PASSWORD_REQUIRED"))
-            ask("打开密码", "密码", "", true, v -> { if(pending==null&&!recoveryKey.isEmpty()) recover(recoveryKey,v); else open(v); });
+            ask(Words.get("打开密码"), Words.get("密码"), "", true, v -> { if(pending==null&&!recoveryKey.isEmpty()) recover(recoveryKey,v); else open(v); });
           else if (!s.equals("CANCELLED"))
             toast(s);
         } else
@@ -741,7 +759,7 @@ public class Main extends Activity {
     JSONObject o = obj(args);
     if(doc!=null && !doc.has("pages") && ("edit".equals(operation)||"undo".equals(operation)||"redo".equals(operation))) {
       try { o.put("offset",offset).put("part",part).put("query",query); }
-      catch(JSONException invalid){ toast("无法读取当前范围"); return; }
+      catch(JSONException invalid){ toast(Words.get("无法读取当前范围")); return; }
     }
     execute(()
                 -> send(o.put("op", operation)
@@ -786,7 +804,7 @@ public class Main extends Activity {
           -> {
             if (savingOriginalFormat)
               dirty = false;
-            toast("副本已保存");
+            toast(Words.get("副本已保存"));
           },
           false);
       return;
@@ -799,7 +817,7 @@ public class Main extends Activity {
     importDocument(uri, true);
   }
   private void importDocument(Uri uri, boolean recent) {
-    if (!"content".equals(uri.getScheme())) { toast("请重新选择文件"); return; }
+    if (!"content".equals(uri.getScheme())) { toast(Words.get("请重新选择文件")); return; }
     execute(
         ()
             -> {
@@ -809,11 +827,11 @@ public class Main extends Activity {
             if (c != null && c.moveToFirst())
               name = c.getString(0);
           } catch (RuntimeException e) {
-            throw new IOException("无法访问文件，请重新选择文件");
+            throw new IOException(Words.get("无法访问文件，请重新选择文件"));
           }
-          if (recent && name==null) throw new IOException("文件已移动或访问权限已过期，请重新选择文件");
+          if (recent && name==null) throw new IOException(Words.get("文件已移动或访问权限已过期，请重新选择文件"));
           if (name == null || !name.matches("(?s).+\\.[A-Za-z0-9]{1,6}"))
-            throw new IOException("请选择支持的文件格式");
+            throw new IOException(Words.get("请选择支持的文件格式"));
           String suffix = name.substring(name.lastIndexOf('.')).toLowerCase(Locale.ROOT);
           if (!queued.isEmpty()) {
             String allowed = null;
@@ -855,7 +873,7 @@ public class Main extends Activity {
           } catch (Exception e) {
             pending.delete();
             if(recent && (e instanceof FileNotFoundException || e instanceof SecurityException))
-              throw new IOException("文件已移动或访问权限已过期，请重新选择文件");
+              throw new IOException(Words.get("文件已移动或访问权限已过期，请重新选择文件"));
             throw e;
           }
           return obj();
@@ -868,7 +886,7 @@ public class Main extends Activity {
           if (merging)
             op("merge", merged -> {
               pending.delete();
-              publish(merged, "合并 PDF");
+              publish(merged, Words.get("合并 PDF"));
             }, "path", pending.getPath());
           else
             open("");
@@ -915,7 +933,7 @@ public class Main extends Activity {
   }
   void saveCopy() {
     op("save", r -> {
-      publish(r,"导出副本");
+      publish(r,Words.get("导出副本"));
       savingOriginalFormat = true;
     });
   }
@@ -924,7 +942,7 @@ public class Main extends Activity {
     savingOriginalFormat = false;
     output = new File(r.optString("path"));
     String ext = output.getName().substring(output.getName().lastIndexOf('.'));
-    String name = sourceName.replaceFirst("\\.[^.]+$", "") + "-副本" + ext;
+    String name = sourceName.replaceFirst("\\.[^.]+$", "") + Words.get("-副本") + ext;
     resultId = profile.history.generated(sourceName,operation,name);
     String message =
         name + "\n" + (r.has("before") ? size(r.optLong("before")) + " → " : "") + size(output.length());
@@ -932,11 +950,11 @@ public class Main extends Activity {
     if (warnings != null)
       for (int i = 0; i < warnings.length(); i++) message += "\n" + warnings.optString(i);
     AlertDialog.Builder report=new AlertDialog.Builder(this)
-        .setTitle("导出完成")
+        .setTitle(Words.get("导出完成"))
         .setView(r.has("originalImage") ? new PageTools(this).comparison(r) : (View)null)
         .setMessage(message)
-        .setNegativeButton("关闭", null)
-        .setPositiveButton("保存到文件",
+        .setNegativeButton(Words.get("关闭"), null)
+        .setPositiveButton(Words.get("保存到文件"),
             (d, w) -> {
               String type =
                   android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.substring(1));
@@ -948,7 +966,7 @@ public class Main extends Activity {
             });
     JSONArray review=r.optJSONArray("review");
     if(review!=null && review.length()>0){
-      report.setNeutralButton(review.optJSONObject(0).optBoolean("office")?"核对首页":"核对问题页",null);
+      report.setNeutralButton(review.optJSONObject(0).optBoolean("office")?Words.get("核对首页"):Words.get("核对问题页"),null);
       AlertDialog dialog=report.show();
       dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->new PageTools(this).review(review));
     }else report.show();
@@ -966,8 +984,8 @@ public class Main extends Activity {
     new AlertDialog.Builder(this)
         .setTitle(title)
         .setView(input)
-        .setNegativeButton("取消", null)
-        .setPositiveButton("确定",
+        .setNegativeButton(Words.get("取消"), null)
+        .setPositiveButton(Words.get("确定"),
             (d, w) -> {
               String s = input.getText().toString();
               if (!s.trim().isEmpty())
@@ -979,7 +997,7 @@ public class Main extends Activity {
     new AlertDialog.Builder(this)
         .setTitle(title)
         .setItems(values, (d, n) -> action.accept(n))
-        .setNegativeButton("取消", null)
+        .setNegativeButton(Words.get("取消"), null)
         .show();
   }
   void export(String kind, Object... args) {
@@ -987,19 +1005,19 @@ public class Main extends Activity {
     all[args.length] = "kind";
     all[args.length + 1] = kind;
     String id = Arrays.asList("light","balanced","strong","tiny").contains(kind) ? "compress" : kind;
-    String action = catalog.containsKey(id) ? catalog.get(id).optString(1) : "整理页面";
+    String action = catalog.containsKey(id) ? catalog.get(id).optString(1) : Words.get("整理页面");
     op("export", r -> publish(r,action), all);
   }
   void customOrder() {
         StringBuilder seq = new StringBuilder();
         for (int i = 1; i <= doc.optInt("pages"); i++) seq.append(i == 1 ? "" : ",").append(i);
-        ask("按新顺序输入全部页码", "例如 2,1,3", seq.toString(), false, s -> {
+        ask(Words.get("按新顺序输入全部页码"), Words.get("例如 2,1,3"), seq.toString(), false, s -> {
           try {
             JSONArray a = new JSONArray();
             for (String v : s.split("[,，]")) a.put(Integer.parseInt(v.trim()));
             export("reorder", "order", a);
           } catch (Exception e) {
-            toast("请使用逗号分隔页码");
+            toast(Words.get("请使用逗号分隔页码"));
           }
         });
   }
@@ -1029,15 +1047,15 @@ public class Main extends Activity {
       case "to_txt":
       case "to_epub":
       case "to_md":
-        options(label + " · 扫描页识别",
-            new String[] {"自动识别", "简体中文和英文", "繁体中文和英文", "英文"},
+        options(label + Words.get(" · 扫描页识别"),
+            new String[] {Words.get("自动识别"), Words.get("简体中文和英文"), Words.get("繁体中文和英文"), Words.get("英文")},
             i -> export(id, "language", new String[] {"auto", "chi_sim+eng", "chi_tra+eng", "eng"}[i]));
         return;
       case "compress":
         new PageTools(this).compression();
         return;
       case "rotate":
-        options("旋转第 " + (page + 1) + " 页", new String[] {"90°", "180°", "270°"},
+        options(Words.get("旋转第 ") + (page + 1) + Words.get(" 页"), new String[] {"90°", "180°", "270°"},
             i -> export(id, "angle", (i + 1) * 90));
         return;
       case "resize":
@@ -1045,46 +1063,46 @@ public class Main extends Activity {
         options(label, sizes, i -> export(id, "size", sizes[i]));
         return;
       case "crop":
-        ask(label, "每边裁剪点数 1–144", "18", false, s -> {
+        ask(label, Words.get("每边裁剪点数 1–144"), "18", false, s -> {
           try {
             export(id, "inset", Integer.parseInt(s));
           } catch (Exception e) {
-            toast("请输入整数");
+            toast(Words.get("请输入整数"));
           }
         });
         return;
       case "reorder":
-        options("整理页面", new String[]{"手动排序","仅奇数页","仅偶数页","全部倒序","交错合并正面与逆序背面"}, i -> {
+        options(Words.get("整理页面"), new String[]{Words.get("手动排序"),Words.get("仅奇数页"),Words.get("仅偶数页"),Words.get("全部倒序"),Words.get("交错合并正面与逆序背面")}, i -> {
           if(i==0) customOrder();
           else export(new String[]{"","odd","even","reverse","duplex"}[i]);
         });
         return;
       case "protect":
-        ask("设置打开密码", "密码", "", true, s -> export(id, "password", s));
+        ask(Words.get("设置打开密码"), Words.get("密码"), "", true, s -> export(id, "password", s));
         return;
       case "watermark":
-        ask(label, "输入单行文字", "", false, s -> export(id, "text", s));
+        ask(label, Words.get("输入单行文字"), "", false, s -> export(id, "text", s));
         return;
       case "remove_watermark":
         op("marks", r -> {
           JSONArray a = r.optJSONArray("pages");
           if (a == null || a.length() == 0) {
-            toast("没有识别到独立水印");
+            toast(Words.get("没有识别到独立水印"));
             return;
           }
           new AlertDialog.Builder(this)
-              .setTitle("确认移除水印")
-              .setMessage("影响页码 " + a)
-              .setNegativeButton("取消", null)
-              .setPositiveButton("导出副本", (d, w) -> export(id, "confirmed", a))
+              .setTitle(Words.get("确认移除水印"))
+              .setMessage(Words.get("影响页码 ") + a)
+              .setNegativeButton(Words.get("取消"), null)
+              .setPositiveButton(Words.get("导出副本"), (d, w) -> export(id, "confirmed", a))
               .show();
         });
         return;
       case "text":
-        options("文档文字", new String[] {"全文查找", "模糊查找", "提取本页文字"}, i -> {
+        options(Words.get("文档文字"), new String[] {Words.get("全文查找"), Words.get("模糊查找"), Words.get("提取本页文字")}, i -> {
           boolean fuzzy = i == 1;
           if (i < 2)
-            ask(fuzzy ? "模糊查找" : "全文查找", fuzzy ? "允许少量错字，最多 63 个字符" : "查找下一个匹配页", search, false, s -> {
+            ask(fuzzy ? Words.get("模糊查找") : Words.get("全文查找"), fuzzy ? Words.get("允许少量错字，最多 63 个字符") : Words.get("查找下一个匹配页"), search, false, s -> {
               boolean next = s.equals(search) && fuzzy == fuzzySearch;
               fuzzySearch = fuzzy;
               search = s;
@@ -1094,7 +1112,7 @@ public class Main extends Activity {
                               doc.getString("documentId"), "revision", doc.getLong("revision"))),
                   r -> {
                     if (r.isNull("page"))
-                      toast("没有找到匹配文字");
+                      toast(Words.get("没有找到匹配文字"));
                     else
                       render(r.optInt("page"), () -> toast(r.optString("match")));
                   });
@@ -1107,29 +1125,29 @@ public class Main extends Activity {
               ScrollView sv = new ScrollView(this);
               sv.addView(v);
               new AlertDialog.Builder(this)
-                  .setTitle("本页文字")
+                  .setTitle(Words.get("本页文字"))
                   .setView(sv)
-                  .setPositiveButton("完成", null)
+                  .setPositiveButton(Words.get("完成"), null)
                   .show();
             });
         });
         return;
       case "note":
-        dock("输入批注","",null,s->op("note",this::edited,"text",s));
+        dock(Words.get("输入批注"),"",null,s->op("note",this::edited,"text",s));
         return;
       case "fields":
         op("fields", r -> {
           JSONArray a = r.optJSONArray("fields");
           if (a.length() == 0) {
-            toast("本页没有可编辑的文本字段");
+            toast(Words.get("本页没有可编辑的文本字段"));
             return;
           }
           String[] items = new String[a.length()];
           for (int i = 0; i < items.length; i++)
-            items[i] = a.optJSONObject(i).optString("name", "字段 " + (i + 1));
+            items[i] = a.optJSONObject(i).optString("name", Words.get("字段 ") + (i + 1));
           options(label, items, i -> {
             JSONObject f = a.optJSONObject(i);
-            ask(items[i], "填写内容", f.optString("value"), false,
+            ask(items[i], Words.get("填写内容"), f.optString("value"), false,
                 v -> op("widget", this::edited, "widget", f.optInt("id"), "value", v));
           });
         });
@@ -1137,16 +1155,16 @@ public class Main extends Activity {
       default:
         new AlertDialog.Builder(this)
             .setTitle(label)
-            .setMessage(catalog.get(id).optString(3) + "\n当前第 " + (page + 1) + " 页，共 "
-                + doc.optInt("pages") + " 页")
-            .setPositiveButton("导出副本", (d, w) -> export(id))
-            .setNegativeButton("取消", null)
+            .setMessage(catalog.get(id).optString(3) + Words.get("\n当前第 ") + (page + 1) + Words.get(" 页，共 ")
+                + doc.optInt("pages") + Words.get(" 页"))
+            .setPositiveButton(Words.get("导出副本"), (d, w) -> export(id))
+            .setNegativeButton(Words.get("取消"), null)
             .show();
     }
   }
   void render(int n, Runnable ready) {
     if (n < 0 || n >= doc.optInt("pages")) {
-      toast("页码超出范围");
+      toast(Words.get("页码超出范围"));
       return;
     }
     final JSONObject current = doc;
@@ -1157,7 +1175,7 @@ public class Main extends Activity {
     execute(() -> {
       JSONObject result = send(obj("op","render","page",n,"documentId",id,"revision",revision));
       decoded[0] = BitmapFactory.decodeFile(result.getString("path"));
-      if (decoded[0] == null) throw new IOException("无法显示页面");
+      if (decoded[0] == null) throw new IOException(Words.get("无法显示页面"));
       return result;
     }, r -> {
       if (doc != current || target != readerPaper || revision != current.optLong("revision") || canceled) return;
@@ -1185,7 +1203,7 @@ public class Main extends Activity {
       return;
     }
     screen();
-    bar(title, "导出", this::saveCopy);
+    bar(title, Words.get("导出"), this::saveCopy);
     if (!doc.has("pages")) {
       office();
       return;
@@ -1230,9 +1248,9 @@ public class Main extends Activity {
         if(x<0||x>1||y<0||y>1)return false;
         op("pick_object",r->{
           JSONObject item=r.optJSONObject("item");
-          if(item==null)toast("未选中，请点按文字或使用对象列表");
+          if(item==null)toast(Words.get("未选中，请点按文字或使用对象列表"));
           else if ("text".equals(item.optString("kind"))) {
-            dock("单行文字", item.optString("text"),item.optString("text"), text -> objectPanel(item,text),
+            dock(Words.get("单行文字"), item.optString("text"),item.optString("text"), text -> objectPanel(item,text),
                 text -> op("editObject", Main.this::edited, "id", item.optInt("id"),
                            "kind", "text", "text", text),item.optString("id"),null);
           } else objectPanel(item);
@@ -1271,14 +1289,14 @@ public class Main extends Activity {
     root.addView(readerControls);
     LinearLayout nav = stack(true);
     gap(readerControls, 8);
-    nav.addView(button("多选",false,()->new PageTools(this).open(page/12*12)));
+    nav.addView(button(Words.get("多选"),false,()->new PageTools(this).open(page/12*12)));
     nav.addView(button("   ‹   ", false, () -> render(page - 1, () -> {})));
     readerCounter = button((page + 1) + " / " + doc.optInt("pages"), false,
-            () -> ask("跳转到页面", "页码", "", false, s -> {
+            () -> ask(Words.get("跳转到页面"), Words.get("页码"), "", false, s -> {
               try {
                 render(Integer.parseInt(s) - 1, () -> {});
               } catch (Exception e) {
-                toast("请输入有效页码");
+                toast(Words.get("请输入有效页码"));
               }
             }));
     flex(nav, readerCounter);
@@ -1287,22 +1305,22 @@ public class Main extends Activity {
     gap(readerControls, 9);
     LinearLayout bottom = stack(true);
     readerControls.addView(bottom);
-    flex(bottom, button("查找", false, () -> tool("text")));
+    flex(bottom, button(Words.get("查找"), false, () -> tool("text")));
     gap(bottom, 5);
     editStrip=stack(false);
     editStrip.setVisibility(View.GONE);
     readerControls.addView(editStrip,readerControls.indexOfChild(bottom));
-    TextView edit=button("编辑", false, ()->{});
+    TextView edit=button(Words.get("编辑"), false, ()->{});
     click(edit,()->{
       editingPage=!editingPage;
-      edit.setText(editingPage?"完成":"编辑");
+      edit.setText(editingPage?Words.get("完成"):Words.get("编辑"));
       annotate();
     });
     flex(bottom,edit);
     gap(bottom, 5);
-    flex(bottom, button("协作", false, this::collab));
+    flex(bottom, button(Words.get("协作"), false, this::collab));
     gap(bottom, 5);
-    flex(bottom, button("工具", true, () -> menu("")));
+    flex(bottom, button(Words.get("工具"), true, () -> menu("")));
   }
   void annotate() {
     if(editStrip==null)return;
@@ -1311,17 +1329,17 @@ public class Main extends Activity {
     if(!editingPage)return;
     boolean local=!doc.optBoolean("hosting")&&!doc.optBoolean("guest");
     if(local){
-      TextView hint=text("点按页面中的文字或图片",12,MUTED,false);
+      TextView hint=text(Words.get("点按页面中的文字或图片"),12,MUTED,false);
       hint.setGravity(Gravity.CENTER);editStrip.addView(hint);
     }
     LinearLayout line=stack(true);
-    if(local)flex(line,button("列表",false,()->op("objects",this::objects)));
-    flex(line,button("批注",false,()->tool("note")));
+    if(local)flex(line,button(Words.get("列表"),false,()->op("objects",this::objects)));
+    flex(line,button(Words.get("批注"),false,()->tool("note")));
     if(!doc.optBoolean("guest"))
-      flex(line,button("高亮",false,()->dock("高亮本页匹配文字",search,null,
+      flex(line,button(Words.get("高亮"),false,()->dock(Words.get("高亮本页匹配文字"),search,null,
         s->op("highlight",this::edited,"query",s))));
     if(local)for(String k:new String[]{"undo","redo"}){
-      TextView ctl=button(k.equals("undo")?"撤销":"重做",false,()->op(k,this::edited));
+      TextView ctl=button(k.equals("undo")?Words.get("撤销"):Words.get("重做"),false,()->op(k,this::edited));
       ctl.setEnabled(doc.optBoolean(k.equals("undo")?"canUndo":"canRedo"));
       if(!ctl.isEnabled())ctl.setAlpha(.45f);
       flex(line,ctl);
@@ -1331,36 +1349,36 @@ public class Main extends Activity {
   }
   void collab() {
     if (doc == null) {
-      ask("加入本地协作", "粘贴邀请", "", false,
+      ask(Words.get("加入本地协作"), Words.get("粘贴邀请"), "", false,
           s -> execute(() -> send(obj("op", "join", "code", s)), r -> {
             doc = r;
-            title = "协作文档.pdf";
+            title = Words.get("协作文档.pdf");
             render(0, () -> {});
           }));
       return;
     }
     if (doc.optBoolean("guest") || doc.optBoolean("hosting")) {
       boolean guest = doc.optBoolean("guest");
-      String[] actions = guest ? new String[] {"同步更改", "结束协作", "查看待确认修改"}
-                               : new String[] {"同步更改", "结束协作"};
-      options("本地协作", actions, i -> {
+      String[] actions = guest ? new String[] {Words.get("同步更改"), Words.get("结束协作"), Words.get("查看待确认修改")}
+                               : new String[] {Words.get("同步更改"), Words.get("结束协作")};
+      options(Words.get("本地协作"), actions, i -> {
         if (i == 2) {
           op("draft", r -> {
             String status;
             switch (r.optString("status")) {
-              case "pending": status = "等待主持端确认。重新连接后会用原操作编号重试。"; break;
-              case "conflict": status = "请先核对并保存草稿内容，再提交新修改。"; break;
-              case "cleanup": status = "修改已确认，请检查本机存储空间以便清理草稿。"; break;
-              default: status = "没有待确认的修改";
+              case "pending": status = Words.get("等待主持端确认。重新连接后会用原操作编号重试。"); break;
+              case "conflict": status = Words.get("请先核对并保存草稿内容，再提交新修改。"); break;
+              case "cleanup": status = Words.get("修改已确认，请检查本机存储空间以便清理草稿。"); break;
+              default: status = Words.get("没有待确认的修改");
             }
             TextView draft = text(r.isNull("text") ? status : status + "\n\n" + r.optString("text"), 16, INK, false);
             pad(draft, 20, 16);
             draft.setTextIsSelectable(true);
             ScrollView scroll = new ScrollView(this);
             scroll.addView(draft);
-            new AlertDialog.Builder(this).setTitle("协作草稿").setView(scroll)
-                .setMessage("待确认操作加密保存在本机。同一邀请重新加入后重试，冲突需手动核对。")
-                .setPositiveButton("完成", null).show();
+            new AlertDialog.Builder(this).setTitle(Words.get("协作草稿")).setView(scroll)
+                .setMessage(Words.get("待确认操作加密保存在本机。同一邀请重新加入后重试，冲突需手动核对。"))
+                .setPositiveButton(Words.get("完成"), null).show();
           });
           return;
         }
@@ -1373,16 +1391,16 @@ public class Main extends Activity {
       });
       return;
     }
-    ask("创建本地协作", "本机局域网 IPv4 地址", "", false, s -> op("host", r -> {
+    ask(Words.get("创建本地协作"), Words.get("本机局域网 IPv4 地址"), "", false, s -> op("host", r -> {
       invite = r.optString("code");
       doc = objHosting(doc);
       TextView code = text(invite, 14, INK, false);
       pad(code, 20, 16);
       code.setTextIsSelectable(true);
       new AlertDialog.Builder(this)
-          .setTitle("选取并复制邀请")
+          .setTitle(Words.get("选取并复制邀请"))
           .setView(code)
-          .setPositiveButton("完成", null)
+          .setPositiveButton(Words.get("完成"), null)
           .show();
     }, "ip", s));
   }
@@ -1397,6 +1415,7 @@ public class Main extends Activity {
     if(submitted!=null){submitted.save(null);submitted=null;}
     JSONObject next=advance;advance=null;
     if(next!=null && r.has("items"))frame.post(()->{
+      if(doc==r && next.has("nextWindow")){list(offset+80,true);return;}
       JSONArray items=r.optJSONArray("items");
       if(doc!=r || items==null)return;
       for(int i=0;i<items.length();i++){
@@ -1413,12 +1432,13 @@ public class Main extends Activity {
     else
       showDocument();
   }
-  void list(int start) {
+  void list(int start) { list(start,false); }
+  void list(int start,boolean editing) {
     op("list", r -> {
       try {
         for (String key : new String[] {"items", "total", "labels", "parts"}) doc.put(key, r.get(key));
       } catch (JSONException e) {
-        toast("无法读取内容");
+        toast(Words.get("无法读取内容"));
         return;
       }
       if (start > 0 && start >= r.optInt("total")) {
@@ -1427,6 +1447,13 @@ public class Main extends Activity {
       }
       offset = start;
       showDocument();
+      if(editing){
+        JSONArray rows=doc.optJSONArray("items");
+        for(int i=0;i<rows.length();i++){
+          JSONObject row=rows.optJSONObject(i);
+          if(row.optBoolean("editable")){editor(row);break;}
+        }
+      }
     }, "query", query, "part", part, "offset", start);
   }
   // Only materialize rows and columns present in the current 80-cell window.
@@ -1518,15 +1545,15 @@ public class Main extends Activity {
     LinearLayout top = stack(true);
     root.addView(top);
     flex(top,
-        button(query.isEmpty() ? "查找" : query, false,
+        button(query.isEmpty() ? Words.get("查找") : query, false,
             ()
-                -> ask("查找文字或单元格", sheet ? "内容、@A1 或 @A1:C8" : "输入关键词", query, false,
+                -> ask(Words.get("查找文字或单元格"), sheet ? Words.get("内容、@A1 或 @A1:C8") : Words.get("输入关键词"), query, false,
                     s -> {
                       query = s;
                       list(0);
                     })));
     if (!query.isEmpty())
-      top.addView(button("清除", false, () -> {
+      top.addView(button(Words.get("清除"), false, () -> {
         query = "";
         list(0);
       }));
@@ -1535,12 +1562,12 @@ public class Main extends Activity {
       JSONArray parts = doc.optJSONArray("parts");
       JSONObject names = doc.optJSONObject("labels");
       String[] labels = new String[parts.length() + 1];
-      labels[0] = sheet ? "全部工作表" : "全部幻灯片";
+      labels[0] = sheet ? Words.get("全部工作表") : Words.get("全部幻灯片");
       for (int i = 1; i < labels.length; i++)
-        labels[i] = names.optString(parts.optString(i - 1), "第 " + i + " 页");
+        labels[i] = names.optString(parts.optString(i - 1), Words.get("第 ") + i + Words.get(" 页"));
       flex(top,
           button(part.isEmpty() ? labels[0] : names.optString(part), false,
-              () -> options("选择范围", labels, i -> {
+              () -> options(Words.get("选择范围"), labels, i -> {
                 part = i == 0 ? "" : parts.optString(i - 1);
                 list(0);
               })));
@@ -1563,31 +1590,36 @@ public class Main extends Activity {
           line.addView(text(tag, 13, BLUE, true));
         TextView value = text(item.optString("text"), word ? 17 : 16, INK, false);
         if (word && item.optString("text").isEmpty())
-          value.setHint("点按输入正文");
+          value.setHint(Words.get("点按输入正文"));
         value.setLineSpacing(dp(3), 1);
         value.setTextIsSelectable(!item.optBoolean("editable"));
         line.addView(value);
         if (item.optBoolean("editable"))
           click(line, () -> editor(item));
         body.addView(line);
+        if(word && query.isEmpty() && item.optInt("flow",1)>1 && i+1<rows.length()){
+          final int start=i;
+          if(i==0) body.addView(button(Words.get("连续编辑，每段一行"),false,()->editTogether(rows,start)));
+          line.setOnLongClickListener(v->{editTogether(rows,start);return true;});
+        }
       }
     if (rows.length() == 0)
-      body.addView(text("没有匹配的内容", 16, MUTED, false));
+      body.addView(text(Words.get("没有匹配的内容"), 16, MUTED, false));
     LinearLayout nav = stack(true);
     gap(root, 9);
     root.addView(nav);
     if (offset > 0)
-      nav.addView(button("上一组", false, () -> list(offset - 80)));
+      nav.addView(button(Words.get("上一组"), false, () -> list(offset - 80)));
     flex(nav, text("  " + (offset + rows.length()) + " / " + doc.optInt("total"), 14, MUTED, false));
     if (offset + rows.length() < doc.optInt("total"))
-      nav.addView(button("下一组", false, () -> list(offset + 80)));
+      nav.addView(button(Words.get("下一组"), false, () -> list(offset + 80)));
     if (sheet)
-      nav.addView(button("新增单元格", false, () -> {
+      nav.addView(button(Words.get("新增单元格"), false, () -> {
         if (part.isEmpty() && doc.optJSONArray("parts").length() != 1) {
-          toast("请先选择工作表");
+          toast(Words.get("请先选择工作表"));
           return;
         }
-        ask("新增单元格", "例如 D12", "", false,
+        ask(Words.get("新增单元格"), Words.get("例如 D12"), "", false,
             s
             -> editor(obj("label", s, "kind", "text", "id", 100000, "part",
                 part.isEmpty() ? doc.optJSONArray("parts").optString(0) : part)));
@@ -1596,7 +1628,7 @@ public class Main extends Activity {
     gap(root, 9);
     root.addView(bottom);
     for (String k : new String[] {"undo", "redo"}) {
-      TextView control = button(k.equals("undo") ? "撤销" : "重做", false, () -> op(k, this::edited));
+      TextView control = button(k.equals("undo") ? Words.get("撤销") : Words.get("重做"), false, () -> op(k, this::edited));
       if (!doc.optBoolean(k.equals("undo") ? "canUndo" : "canRedo")) {
         control.setEnabled(false);
         control.setAlpha(.45f);
@@ -1604,13 +1636,13 @@ public class Main extends Activity {
       flex(bottom, control);
       gap(bottom, 6);
     }
-    flex(bottom, button("转 PDF", true, () -> op("office_pdf", r -> publish(r,"转 PDF"))));
+    flex(bottom, button(Words.get("转 PDF"), true, () -> op("office_pdf", r -> publish(r,Words.get("转 PDF")))));
   }
   JSONObject pendingObject;
   void objects(JSONObject result) {
     JSONArray items = result.optJSONArray("items");
     if (items == null || items.length() == 0) {
-      toast("未找到可编辑的文字行或图片");
+      toast(Words.get("未找到可编辑的文字行或图片"));
       return;
     }
     String[] labels = new String[items.length()];
@@ -1618,11 +1650,11 @@ public class Main extends Activity {
       JSONObject item = items.optJSONObject(i);
       String line = item.optString("text");
       labels[i] = item.optString("kind").equals("image")
-          ? "图片  " + item.optInt("width") + " × " + item.optInt("height") + "   ·   距顶部 "
+          ? Words.get("图片  ") + item.optInt("width") + " × " + item.optInt("height") + Words.get("   ·   距顶部 ")
               + item.optInt("y") + " pt"
           : line.substring(0, Math.min(90, line.length()));
     }
-    options("选择本页文字行或图片", labels, i -> objectPanel(items.optJSONObject(i)));
+    options(Words.get("选择本页文字行或图片"), labels, i -> objectPanel(items.optJSONObject(i)));
   }
   void objectPanel(JSONObject item) {
     objectPanel(item,item.optString("text"));
@@ -1631,21 +1663,21 @@ public class Main extends Activity {
     boolean image = item.optString("kind").equals("image");
     LinearLayout form = stack(false);
     pad(form, 20, 8);
-    EditText body = field("单行文字", draft);
-    EditText size = field("字号", String.valueOf(item.optDouble("size", 12)));
-    EditText dx = field("水平偏移", "0"), dy = field("垂直偏移", "0"), scale = field("缩放", "100");
+    EditText body = field(Words.get("单行文字"), draft);
+    EditText size = field(Words.get("字号"), String.valueOf(item.optDouble("size", 12)));
+    EditText dx = field(Words.get("水平偏移"), "0"), dy = field(Words.get("垂直偏移"), "0"), scale = field(Words.get("缩放"), "100");
     if (image) {
-      form.addView(text("水平偏移  ·  pt", 13, MUTED, true));
+      form.addView(text(Words.get("水平偏移  ·  pt"), 13, MUTED, true));
       form.addView(dx);
-      form.addView(text("垂直偏移  ·  pt", 13, MUTED, true));
+      form.addView(text(Words.get("垂直偏移  ·  pt"), 13, MUTED, true));
       form.addView(dy);
-      form.addView(text("缩放  ·  %", 13, MUTED, true));
+      form.addView(text(Words.get("缩放  ·  %"), 13, MUTED, true));
       form.addView(scale);
     } else {
       form.addView(body);
-      form.addView(text("字号  ·  pt", 13, MUTED, true));
+      form.addView(text(Words.get("字号  ·  pt"), 13, MUTED, true));
       form.addView(size);
-      form.addView(text("使用替代字体，请核对字距与相邻内容。", 13, MUTED, false));
+      form.addView(text(Words.get("使用替代字体，请核对字距与相邻内容。"), 13, MUTED, false));
     }
     for (EditText number : new EditText[] {size, dx, dy, scale})
       number.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -1653,14 +1685,14 @@ public class Main extends Activity {
     ScrollView scroll = new ScrollView(this);
     scroll.addView(form);
     AlertDialog dialog = new AlertDialog.Builder(this)
-                             .setTitle(image ? "编辑图片" : "修改文字")
+                             .setTitle(image ? Words.get("编辑图片") : Words.get("修改文字"))
                              .setView(scroll)
-                             .setNegativeButton("取消", null)
-                             .setNeutralButton("删除", null)
-                             .setPositiveButton("应用", null)
+                             .setNegativeButton(Words.get("取消"), null)
+                             .setNeutralButton(Words.get("删除"), null)
+                             .setPositiveButton(Words.get("应用"), null)
                              .create();
     if (image)
-      form.addView(button("选择替换图片", false, () -> {
+      form.addView(button(Words.get("选择替换图片"), false, () -> {
         pendingObject = item;
         Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                             .addCategory(Intent.CATEGORY_OPENABLE)
@@ -1672,9 +1704,9 @@ public class Main extends Activity {
     dialog.show();
     dialog.getButton(-3).setOnClickListener(v
         -> new AlertDialog.Builder(this)
-               .setTitle("删除此对象？")
-               .setNegativeButton("取消", null)
-               .setPositiveButton("删除",
+               .setTitle(Words.get("删除此对象？"))
+               .setNegativeButton(Words.get("取消"), null)
+               .setPositiveButton(Words.get("删除"),
                    (d, w) -> {
                      dialog.dismiss();
                      op("editObject", this::edited, "id", item.optInt("id"), "kind",
@@ -1694,7 +1726,7 @@ public class Main extends Activity {
         op("editObject", this::edited, "id", item.optInt("id"), "kind", item.optString("kind"), "text",
             body.getText().toString(), "size", pt, "dx", x, "dy", y, "scale", factor);
       } catch (NumberFormatException e) {
-        toast("请输入有效数字");
+        toast(Words.get("请输入有效数字"));
       }
     });
   }
@@ -1702,7 +1734,7 @@ public class Main extends Activity {
     execute(() -> {
       String type = getContentResolver().getType(uri);
       if (!"image/png".equals(type) && !"image/jpeg".equals(type))
-        throw new IOException("请选择 PNG 或 JPEG");
+        throw new IOException(Words.get("请选择 PNG 或 JPEG"));
       File temp = File.createTempFile(
           "replace", "image/png".equals(type) ? ".png" : ".jpg", new File(getCacheDir(), "workspace"));
       try {
@@ -1726,9 +1758,9 @@ public class Main extends Activity {
     return s;
   }
   void paragraph(JSONObject item, AlertDialog dialog) {
-    options("段落排版",
+    options(Words.get("段落排版"),
         new String[] {
-            "左对齐", "居中", "右对齐", "两端对齐", "项目符号", "编号列表", "移除列表", "删除整个段落"},
+            Words.get("左对齐"), Words.get("居中"), Words.get("右对齐"), Words.get("两端对齐"), Words.get("项目符号"), Words.get("编号列表"), Words.get("移除列表"), Words.get("删除整个段落")},
         i -> {
           Runnable apply = () -> {
             dialog.dismiss();
@@ -1745,9 +1777,9 @@ public class Main extends Activity {
           };
           if (i == 7)
             new AlertDialog.Builder(this)
-                .setTitle("删除整个段落及其中的对象？")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> apply.run())
+                .setTitle(Words.get("删除整个段落及其中的对象？"))
+                .setNegativeButton(Words.get("取消"), null)
+                .setPositiveButton(Words.get("删除"), (d, w) -> apply.run())
                 .show();
           else
             apply.run();
@@ -1775,37 +1807,49 @@ public class Main extends Activity {
     line.setBackgroundColor(BG);
     pad(line,6,5);
     EditText input=field(hint,value);
-    input.setSingleLine("单行文字".equals(hint));
+    input.setSingleLine(Words.get("单行文字").equals(hint));
     input.setMaxLines(4);
     input.setSelection(input.length());
     TextView status=text("",11,MUTED,false);
-    InputRecord record=new InputRecord(this,hint+":"+page+":"+object,original,input,status);
+    InputRecord record=new InputRecord(this,Words.key(hint)+":"+page+":"+object,original,input,status);
     typing=record;
     TextView cancel=button("×",false,()->{record.save(null);dismissDock();});
-    cancel.setContentDescription("取消");
+    cancel.setContentDescription(Words.get("取消"));
     line.addView(cancel,dp(44),dp(48));
     gap(line,4);flex(line,input);gap(line,4);
     if(format!=null){
       TextView more=button("Aa",false,()->{dismissDock();format.accept(input.getText().toString());});
-      more.setContentDescription("更多格式");line.addView(more);gap(line,4);
+      more.setContentDescription(Words.get("更多格式"));line.addView(more);gap(line,4);
     }
     java.util.function.Consumer<Boolean> submit=next->{
       if(!input.isEnabled())return;
       String text=input.getText().toString();
-      if((format==null || "单行文字".equals(hint)) && text.trim().isEmpty()){input.setError("请输入内容");return;}
+      if((format==null || Words.get("单行文字").equals(hint)) && text.trim().isEmpty()){input.setError(Words.get("请输入内容"));return;}
+      if(object.startsWith("flow:") && text.split("\n",-1).length!=original.split("\n",-1).length){
+        input.setError(Words.get("每个段落请保留一行"));return;
+      }
       dismissDock();
-      if(format!=null && text.equals(original)){record.save(null);if(next)editor(following);return;}
+      if((format!=null || object.startsWith("flow:")) && text.equals(original)){
+        record.save(null);
+        if(next){if(following.has("nextWindow"))list(offset+80,true);else editor(following);}
+        return;
+      }
       advance=next?following:null;
       submitted=record;
       restoreDraft=()->{advance=null;submitted=null;dock(hint,original,text,format,apply,object,following);};
       apply.accept(text);
     };
+    input.setOnKeyListener((v,key,event)->{
+      if(key!=KeyEvent.KEYCODE_ENTER || !event.isCtrlPressed())return false;
+      if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0)submit.accept(following!=null);
+      return true;
+    });
     if(following!=null){
-      TextView skip=button("→",false,()->submit.accept(true));skip.setContentDescription("应用并编辑下一项");
+      TextView skip=button("→",false,()->submit.accept(true));skip.setContentDescription(Words.get("应用并编辑下一项"));
       line.addView(skip,dp(40),dp(48));
     }
     TextView done=button("✓",true,()->submit.accept(false));
-    done.setContentDescription("应用");
+    done.setContentDescription(Words.get("应用"));
     line.addView(done,dp(46),dp(48));
     LinearLayout dock=stack(false);dock.setBackgroundColor(BG);status.setGravity(Gravity.CENTER);
     dock.addView(status);dock.addView(line);
@@ -1822,9 +1866,26 @@ public class Main extends Activity {
     input.requestFocus();
     input.post(()->getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(input,0));
   }
+  void editTogether(JSONArray rows,int start) {
+    JSONObject first=rows.optJSONObject(start);
+    int count=Math.min(first.optInt("flow",1),rows.length()-start);
+    StringBuilder content=new StringBuilder();
+    for(int i=0;i<count;i++){
+      String s=rows.optJSONObject(start+i).optString("text");
+      if(s.contains("\n")||s.contains("\t")||s.contains("\r")){toast(Words.get("请单独编辑此段落"));return;}
+      if(i>0)content.append("\n");
+      content.append(s);
+    }
+    String original=content.toString();
+    JSONObject next=rows.optJSONObject(start+count);
+    if(next==null && offset+rows.length()<doc.optInt("total"))next=obj("nextWindow",true);
+    dock(Words.get("连续编辑，每段一行"),original,original,null,text->op("edit",this::edited,"id",first.optInt("id"),
+      "text",text,"kind","paragraph_flow","style",obj("count",count)),
+      "flow:"+count+":"+first.optInt("id"),next);
+  }
   void editor(JSONObject item) {
     boolean sheet=doc.optString("format").equals("xlsx");
-    String hint=sheet?"单元格 "+item.optString("label"):"编辑内容";
+    String hint=sheet?Words.get("单元格 ")+item.optString("label"):Words.get("编辑内容");
     JSONArray items=doc.optJSONArray("items");JSONObject following=null;
     boolean seen=false;
     for(int i=0;items!=null&&i<items.length();i++){
@@ -1832,6 +1893,7 @@ public class Main extends Activity {
       if(seen&&row.optBoolean("editable")){following=row;break;}
       if(row.optInt("id")==item.optInt("id"))seen=true;
     }
+    if(following==null && seen && offset+items.length()<doc.optInt("total"))following=obj("nextWindow",true);
     dock(hint,item.optString("text"),item.optString("text"),text->advancedEditor(item,text),text->{
       String type=sheet?"auto":"text";
       JSONObject style=obj("part",item.optString("part"),"address",item.optString("label"));
@@ -1843,15 +1905,15 @@ public class Main extends Activity {
             word = doc.optString("format").equals("docx");
     LinearLayout form = stack(false);
     pad(form, 20, 8);
-    EditText input = field("输入内容", draft);
+    EditText input = field(Words.get("输入内容"), draft);
     input.setSingleLine(false);
     input.setMaxLines(7);
     input.setMinLines(2);
     form.addView(input);
     Spinner type = new Spinner(this);
-    String[] choices = sheet ? new String[] {"文本", "数字", "公式"}
-        : word               ? new String[] {"修改文字", "在下方插入段落"}
-                             : new String[] {"修改文字"};
+    String[] choices = sheet ? new String[] {Words.get("文本"), Words.get("数字"), Words.get("公式")}
+        : word               ? new String[] {Words.get("修改文字"), Words.get("在下方插入段落")}
+                             : new String[] {Words.get("修改文字")};
     type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices));
     type.setSelection(sheet && draft.startsWith("=") ? 2 : item.optString("kind").equals("number") ? 1
             : item.optString("kind").equals("formula")        ? 2
@@ -1879,7 +1941,7 @@ public class Main extends Activity {
         int row = Integer.parseInt(label.substring(col.length()));
         String[] operations = {"SUM", "AVERAGE", "COUNT", "MIN", "MAX"};
         if (row > 1)
-          form.addView(button("上方单元格统计", false, () -> options("选用公式", operations, i -> {
+          form.addView(button(Words.get("上方单元格统计"), false, () -> options(Words.get("选用公式"), operations, i -> {
             type.setSelection(2);
             input.setText("=" + operations[i] + "(" + col + "1:" + col + (row - 1) + ")");
           })));
@@ -1888,10 +1950,10 @@ public class Main extends Activity {
     }
     if (!query.isEmpty() && item.optString("text").contains(query)) {
       form.addView(
-          button("替换当前内容", false, () -> ask("替换「" + query + "」", "替换为", "", false, s -> {
+          button(Words.get("替换当前内容"), false, () -> ask(Words.get("替换「") + query + "」", Words.get("替换为"), "", false, s -> {
             String old = input.getText().toString();
             if (query.isEmpty() || (long) old.length() * s.length() / query.length() > 32767) {
-              toast("替换结果过长");
+              toast(Words.get("替换结果过长"));
               return;
             }
             input.setText(old.replace(query, s));
@@ -1899,33 +1961,33 @@ public class Main extends Activity {
     }
     LinearLayout formatting = stack(false);
     if (!insert) {
-      form.addView(button("文字与数字格式  ›", false,
+      form.addView(button(Words.get("文字与数字格式  ›"), false,
           ()
               -> formatting.setVisibility(
                   formatting.getVisibility() == View.GONE ? View.VISIBLE : View.GONE)));
       form.addView(formatting);
       formatting.setVisibility(View.GONE);
     }
-    Spinner bold = spinner(formatting, "保留粗细", "加粗", "常规粗细");
-    Spinner italic = spinner(formatting, "保留倾斜", "斜体", "正体");
-    Spinner underline = spinner(formatting, "保留下划线", "添加下划线", "移除下划线");
-    Spinner color = spinner(formatting, "保留文字颜色", "黑色", "蓝色", "红色", "绿色");
-    String[] points = {"保留字号", "10", "12", "14", "16", "18", "20", "24", "28", "32", "36", "48"};
+    Spinner bold = spinner(formatting, Words.get("保留粗细"), Words.get("加粗"), Words.get("常规粗细"));
+    Spinner italic = spinner(formatting, Words.get("保留倾斜"), Words.get("斜体"), Words.get("正体"));
+    Spinner underline = spinner(formatting, Words.get("保留下划线"), Words.get("添加下划线"), Words.get("移除下划线"));
+    Spinner color = spinner(formatting, Words.get("保留文字颜色"), Words.get("黑色"), Words.get("蓝色"), Words.get("红色"), Words.get("绿色"));
+    String[] points = {Words.get("保留字号"), "10", "12", "14", "16", "18", "20", "24", "28", "32", "36", "48"};
     Spinner sizes = spinner(formatting, points);
     Spinner number = sheet
-        ? spinner(formatting, "保留数字格式", "常规", "两位小数", "千分位", "百分比", "日期")
+        ? spinner(formatting, Words.get("保留数字格式"), Words.get("常规"), Words.get("两位小数"), Words.get("千分位"), Words.get("百分比"), Words.get("日期"))
         : null;
-    Spinner fill = sheet ? spinner(formatting, "保留底色", "浅黄", "浅蓝", "浅绿") : null;
+    Spinner fill = sheet ? spinner(formatting, Words.get("保留底色"), Words.get("浅黄"), Words.get("浅蓝"), Words.get("浅绿")) : null;
     ScrollView scroll = new ScrollView(this);
     scroll.addView(form);
     AlertDialog dialog =
         new AlertDialog.Builder(this)
-            .setTitle(word  ? "编辑段落"
-                    : sheet ? "单元格  ·  " + item.optString("label")
-                            : "编辑文字")
+            .setTitle(word  ? Words.get("编辑段落")
+                    : sheet ? Words.get("单元格  ·  ") + item.optString("label")
+                            : Words.get("编辑文字"))
             .setView(scroll)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("应用",
+            .setNegativeButton(Words.get("取消"), null)
+            .setPositiveButton(Words.get("应用"),
                 (d, w) -> {
                   JSONObject style =
                       obj("part", item.optString("part"), "address", item.optString("label"));
@@ -1950,7 +2012,7 @@ public class Main extends Activity {
                           new String[] {
                               "", "#FFF2CC", "#DBEAFE", "#DCFCE7"}[fill.getSelectedItemPosition()]);
                   } catch (JSONException ex) {
-                    toast("格式无效");
+                    toast(Words.get("格式无效"));
                     return;
                   }
                   int n = type.getSelectedItemPosition();
@@ -1963,14 +2025,14 @@ public class Main extends Activity {
                 })
             .create();
     if (word)
-      form.addView(button("段落排版  ›", false, () -> {
+      form.addView(button(Words.get("段落排版  ›"), false, () -> {
         if (!input.getText().toString().equals(item.optString("text"))
             || type.getSelectedItemPosition() != 0
             || bold.getSelectedItemPosition() + italic.getSelectedItemPosition()
                     + underline.getSelectedItemPosition() + color.getSelectedItemPosition()
                     + sizes.getSelectedItemPosition()
                 != 0) {
-          toast("请先应用文字和格式修改");
+          toast(Words.get("请先应用文字和格式修改"));
           return;
         }
         paragraph(item, dialog);
@@ -2010,11 +2072,11 @@ public class Main extends Activity {
     }
     if (dirty || doc.optBoolean("guest") || doc.optBoolean("hosting")) {
       new AlertDialog.Builder(this)
-          .setTitle("关闭当前文档？")
-          .setMessage("未导出的修改将丢失，协作将断开。")
-          .setNegativeButton("取消", null)
-          .setNeutralButton("放弃并关闭", (d, w) -> close())
-          .setPositiveButton("导出副本", (d, w) -> saveCopy())
+          .setTitle(Words.get("关闭当前文档？"))
+          .setMessage(Words.get("未导出的修改将丢失，协作将断开。"))
+          .setNegativeButton(Words.get("取消"), null)
+          .setNeutralButton(Words.get("放弃并关闭"), (d, w) -> close())
+          .setPositiveButton(Words.get("导出副本"), (d, w) -> saveCopy())
           .show();
     } else
       close();

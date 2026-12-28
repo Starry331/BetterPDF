@@ -837,6 +837,7 @@ impl Client {
             return "COLLAB_CONFLICT: review your draft against the latest document".into();
         }
         match result["errorCode"].as_str() {
+            Some("INVALID_OPERATION") => "Operation ID reused with different content. Review the saved draft.",
             Some("BUSY") => "Collaboration is busy; retry shortly",
             Some("UNAUTHORIZED" | "CLOSED") => "Invitation expired or session ended",
             Some("TEXT_OVERFLOW") => "TEXT_OVERFLOW: adjust the text area or font size",

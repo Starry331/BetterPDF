@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include <tesseract/capi.h>
 #include "tessocr.h"
+extern int bpdf_scan_digest(const unsigned char *, size_t, unsigned char *);
 static bool stop_ocr(void *stop, int words) {
     (void)words;
     return stop && bpdf_interrupted(stop);
@@ -12,18 +13,22 @@ static int stop_writer(fz_context *ctx,void *stop,int page,int percent) {
 // One handle per export, used only under the Rust OCR guard. The context
 // must outlive TessBaseAPI because MuPDF owns the Leptonica allocator.
 typedef struct {
+    char *text;
+    unsigned char digest[32];
+    int width, height, dpi;
+} scan_result;
+typedef struct {
     fz_context *ctx;
     pdf_document *doc;
     TessBaseAPI *api;
     int pages;
-    char *text;
-    unsigned char digest[32];
-    int width, height, dpi;
+    // Bounded to one current TSV plus three small recent scans (<=768 KiB).
+    scan_result recent[4];
 } bpdf_ocr;
 
 void bpdf_ocr_drop(bpdf_ocr *s) {
     if (!s) return;
-    if (s->text) TessDeleteText(s->text);
+    for (int i=0;i<4;++i) if (s->recent[i].text) TessDeleteText(s->recent[i].text);
     if (s->api) ocr_fin(s->ctx, s->api);
     if (s->doc) pdf_drop_document(s->ctx, s->doc);
     fz_drop_context(s->ctx);
@@ -75,15 +80,32 @@ const char *bpdf_ocr_read(bpdf_ocr *s, int index, float scale, const void *stop)
         pix=fz_new_pixmap_from_page(ctx,page,matrix,fz_device_gray(ctx),0);
         int dpi=(int)roundf(72*scale);
         unsigned char digest[32];
-        fz_sha256 hash;
-        fz_sha256_init(&hash);
-        for (int y=0;y<pix->h;y++)
-            fz_sha256_update(&hash,pix->samples+(ptrdiff_t)y*pix->stride,pix->w);
-        fz_sha256_final(&hash,digest);
+        if (pix->stride!=pix->w || !bpdf_scan_digest(pix->samples,(size_t)pix->w*pix->h,digest)) {
+            fz_sha256 hash;
+            fz_sha256_init(&hash);
+            for (int y=0;y<pix->h;y++)
+                fz_sha256_update(&hash,pix->samples+(ptrdiff_t)y*pix->stride,pix->w);
+            fz_sha256_final(&hash,digest);
+        }
         // Only reuse an exact raster from this immutable document and model.
-        if (!s->text || s->width!=pix->w || s->height!=pix->h || s->dpi!=dpi ||
-            memcmp(digest,s->digest,sizeof(digest))!=0) {
-            if (s->text) { TessDeleteText(s->text); s->text=NULL; }
+        int hit=0;
+        while (hit<4) {
+            scan_result *r=&s->recent[hit];
+            if (r->text && r->width==pix->w && r->height==pix->h && r->dpi==dpi &&
+                !memcmp(digest,r->digest,sizeof(digest))) break;
+            hit++;
+        }
+        scan_result *result=&s->recent[0];
+        if (hit<4) {
+            scan_result saved=s->recent[hit];
+            memmove(result+1,result,hit*sizeof(*result));
+            *result=saved;
+        } else {
+            if (result->text && strlen(result->text)<=262144) {
+                if (s->recent[3].text) TessDeleteText(s->recent[3].text);
+                memmove(result+1,result,3*sizeof(*result));
+            } else if (result->text) TessDeleteText(result->text);
+            memset(result,0,sizeof(*result));
             monitor=TessMonitorCreate();
             if (!monitor) fz_throw(ctx,FZ_ERROR_LIMIT,"Missing OCR monitor");
             TessMonitorSetCancelThis(monitor,(void*)stop);
@@ -94,11 +116,11 @@ const char *bpdf_ocr_read(bpdf_ocr *s, int index, float scale, const void *stop)
             TessBaseAPISetPageSegMode(s->api,PSM_AUTO);
             if (stop_ocr((void*)stop,0) || TessBaseAPIRecognize(s->api,monitor)!=0)
                 fz_throw(ctx,FZ_ERROR_ABORT,"Recognition stopped");
-            s->text=TessBaseAPIGetTsvText(s->api,0);
-            if (!s->text || strlen(s->text)>4194304)
+            result->text=TessBaseAPIGetTsvText(s->api,0);
+            if (!result->text || strlen(result->text)>4194304)
                 fz_throw(ctx,FZ_ERROR_LIMIT,"OCR page too large");
-            memcpy(s->digest,digest,sizeof(digest));
-            s->width=pix->w; s->height=pix->h; s->dpi=dpi;
+            memcpy(result->digest,digest,sizeof(digest));
+            result->width=pix->w; result->height=pix->h; result->dpi=dpi;
         }
     }
     fz_always(ctx) {
@@ -108,7 +130,7 @@ const char *bpdf_ocr_read(bpdf_ocr *s, int index, float scale, const void *stop)
         fz_drop_page(ctx,page);
     }
     fz_catch(ctx) { fz_ignore_error(ctx); return NULL; }
-    return s->text;
+    return s->recent[0].text;
 }
 // A heading over an image is not a searchable page. Retain only ordinary
 // text pages without images, annotations, optional content or page groups.

@@ -126,7 +126,7 @@ struct PageCanvas: UIViewRepresentable {
     view.select = select
     view.show(image, on: page)
     view.isAccessibilityElement = true
-    view.accessibilityLabel = "第 \(page+1) 页"
+    view.accessibilityLabel = (inEnglish ? "Page \(page+1)" : "第 \(page+1) 页")
     view.accessibilityIdentifier = "page-canvas"
   }
 }
@@ -163,7 +163,7 @@ struct ExportResult: View {
       ScrollView {
         VStack(spacing: 12) {
           Image(systemName: "checkmark.circle.fill").font(.system(size: 42)).foregroundStyle(.green)
-          Text(saved ? "已保存到文件" : "副本已生成").font(.title2.bold()).accessibilityIdentifier(
+          Text(saved ? ui("已保存到文件") : ui("副本已生成")).font(.title2.bold()).accessibilityIdentifier(
             "result-ready")
           Text(file.lastPathComponent).lineLimit(2).truncationMode(.middle)
           if let after {
@@ -174,7 +174,7 @@ struct ExportResult: View {
                   ByteCountFormatter.string(fromByteCount: before, countStyle: .file) + " → "
                     + ByteCountFormatter.string(fromByteCount: after, countStyle: .file)
                 ).font(.headline.monospacedDigit())
-                Text(before == after ? "大小未变" : String(format: "减少 %.1f%%", saved)).font(
+                Text(before == after ? ui("大小未变") : String(format: ui("减少 %.1f%%"), saved)).font(
                   .subheadline.weight(.semibold)
                 ).foregroundStyle(before == after ? Color.secondary : Color.green)
               }.accessibilityElement(children: .combine).accessibilityIdentifier("size-comparison")
@@ -192,19 +192,19 @@ struct ExportResult: View {
           Button {
             saving = true
           } label: {
-            Label("存储到文件", systemImage: "folder").frame(maxWidth: .infinity)
+            Label(ui("存储到文件"), systemImage: "folder").frame(maxWidth: .infinity)
           }
           .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 6)
           .accessibilityIdentifier("save-file")
           Button {
             sharing = true
           } label: {
-            Label("分享副本", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+            Label(ui("分享副本"), systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
           }
           .controlSize(.large).buttonStyle(.bordered)
         }.padding(.horizontal, 24)
       }
-      .toolbar { Button("完成") { dismiss() }.accessibilityIdentifier("result-done") }
+      .toolbar { Button(ui("完成")) { dismiss() }.accessibilityIdentifier("result-done") }
       .sheet(isPresented: $sharing) { Share(url: file) }
       .sheet(isPresented: $saving) {
         SaveCopy(file: file) { url in

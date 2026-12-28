@@ -32,6 +32,8 @@ struct Workspace {
     source_warnings: Vec<String>,
     id: String,
     share: Option<TempDir>,
+    previews: bpdf_core::cache::Recent<(String,u64,u32), Arc<TempPath>>,
+    print: Option<(String, TempDir, Option<TempPath>)>,
 }
 impl Workspace {
     fn new() -> Result<Self, String> {
@@ -51,9 +53,12 @@ impl Workspace {
             id: String::new(),
             files: tempfile::tempdir().map_err(|_| "Cannot create workspace")?,
             share: None,
+            print: None,
+            previews: bpdf_core::cache::Recent::new(48 << 20, 6),
         })
     }
     fn reset(&mut self) {
+        self.previews.clear();
         self.host = None;
         if let Some(client) = self.client.take() {
             client.connections.close()
@@ -199,10 +204,37 @@ impl Workspace {
             self.recovery = Some(root.into())
         }
         let cmd = q["op"].as_str().unwrap_or("");
+        if cmd == "print" {
+            let mut request=q.clone();
+            request["op"]=json!(if self.pdf.is_some() {"save"} else {"office_pdf"});
+            let mut out=self.run(&request,cancel)?;
+            let directory=self.share.take().ok_or("Missing print file")?;
+            let path=directory.path().join("Better PDF.pdf");
+            if out["path"]!=json!(path) {return Err("Missing print file".into())}
+            let pages=if let Some(document)=&self.pdf {document.info().1}
+                else {Document::import(&path,"",self.files.path())?.info().1};
+            let id=uuid::Uuid::new_v4().to_string();
+            out["printId"]=json!(id);
+            out["pages"]=json!(pages);
+            self.print=Some((id,directory,None));
+            return Ok(out)
+        }
+        if matches!(cmd,"printRange"|"finishPrint") {
+            let (_,directory,selection)=self.print.as_mut().filter(|(id,_,_)|q["printId"]==*id)
+                .ok_or("Print session ended")?;
+            if cmd=="finishPrint" {self.print=None;return Ok(json!({}))}
+            let doc=Document::import(&directory.path().join("Better PDF.pdf"),"",self.files.path())?;
+            let pages=doc.configured(doc.info().0,0,"batch_extract",q,cancel)?;
+            let dest=directory.path().join(format!("{}.pdf",uuid::Uuid::new_v4()));
+            *selection=Some(pages.persist_noclobber(&dest).map_err(|_|"Print staging failed")
+                .and_then(|_|TempPath::try_from_path(dest.clone()).map_err(|_|"Invalid print file"))?);
+            return Ok(json!({"path":dest}))
+        }
         if cmd == "storage" {
             let root = self.recovery.as_ref().ok_or("Recovery unavailable")?;
             let mut stats = crate::typing::run(root, "", &json!({"action":"stats"}))?;
-            stats["cacheBytes"] = json!(self.pdf.as_ref().map_or(0, |pdf| pdf.cache_bytes(q["clearCache"] == true)));
+            if q["clearCache"]==true {self.previews.clear()}
+            stats["cacheBytes"] = json!(self.previews.bytes()+self.pdf.as_ref().map_or(0, |pdf| pdf.cache_bytes(q["clearCache"] == true)));
             return Ok(stats);
         }
         if matches!(cmd, "recoveries" | "recover" | "forgetRecovery") {
@@ -488,6 +520,9 @@ impl Workspace {
             );
             self.client = Some(client);
             if let Some(next) = result? {
+                // A received PDF starts at local revision zero even when the
+                // host advanced. Never reuse pixels from the previous snapshot.
+                self.previews.clear();
                 self.pdf = Some(next)
             }
             return self.summary();
@@ -598,13 +633,19 @@ impl Workspace {
                 self.summary()
             }
             "render" | "png" => {
-                let bytes = doc.render(local, page, 1.75, cancel)?;
-                let path = self.files.path().join("Preview.png");
-                fs::write(&path, bytes).map_err(|_| "Cannot save preview")?;
+                bpdf_core::cancelled(cancel)?;
+                let key=(self.id.clone(),local,page);
+                let path=if let Some(file)=self.previews.get(&key) {file} else {
+                    let file=Arc::new(doc.render_file(local,page,1.75,cancel)?);
+                    let size=fs::metadata(&**file).map_err(|_|"Cannot read preview")?.len();
+                    if size==0 || size>48<<20 {return Err("Invalid preview size".into())}
+                    self.previews.put(key,file.clone(),size as usize);
+                    file
+                };
                 if command == "png" {
                     return self.publish(&path, "png", vec![], cancel);
                 }
-                Ok(json!({"path":path}))
+                Ok(json!({"path":&**path}))
             }
             "find" => match doc.search(
                 local,
@@ -938,6 +979,26 @@ mod scan_tests {
         let doc=state.run(&json!({"op":"scan_finish","files":[dest,dest,dest]}),&cancel)?;
         assert_eq!(doc["pages"],3);
         let mut q=json!({"op":"page_grid","page":0,"revision":doc["revision"],"documentId":doc["documentId"]});
+        let mut preview=q.clone();
+        preview["op"]=json!("render");
+        let first=state.dispatch(&preview,&cancel)?["path"].clone();
+        assert_eq!(state.dispatch(&preview,&cancel)?["path"],first);
+        let storage=json!({"op":"storage","recoveryRoot":dir.join("recovery")});
+        assert!(state.dispatch(&storage,&cancel)?["cacheBytes"].as_u64().unwrap()>0);
+        assert_eq!(state.dispatch(&json!({"op":"storage","clearCache":true}),&cancel)?["cacheBytes"],0);
+        assert!(!Path::new(first.as_str().unwrap()).exists());
+        preview["op"]=json!("print");
+        let job=state.dispatch(&preview,&cancel)?;
+        assert_eq!(job["pages"],3);
+        let mut range=json!({"op":"printRange","printId":job["printId"],"order":[1,3]});
+        let result=state.dispatch(&range,&cancel)?;
+        let subset=Path::new(result["path"].as_str().unwrap());
+        assert_eq!(Document::import(subset,"",dir)?.info().1,2);
+        range["order"]=json!([4]);
+        assert!(state.dispatch(&range,&cancel).is_err());
+        state.dispatch(&json!({"op":"finishPrint","printId":job["printId"]}),&cancel)?;
+        assert!(!subset.exists());
+        assert!(state.dispatch(&range,&cancel).is_err());
         let grid=state.run(&q,&cancel)?;
         assert_eq!(grid["images"].as_array().unwrap().len(),3);
         assert!(!grid["images"][0].as_str().unwrap().is_empty());

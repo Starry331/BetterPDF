@@ -24,7 +24,7 @@ private struct Paper: Identifiable {
     guard data.count <= 64<<20,let source = CGImageSourceCreateWithData(data as CFData,nil),
           let image = CGImageSourceCreateThumbnailAtIndex(source,0,[
             kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:3508,
-            kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else { throw Problem("照片无法读取") }
+            kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary) else { throw Problem(ui("照片无法读取")) }
     let dir = folder.appending(path:UUID().uuidString)
     try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
     let file = dir.appending(path:"source.jpg")
@@ -50,7 +50,7 @@ private struct DocumentCamera: UIViewControllerRepresentable {
     init(_ owner:DocumentCamera){self.owner=owner}
     func documentCameraViewControllerDidCancel(_ controller:VNDocumentCameraViewController){owner.finish(nil,nil)}
     func documentCameraViewController(_ controller:VNDocumentCameraViewController,didFinishWith scan:VNDocumentCameraScan){owner.finish(scan,nil)}
-    func documentCameraViewController(_ controller:VNDocumentCameraViewController,didFailWithError error:Error){owner.finish(nil,"无法拍摄，请检查相机权限或从照片导入。")}
+    func documentCameraViewController(_ controller:VNDocumentCameraViewController,didFailWithError error:Error){owner.finish(nil,ui("无法拍摄，请检查相机权限或从照片导入。"))}
   }
   func makeCoordinator()->Delegate {Delegate(self)}
   func makeUIViewController(context:Context)->VNDocumentCameraViewController{
@@ -77,7 +77,7 @@ struct ScanStudio:View {
   @State private var crop=false
   @State private var discard=false
   @State private var points=[0.0,0,1,0,1,1,0,1]
-  private let filters=["原色","增强","灰度","票据","黑白"]
+  private let filters=[ui("原色"),ui("增强"),ui("灰度"),ui("票据"),ui("黑白")]
   private func work(_ message:String,_ perform:@escaping (String)async throws->Void){
     guard busy.isEmpty else{return}
     busy=message;cancelled=false;token=UUID().uuidString
@@ -94,21 +94,21 @@ struct ScanStudio:View {
     image=UIImage(contentsOfFile:result.0.path)
     pages[index].detected=result.1
   }
-  private func preview(){work("正在处理"){id in try await refresh(id)}}
+  private func preview(){work(ui("正在处理")){id in try await refresh(id)}}
   private func add(_ items:[PhotosPickerItem],_ scan:VNDocumentCameraScan?=nil){
     let count=scan?.pageCount ?? items.count
-    guard count>0,count+pages.count<=60 else{error="一次最多 60 页";return}
-    work("读取照片"){id in
+    guard count>0,count+pages.count<=60 else{error=ui("一次最多 60 页");return}
+    work(ui("读取照片")){id in
       let start=pages.count,dir=folder
       do {
       for i in 0..<count {
         if cancelled{break}
-        busy="正在导入 \(i+1) / \(count)"
+        busy=(inEnglish ? "Importing \(i+1) / \(count)" : "正在导入 \(i+1) / \(count)")
         let data:Data?
         if let scan {
           data=await Task.detached(priority:.userInitiated){autoreleasepool{scan.imageOfPage(at:i).jpegData(compressionQuality:0.98)}}.value
         }else{data=try await items[i].loadTransferable(type:Data.self)}
-        guard let data else{throw Problem("无法打开第 \(i+1) 张照片")}
+        guard let data else{throw Problem((inEnglish ? "Cannot open photo \(i+1)" : "无法打开第 \(i+1) 张照片"))}
         let page=try await Task.detached(priority:.userInitiated){try Paper.store(data,in:dir,camera:scan != nil)}.value
         pages.append(page)
       }
@@ -126,11 +126,11 @@ struct ScanStudio:View {
     }
   }
   private func createPDF(){
-    work("生成 PDF"){id in
+    work(ui("生成 PDF")){id in
       var files=[String]()
       for (i,page) in pages.enumerated(){
         if cancelled{return}
-        busy="校正页面 \(i+1) / \(pages.count)"
+        busy=(inEnglish ? "Correcting page \(i+1) / \(pages.count)" : "校正页面 \(i+1) / \(pages.count)")
         let (url,_)=try await Task.detached(priority:.userInitiated){try page.render(false,id)}.value
         files.append(url.path)
       }
@@ -145,10 +145,10 @@ struct ScanStudio:View {
   private func cleanup(){try? FileManager.default.removeItem(at:folder)}
   @ViewBuilder private var sources:some View{
     if VNDocumentCameraViewController.isSupported {
-      Button("拍摄",systemImage:"camera.fill"){camera=true}.buttonStyle(.borderedProminent)
+      Button(ui("拍摄"),systemImage:"camera.fill"){camera=true}.buttonStyle(.borderedProminent)
     }
     PhotosPicker(selection:$picks,maxSelectionCount:max(1,60-pages.count),selectionBehavior:.ordered,matching:.images){
-      Label("照片",systemImage:"photo.on.rectangle")
+      Label(ui("照片"),systemImage:"photo.on.rectangle")
     }.buttonStyle(.bordered)
   }
   @ViewBuilder private var picture:some View{
@@ -185,60 +185,60 @@ struct ScanStudio:View {
       VStack(spacing:10){
         if pages.isEmpty{
           Spacer()
-          ContentUnavailableView("扫描纸质文件",systemImage:"document.viewfinder",description:Text("拍摄或按顺序选择照片，自动找边、校正透视，合成一份 PDF。"))
+          ContentUnavailableView(ui("扫描纸质文件"),systemImage:"document.viewfinder",description:Text(ui("拍摄或按顺序选择照片，自动找边、校正透视，合成一份 PDF。")))
           HStack{sources}.controlSize(.large)
           Spacer()
         }else{
           picture
           if crop{
-            Text("拖动四角贴合纸张边缘").font(.footnote)
+            Text(ui("拖动四角贴合纸张边缘")).font(.footnote)
             HStack{
-              Button("返回"){crop=false;preview()}
+              Button(ui("返回")){crop=false;preview()}
               Spacer()
-              Button("应用裁剪"){pages[index].corners=points;crop=false;preview()}.buttonStyle(.borderedProminent)
+              Button(ui("应用裁剪")){pages[index].corners=points;crop=false;preview()}.buttonStyle(.borderedProminent)
             }
           }else{
             if pages[index].auto && pages[index].detected==nil && busy.isEmpty {
-              Text("未确认纸张边缘，已保留全图").font(.caption).foregroundStyle(.secondary)
+              Text(ui("未确认纸张边缘，已保留全图")).font(.caption).foregroundStyle(.secondary)
             }
-            Picker("滤镜",selection:Binding(get:{pages.indices.contains(index) ? pages[index].filter:1},
+            Picker(ui("滤镜"),selection:Binding(get:{pages.indices.contains(index) ? pages[index].filter:1},
              set:{pages[index].filter=$0;preview()})){
               ForEach(filters.indices,id:\.self){i in Text(filters[i]).tag(i)}
             }.pickerStyle(.segmented)
             HStack{
-              Button("上一页",systemImage:"chevron.left"){index-=1;preview()}.disabled(index==0).labelStyle(.iconOnly)
+              Button(ui("上一页"),systemImage:"chevron.left"){index-=1;preview()}.disabled(index==0).labelStyle(.iconOnly)
               Text("\(index+1) / \(pages.count)").monospacedDigit()
-              Button("下一页",systemImage:"chevron.right"){index+=1;preview()}.disabled(index+1==pages.count).labelStyle(.iconOnly)
+              Button(ui("下一页"),systemImage:"chevron.right"){index+=1;preview()}.disabled(index+1==pages.count).labelStyle(.iconOnly)
               Spacer()
-              Button("裁边",systemImage:"crop"){
+              Button(ui("裁边"),systemImage:"crop"){
                 points=pages[index].corners ?? pages[index].detected ?? [0,0,1,0,1,1,0,1]
                 image=UIImage(contentsOfFile:pages[index].original.path);crop=true
               }
-              Menu("更多",systemImage:"ellipsis.circle"){
-                Button("顺时针旋转 90°"){pages[index].turns=(pages[index].turns+1)%4;preview()}
-                Button("自动找边"){pages[index].auto=true;pages[index].corners=nil;preview()}
-                Button("保留全图"){pages[index].auto=false;pages[index].corners=nil;preview()}
-                Button("将滤镜应用于全部页"){let mode=pages[index].filter;for i in pages.indices{pages[i].filter=mode}}
-                Button("向前移动"){pages.swapAt(index,index-1);index-=1}.disabled(index==0)
-                Button("删除此页",role:.destructive){
+              Menu(ui("更多"),systemImage:"ellipsis.circle"){
+                Button(ui("顺时针旋转 90°")){pages[index].turns=(pages[index].turns+1)%4;preview()}
+                Button(ui("自动找边")){pages[index].auto=true;pages[index].corners=nil;preview()}
+                Button(ui("保留全图")){pages[index].auto=false;pages[index].corners=nil;preview()}
+                Button(ui("将滤镜应用于全部页")){let mode=pages[index].filter;for i in pages.indices{pages[i].filter=mode}}
+                Button(ui("向前移动")){pages.swapAt(index,index-1);index-=1}.disabled(index==0)
+                Button(ui("删除此页"),role:.destructive){
                   let old=pages.remove(at:index)
                   try? FileManager.default.removeItem(at:old.original.deletingLastPathComponent())
                   index=max(0,index-1);if !pages.isEmpty{preview()}
                 }
               }.labelStyle(.iconOnly)
             }.controlSize(.large)
-            HStack{sources.disabled(pages.count>=60);Spacer();Button("生成 PDF",action:createPDF).buttonStyle(.borderedProminent)}
+            HStack{sources.disabled(pages.count>=60);Spacer();Button(ui("生成 PDF"),action:createPDF).buttonStyle(.borderedProminent)}
           }
         }
       }.padding().disabled(!busy.isEmpty).overlay{
         if !busy.isEmpty{
-          VStack{ProgressView(busy);Button("取消"){cancelled=true;token.withCString{bpdf_cancel($0)}}}
+          VStack{ProgressView(busy);Button(ui("取消")){cancelled=true;token.withCString{bpdf_cancel($0)}}}
             .padding(22).background(.regularMaterial,in:.rect(cornerRadius:16))
         }
-      }.navigationTitle("智能扫描").navigationBarTitleDisplayMode(.inline)
-      .toolbar{ToolbarItem(placement:.cancellationAction){Button("关闭"){if pages.isEmpty{cleanup();dismiss()}else{discard=true}}.disabled(!busy.isEmpty)}}
-      .confirmationDialog("放弃本次扫描？",isPresented:$discard){Button("放弃扫描",role:.destructive){cleanup();dismiss()}}
-      .alert("扫描提示",isPresented:Binding(get:{!error.isEmpty},set:{if !$0{error=""}})){Button("好"){} }message:{Text(error)}
+      }.navigationTitle(ui("智能扫描")).navigationBarTitleDisplayMode(.inline)
+      .toolbar{ToolbarItem(placement:.cancellationAction){Button(ui("关闭")){if pages.isEmpty{cleanup();dismiss()}else{discard=true}}.disabled(!busy.isEmpty)}}
+      .confirmationDialog(ui("放弃本次扫描？"),isPresented:$discard){Button(ui("放弃扫描"),role:.destructive){cleanup();dismiss()}}
+      .alert(ui("扫描提示"),isPresented:Binding(get:{!error.isEmpty},set:{if !$0{error=""}})){Button(ui("好")){} }message:{Text(error)}
       #if targetEnvironment(simulator) && DEBUG
       .onAppear {
         if ProcessInfo.processInfo.environment["BPDF_SCAN_FIXTURE"]=="1",pages.isEmpty {

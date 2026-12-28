@@ -101,11 +101,11 @@ final class FileHistory {
         if (c != null && c.moveToFirst() && c.getString(0) != null) {
           String file = c.getString(0);
           if ("com.android.providers.downloads.documents".equals(authority)) return "下载/" + file;
-          return file + " · 系统未提供完整路径";
+          return file + Words.get(" · 系统未提供完整路径");
         }
       }
     } catch (RuntimeException ignored) {}
-    return "系统未提供完整路径";
+    return Words.get("系统未提供完整路径");
   }
 
   void saved(String id, Uri destination) {

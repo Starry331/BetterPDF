@@ -31,24 +31,24 @@ final class PageTools {
     h.pad(body,14,10);
     ScrollView scroll=new ScrollView(h);
     scroll.addView(body);
-    AlertDialog dialog=new AlertDialog.Builder(h).setTitle("选择页面").setView(scroll)
-        .setNegativeButton("取消",null).setPositiveButton("处理",null).create();
+    AlertDialog dialog=new AlertDialog.Builder(h).setTitle(Words.get("选择页面")).setView(scroll)
+        .setNegativeButton(Words.get("取消"),null).setPositiveButton(Words.get("处理"),null).create();
     Map<Integer,TextView> cells=new LinkedHashMap<>();
     Runnable update=()->{
-      for (TextView v:cells.values()) {v.setText("第 "+v.getTag()+" 页");v.setBackgroundColor(h.BG);}
+      for (TextView v:cells.values()) {v.setText(Words.get("第 ")+v.getTag()+Words.get(" 页"));v.setBackgroundColor(h.BG);}
       int i=0;
       for (int n:selected) {
         ++i;
         TextView v=cells.get(n);
-        if(v!=null){v.setText("第 "+n+" 页  ✓"+i);v.setBackgroundColor(h.SOFT);}
+        if(v!=null){v.setText(Words.get("第 ")+n+Words.get(" 页  ✓")+i);v.setBackgroundColor(h.SOFT);}
       }
       Button go=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-      go.setText("处理 "+selected.size()+" 页");go.setEnabled(!selected.isEmpty());
+      go.setText(Words.get("处理 ")+selected.size()+Words.get(" 页"));go.setEnabled(!selected.isEmpty());
     };
     LinearLayout bar=h.stack(true);
-    if(start>0)bar.addView(h.button("上一组",false,()->{dialog.dismiss();open(start-12);}));
+    if(start>0)bar.addView(h.button(Words.get("上一组"),false,()->{dialog.dismiss();open(start-12);}));
     h.flex(bar,h.text("  "+(start+1)+"–"+Math.min(count,start+12)+" / "+count,13,h.MUTED,false));
-    if(start+12<count)bar.addView(h.button("下一组",false,()->{dialog.dismiss();open(start+12);}));
+    if(start+12<count)bar.addView(h.button(Words.get("下一组"),false,()->{dialog.dismiss();open(start+12);}));
     body.addView(bar);
     LinearLayout row=null;
     for (int i=0;i<12 && i+start<count;++i) {
@@ -71,14 +71,14 @@ final class PageTools {
       h.flex(row,cell);h.gap(row,3);
     }
     LinearLayout actions=h.stack(true);h.gap(body,10);
-    h.flex(actions,h.button("全选",false,()->{for(int i=1;i<=count;i++)selected.add(i);update.run();}));
-    h.flex(actions,h.button("清空",false,()->{selected.clear();update.run();}));
+    h.flex(actions,h.button(Words.get("全选"),false,()->{for(int i=1;i<=count;i++)selected.add(i);update.run();}));
+    h.flex(actions,h.button(Words.get("清空"),false,()->{selected.clear();update.run();}));
     body.addView(actions);
-    body.addView(h.text("按选择顺序提取或导出，保留原件",13,h.MUTED,false));
+    body.addView(h.text(Words.get("按选择顺序提取或导出，保留原件"),13,h.MUTED,false));
     dialog.show();update.run();
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-      String[] labels={"提取为 PDF","导出图片 ZIP","顺时针旋转 90°","删除所选页面"};
-      h.options("处理 "+selected.size()+" 页",Arrays.copyOf(labels,selected.size()==count?3:4),i->{
+      String[] labels={Words.get("提取为 PDF"),Words.get("导出图片 ZIP"),Words.get("顺时针旋转 90°"),Words.get("删除所选页面")};
+      h.options(Words.get("处理 ")+selected.size()+Words.get(" 页"),Arrays.copyOf(labels,selected.size()==count?3:4),i->{
         dialog.dismiss();
         h.export(new String[]{"batch_extract","batch_images","batch_rotate","batch_delete"}[i],
             "order",new JSONArray(selected));
@@ -90,9 +90,9 @@ final class PageTools {
     String[] choices=new String[items.length()];
     for(int i=0;i<choices.length;i++){
       JSONObject row=items.optJSONObject(i);
-      choices[i]="第 "+row.optInt("page")+" 页 · "+row.optString("reason");
+      choices[i]=Words.get("第 ")+row.optInt("page")+Words.get(" 页 · ")+row.optString("reason");
     }
-    h.options("核对问题页",choices,i->{
+    h.options(Words.get("核对问题页"),choices,i->{
       JSONObject item=items.optJSONObject(i);
       JSONObject q=obj("op","render","documentId",h.doc.optString("documentId"),
           "revision",h.doc.optLong("revision"),"page",item.optInt("page")-1);
@@ -104,31 +104,31 @@ final class PageTools {
         if(!r.optString("path").isEmpty())page.setImageBitmap(BitmapFactory.decodeFile(r.optString("path")));
         content.addView(page,-1,-2);
         for(String field:new String[]{"source","output"}){
-          content.addView(h.text(field.equals("source")?"原页提取内容":"导出文件回读",15,h.INK,true));
+          content.addView(h.text(field.equals("source")?Words.get("原页提取内容"):Words.get("导出文件回读"),15,h.INK,true));
           String text=item.optString(field);
-          content.addView(h.text(text.isEmpty()?"没有对应文字":text,14,h.MUTED,false));
+          content.addView(h.text(text.isEmpty()?Words.get("没有对应文字"):text,14,h.MUTED,false));
         }
-        content.addView(h.text("最多显示 1,000 字，请在 Office 中核对最终排版。",12,h.MUTED,false));
-        new AlertDialog.Builder(h).setTitle(choices[i]).setView(scroll).setPositiveButton("完成",null)
-            .setNeutralButton("其他问题页",(d,w)->review(items)).show();
+        content.addView(h.text(Words.get("最多显示 1,000 字，请在 Office 中核对最终排版。"),12,h.MUTED,false));
+        new AlertDialog.Builder(h).setTitle(choices[i]).setView(scroll).setPositiveButton(Words.get("完成"),null)
+            .setNeutralButton(Words.get("其他问题页"),(d,w)->review(items)).show();
       });
     });
   }
 
   void compression(){
     LinearLayout form=h.stack(false);h.pad(form,20,6);
-    EditText target=h.field("文件上限（MB，可留空）","");
+    EditText target=h.field(Words.get("文件上限（MB，可留空）"),"");
     target.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
     form.addView(target);
     LinearLayout sizes=h.stack(true);
     for(String n:new String[]{"","2","5","10"})
-      h.flex(sizes,h.button(n.isEmpty()?"不限":n,false,()->target.setText(n)));
+      h.flex(sizes,h.button(n.isEmpty()?Words.get("不限"):n,false,()->target.setText(n)));
     form.addView(sizes);
-    form.addView(h.text("设置上限后，从无损尝试到所选档位，未达到时会提示。",13,h.MUTED,false));
-    AlertDialog dialog=new AlertDialog.Builder(h).setTitle("输出大小 · 原件 "+h.size(h.doc.optLong("bytes")))
-        .setView(form).setNegativeButton("取消",null).create();
+    form.addView(h.text(Words.get("设置上限后，从无损尝试到所选档位，未达到时会提示。"),13,h.MUTED,false));
+    AlertDialog dialog=new AlertDialog.Builder(h).setTitle(Words.get("输出大小 · 原件 ")+h.size(h.doc.optLong("bytes")))
+        .setView(form).setNegativeButton(Words.get("取消"),null).create();
     int index=0;
-    for(String label:new String[]{"无损","大","中","小","极小"}){
+    for(String label:new String[]{Words.get("无损"),Words.get("大"),Words.get("中"),Words.get("小"),Words.get("极小")}){
       String kind=new String[]{"compress","light","balanced","strong","tiny"}[index++];
       h.gap(form,4);
       form.addView(h.button(label,false,()->{
@@ -136,7 +136,7 @@ final class PageTools {
         double mb=0;
         if(!value.isEmpty()){
           try { mb=Double.parseDouble(value); } catch(NumberFormatException ignored) {}
-          if(!(mb>=0.01 && mb<=2048)){target.setError("请输入 0.01–2048 MB");return;}
+          if(!(mb>=0.01 && mb<=2048)){target.setError(Words.get("请输入 0.01–2048 MB"));return;}
         }
         dialog.dismiss();h.export(kind,"targetBytes",(long)(mb*1000000));
       }));
@@ -152,7 +152,7 @@ final class PageTools {
     final RectF dest=new RectF();
     float factor=1, x, y, px, py;
     int index=1;
-    CompareCanvas(Bitmap[] images){super(h);pages=images;setContentDescription("拖动画面对比同一位置");}
+    CompareCanvas(Bitmap[] images){super(h);pages=images;setContentDescription(Words.get("拖动画面对比同一位置"));}
     void zoom(float next){
       float ratio=next/factor;
       x=(x+getWidth()/2f)*ratio-getWidth()/2f;
@@ -187,16 +187,16 @@ final class PageTools {
     if(pages[0]==null||pages[1]==null)return null;
     CompareCanvas image=new CompareCanvas(pages);
     LinearLayout bar=h.stack(true);
-    SeekBar zoom=new SeekBar(h);zoom.setMax(400);zoom.setContentDescription("放大对比");
+    SeekBar zoom=new SeekBar(h);zoom.setMax(400);zoom.setContentDescription(Words.get("放大对比"));
     zoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
       public void onProgressChanged(SeekBar s,int p,boolean u){image.zoom(1+p/100f);}
       public void onStartTrackingTouch(SeekBar s){}
       public void onStopTrackingTouch(SeekBar s){}
     });
-    TextView toggle=h.button("压缩后 · 切换原件",false,()->{});
+    TextView toggle=h.button(Words.get("压缩后 · 切换原件"),false,()->{});
     toggle.setOnClickListener(v->{
       image.index=1-image.index;image.invalidate();
-      toggle.setText(image.index==0?"原件 · 切换压缩后":"压缩后 · 切换原件");
+      toggle.setText(image.index==0?Words.get("原件 · 切换压缩后"):Words.get("压缩后 · 切换原件"));
     });
     h.flex(bar,toggle);h.flex(bar,zoom);form.addView(bar);form.addView(image,-1,h.dp(210));
     return form;

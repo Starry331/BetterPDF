@@ -26,8 +26,8 @@ final class Appearance {
   private String scene="", applied="";
   private boolean dark;
   private Bitmap art;
-  private final String[] accents = {"跟随主题","蓝色","青绿","紫罗兰","玫瑰"};
-  private final String[] lighting = {"随当地时间","日景","夜景"};
+  private final String[] accents = {Words.get("跟随主题"),Words.get("蓝色"),Words.get("青绿"),Words.get("紫罗兰"),Words.get("玫瑰")};
+  private final String[] lighting = {Words.get("随当地时间"),Words.get("日景"),Words.get("夜景")};
 
   Appearance(Main activity) {
     host=activity;
@@ -43,7 +43,7 @@ final class Appearance {
         JSONObject entry=list.getJSONObject(i);
         palettes.put(entry.getString("id"),entry);
       }
-    }catch(Exception e){ host.toast("无法载入主题，已使用默认配色"); }
+    }catch(Exception e){ host.toast(Words.get("无法载入主题，已使用默认配色")); }
     refresh();
   }
 
@@ -142,19 +142,19 @@ final class Appearance {
     });
   }
   private void choose(String setting,String[] values){
-    new AlertDialog.Builder(host).setTitle(setting.equals("tone")?"强调色":"风景光线")
+    new AlertDialog.Builder(host).setTitle(setting.equals("tone")?Words.get("强调色"):Words.get("风景光线"))
       .setSingleChoiceItems(values,choice(setting,values),(d,i)->{
         d.dismiss();prefs.edit().putInt(setting,i).apply();refresh();picker();
-      }).setNegativeButton("取消",null).show();
+      }).setNegativeButton(Words.get("取消"),null).show();
   }
   void picker(){
     ScrollView scroll=new ScrollView(host);
     LinearLayout stack=host.stack(false);
     host.pad(stack,16,10);scroll.addView(stack);
     String selected=prefs.getString("id","system");
-    AlertDialog dialog=new AlertDialog.Builder(host).setTitle("个性化主题").setView(scroll)
-        .setPositiveButton("完成",null).create();
-    stack.addView(host.button((selected.equals("system")?"✓  ":"")+"跟随系统",false,()->{dialog.dismiss();select("system");}));
+    AlertDialog dialog=new AlertDialog.Builder(host).setTitle(Words.get("个性化主题")).setView(scroll)
+        .setPositiveButton(Words.get("完成"),null).create();
+    stack.addView(host.button((selected.equals("system")?"✓  ":"")+Words.get("跟随系统"),false,()->{dialog.dismiss();select("system");}));
     LinearLayout row=null;int i=0;
     for(JSONObject p:palettes.values()){
       if(i++%2==0){row=host.stack(true);stack.addView(row);}else host.gap(row,10);
@@ -172,36 +172,37 @@ final class Appearance {
         card.addView(sample,-1,host.dp(72));
       }
       host.gap(card,4);
-      card.addView(host.text((selected.equals(id)?"✓  ":"")+p.optString("zh"),14,host.INK,true));
+      card.addView(host.text((selected.equals(id)?"✓  ":"")+Words.get(p.optString("zh")),14,host.INK,true));
       host.click(card,()->{dialog.dismiss();select(id);});
       host.flex(row,card);
     }
-    stack.addView(host.button("风景光线 · "+lighting[choice("lighting",lighting)],false,()->{dialog.dismiss();choose("lighting",lighting);}));
-    stack.addView(host.button("强调色 · "+accents[choice("tone",accents)],false,()->{dialog.dismiss();choose("tone",accents);}));
+    stack.addView(host.button(Words.get("风景光线 · ")+lighting[choice("lighting",lighting)],false,()->{dialog.dismiss();choose("lighting",lighting);}));
+    stack.addView(host.button(Words.get("强调色 · ")+accents[choice("tone",accents)],false,()->{dialog.dismiss();choose("tone",accents);}));
     dialog.show();
   }
   private void select(String id){prefs.edit().putString("id",id).apply();refresh();}
   void welcome(){if(!prefs.getBoolean("finished",false))tour();}
   void tour(){
-    String[] titles={"打开第一份文档","搜索你要做的事","保留原件，导出副本"};
-    String[] hints={"点「打开文档」选择 PDF、Word、Excel 或 PPT。双指可缩放 PDF，左右滑动翻页。",
-      "在首页搜索「去水印」「减小体积」或「扫描件」。选择工具和文件，确认操作范围。",
-      "完成后点「导出副本」并选择保存位置。首页可更换主题，随时重看教程。"};
+    String[] titles={Words.get("打开第一份文档"),Words.get("搜索你要做的事"),Words.get("保留原件，导出副本")};
+    String[] hints={Words.get("点「打开文档」选择 PDF、Word、Excel 或 PPT。双指可缩放 PDF，左右滑动翻页。"),
+      Words.get("在首页搜索「去水印」「减小体积」或「扫描件」。选择工具和文件，确认操作范围。"),
+      Words.get("完成后点「导出副本」并选择保存位置。首页可更换主题，随时重看教程。")};
     String[] icons={"file_pdf","text","extract"};
     LinearLayout content=host.stack(false);host.pad(content,24,20);
     ScrollView page=new ScrollView(host);page.addView(content);
     AlertDialog d=new AlertDialog.Builder(host).setView(page).setCancelable(false)
-        .setNegativeButton("跳过",null).setNeutralButton("上一步",null).setPositiveButton("下一步",null).create();
+        .setNegativeButton(Words.get("跳过"),null).setNeutralButton(Words.get("上一步"),null).setPositiveButton(Words.get("下一步"),null).create();
     d.show();
     Runnable finish=()->{prefs.edit().putBoolean("finished",true).apply();d.dismiss();};
     int[] step={0};
     Runnable draw=()->{
       int i=step[0];content.removeAllViews();page.scrollTo(0,0);
       content.addView(host.text("Better PDF     "+(i+1)+" / 3",14,host.MUTED,true));host.gap(content,20);
+      content.addView(host.button("简体中文 / English",false,()->{d.dismiss();Words.toggle(host);}));
       content.addView(host.mark(icons[i],host.BLUE),host.dp(60),host.dp(60));host.gap(content,18);
       content.addView(host.text(titles[i],21,host.INK,true));host.gap(content,12);
       content.addView(host.text(hints[i],16,host.MUTED,false));
-      d.getButton(-1).setText(i==2?"开始使用":"下一步");
+      d.getButton(-1).setText(i==2?Words.get("开始使用"):Words.get("下一步"));
       d.getButton(-3).setVisibility(i>0?View.VISIBLE:View.GONE);
       host.enter(content,0);
     };

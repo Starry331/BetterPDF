@@ -1,10 +1,10 @@
-# Better PDF for iOS and iPadOS · 1.0.2
+# Better PDF for iOS and iPadOS · 1.0.3
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-**Local build 16** · Tap the circular avatar at the top left of Home to open **我的**. Select a picture or restore the default icon. **历史记录** lists up to 12 recently opened documents. **处理记录与保存路径** lists up to 50 generated outputs and shows the last destination confirmed by the system, when available. Reopening a document requires a valid system grant. If the grant expires, select the original file again.
+**Build 18** · Tap the circular avatar at the top left of Home to open **我的**. Select a picture or restore the default icon. **历史记录** lists up to 12 recently opened documents. **处理记录与保存路径** lists up to 50 generated outputs and shows the last destination confirmed by the system, when available. Reopening a document requires a valid system grant. If the grant expires, select the original file again.
 
 In this local build, use **我的 → 自定义常用工具** to set four Home shortcuts. Choosing an existing shortcut swaps the two positions. Set a local nickname under **设置**. The nickname does not change your collaboration identity.
 
@@ -15,9 +15,9 @@ Tap a paragraph or cell to type in the bottom bar. In a PDF, tap **编辑** and 
 **我的 → 设置** has separate switches for recording new activity and showing recent files on Home. Disabling recording preserves existing entries. **清空全部记录** removes recent and processing history, including saved locations. It keeps your avatar, source files, saved outputs and recovery copies. History is local and does not sync. Earlier builds have no records to import.
 
 
-On Home, tap **主题** to preview the ten themes and choose an accent. Search by name, format or purpose. Tap **新手教程** to replay the tour. See [1.0.2 coverage](UPDATE-1.0.2.md).
+On Home, tap **主题** to preview the ten themes and choose an accent. Search by name, format or purpose. Tap **新手教程** to replay the tour. See [1.0.3 coverage](UPDATE-1.0.3.md).
 
-[Download the device IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-iOS-resign.ipa) · [Release scope](UPDATE-1.0.2.md)
+[Download the device IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-iOS-resign.ipa) · [Release scope](UPDATE-1.0.3.md)
 
 **Requires re-signing before installation.** The ARM64 archive targets iOS and iPadOS 18+. It carries a local, ad hoc code signature and contains no provisioning profile. It cannot be installed as downloaded. The development UI is in Simplified Chinese.
 
@@ -37,7 +37,7 @@ python3 scripts/prepare_ocr_models.py
 python3 scripts/ios-ipa.py
 ```
 
-The device build writes `work/mobile-build/BPDF-1.0.2-iOS-resign.ipa` and checks its platform, minimum OS, dynamic libraries, assets, signature structure and ZIP integrity. It contains no test fixtures or simulator test harness. For the following checks, prepare the Mac runtime, install veraPDF in `work/verapdf/install/` and boot a dedicated iPhone 17 Pro simulator named `BPDF · iPhone 17 Pro`.
+The device build writes `work/mobile-build/BPDF-1.0.3-iOS-resign.ipa` and checks its platform, minimum OS, dynamic libraries, assets, signature structure and ZIP integrity. It contains no test fixtures or simulator test harness. For the following checks, prepare the Mac runtime, install veraPDF in `work/verapdf/install/` and boot a dedicated iPhone 17 Pro simulator named `BPDF · iPhone 17 Pro`.
 
 ```sh
 python3 scripts/mobile-engine.py host
@@ -48,7 +48,7 @@ The simulator runs a separate test build. The dev.10 tests covered 109 checks, 3
 
 ## 简体中文
 
-**本地构建 16**　首页点左上角圆形头像进入「我的」，可以选择图片或恢复默认头像。「历史记录」最多保留最近打开的 12 份文件。「处理记录与保存路径」最多保留 50 条生成副本的记录，保存后显示系统确认的最后一个位置。部分文件提供方只返回文件名。打开权限失效时，请重新选择原文件。
+**构建 18**　首页点左上角圆形头像进入「我的」，可以选择图片或恢复默认头像。「历史记录」最多保留最近打开的 12 份文件。「处理记录与保存路径」最多保留 50 条生成副本的记录，保存后显示系统确认的最后一个位置。部分文件提供方只返回文件名。打开权限失效时，请重新选择原文件。
 
 在本地构建中，进入「我的 → 自定义常用工具」可设置四个首页入口，选择已有工具会交换位置。「设置」中的昵称仅在本机显示，不会改变协作身份。
 
@@ -59,9 +59,9 @@ The simulator runs a separate test build. The dev.10 tests covered 109 checks, 3
 「我的 → 设置」可分别关闭记录和首页展示。关闭记录后不会新增条目，已有记录保留。「清空全部记录」移除打开和处理记录及保存路径，保留头像、原文件、导出副本和自动保存。记录仅保存在本机，不跨设备同步。旧版没有记录的文件无法补回。
 
 
-首页点「主题」可预览十套主题、设置强调色。可按名称、格式或用途查找工具。点「新手教程」可再次查看引导。详见 [1.0.2 验证范围](UPDATE-1.0.2.md#简体中文)。
+首页点「主题」可预览十套主题、设置强调色。可按名称、格式或用途查找工具。点「新手教程」可再次查看引导。详见 [1.0.3 验证范围](UPDATE-1.0.3.md#简体中文)。
 
-[下载需重签名的 IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.2/BPDF-1.0.2-iOS-resign.ipa) · [查看验证范围](UPDATE-1.0.2.md#简体中文)
+[下载需重签名的 IPA](https://github.com/Starry331/BetterPDF/releases/download/v1.0.3/BPDF-1.0.3-iOS-resign.ipa) · [查看验证范围](UPDATE-1.0.3.md#简体中文)
 
 **此包不能直接安装。** 支持的构建目标为 iOS 和 iPadOS 18 及以上的 ARM64 设备。包内仅有临时代码签名，未内置个人描述文件。请先核对下载校验值，再在本机签名工具中选择自己的开发团队、匹配的应用标识和包含目标设备的描述文件，嵌入描述文件并使用自己的 Apple 开发身份重签。通过 Xcode 的“设备与模拟器”窗口安装到获授权的设备。请勿上传证书、私钥和描述文件。
 

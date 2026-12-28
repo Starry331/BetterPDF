@@ -23,7 +23,7 @@ struct RecentFile: Codable, Identifiable, Sendable {
     guard let bookmark,
       let url = try? URL(resolvingBookmarkData: bookmark, options: .withoutUI, relativeTo: nil,
                          bookmarkDataIsStale: &stale), url.isFileURL else {
-      throw Problem("文件已移动或访问权限已过期，请重新选择文件。")
+      throw Problem(ui("文件已移动或访问权限已过期，请重新选择文件。"))
     }
     // A successful open always replaces the bookmark, including stale ones.
     return url
@@ -38,12 +38,12 @@ struct ProcessedFile: Codable, Identifiable, Sendable {
 
   static func label(for kind: String) -> String {
     switch kind {
-    case "office_pdf": return "转 PDF"
-    case "odd": return "提取奇数页"
-    case "even": return "提取偶数页"
-    case "duplex": return "交错合并"
-    case "reverse": return "逆序排列"
-    default: return Tool.all.first(where: { $0.id == kind })?.title ?? "导出副本"
+    case "office_pdf": return ui("转 PDF")
+    case "odd": return ui("提取奇数页")
+    case "even": return ui("提取偶数页")
+    case "duplex": return ui("交错合并")
+    case "reverse": return ui("逆序排列")
+    default: return Tool.all.first(where: { $0.id == kind })?.title ?? ui("导出副本")
     }
   }
 }
@@ -113,14 +113,14 @@ actor RecentFiles {
     guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
     let path = url.path(percentEncoded: false)
     if !url.isFileURL || path.isEmpty {
-      rows[index].location = "系统未提供位置"
+      rows[index].location = ui("系统未提供位置")
     } else if let range = path.range(of: "/com~apple~CloudDocs/") {
       rows[index].location = "iCloud Drive/" + path[range.upperBound...]
     } else if let range = path.range(of: "/File Provider Storage/") {
       rows[index].location = "文件/" + path[range.upperBound...]
     } else {
       rows[index].location = path.contains("/Containers/") || path.contains("/var/mobile/") ?
-        url.lastPathComponent + " · 系统未提供公开路径" : path
+        url.lastPathComponent + ui(" · 系统未提供公开路径") : path
     }
     try writeOutputs(rows)
   }
@@ -156,9 +156,9 @@ struct RecentSection: View {
     VStack(spacing: 8) {
       if !files.isEmpty {
         HStack {
-          Text("最近打开").font(.title3.bold())
+          Text(ui("最近打开")).font(.title3.bold())
           Spacer()
-          Button("清空记录") { clearing = true }.foregroundStyle(.tint).frame(minHeight: 44)
+          Button(ui("清空记录")) { clearing = true }.foregroundStyle(.tint).frame(minHeight: 44)
         }
         VStack(spacing: 0) {
           ForEach(files.prefix(expanded ? 12 : 3)) { file in
@@ -177,22 +177,22 @@ struct RecentSection: View {
               Button { remove(file.id) } label: {
                 Image(systemName: "xmark").font(.footnote).foregroundStyle(.secondary)
                   .frame(width: 44, height: 44).contentShape(Rectangle())
-              }.accessibilityLabel("从最近打开移除 " + file.name).accessibilityIdentifier("recent-remove")
+              }.accessibilityLabel(ui("从最近打开移除 ") + file.name).accessibilityIdentifier("recent-remove")
             }.padding(.leading, 16)
             if file.id != files.prefix(expanded ? 12 : 3).last?.id { Divider().padding(.leading, 46) }
           }
           if files.count > 3 {
-            Button(expanded ? "收起" : "查看全部（\(files.count)）") { expanded.toggle() }
+            Button(expanded ? ui("收起") : (inEnglish ? "See all (\(files.count))" : "查看全部（\(files.count)）")) { expanded.toggle() }
               .foregroundStyle(.tint).frame(minHeight: 44)
           }
         }.background(skin.surface, in: .rect(cornerRadius: 18))
       }
     }
     .task { files = await RecentFiles.shared.read() }
-    .alert("清空最近打开？", isPresented: $clearing) {
-      Button("取消", role: .cancel) {}
-      Button("清空", role: .destructive) { remove(nil) }
-    } message: { Text("只移除本机的打开记录，原文件和自动保存的副本都会保留。") }
-    .alert("无法移除记录，请重试", isPresented: $failed) { Button("好") {} }
+    .alert(ui("清空最近打开？"), isPresented: $clearing) {
+      Button(ui("取消"), role: .cancel) {}
+      Button(ui("清空"), role: .destructive) { remove(nil) }
+    } message: { Text(ui("只移除本机的打开记录，原文件和自动保存的副本都会保留。")) }
+    .alert(ui("无法移除记录，请重试"), isPresented: $failed) { Button(ui("好")) {} }
   }
 }
