@@ -17,8 +17,12 @@
  function savePreset(){try{localStorage.setItem(presetKey,JSON.stringify(safePreset(options)));presetSaved=true;}catch{onerror(t('未能保存常用参数。','Could not save preset.'));}}
  function forgetPreset(){try{localStorage.removeItem(presetKey);presetSaved=false;}catch{onerror(t('未能删除常用参数。','Could not remove preset.'));}}
  let imagePage=$state(1),watermarkKind=$state('text');let imageSelection=$state<{bounds:number[];image:string;candidates:{id:number;rect:number[];hash:string}[]}|null>(null);
- let busy=$state(false);let preview=$state<{pages:number;selected:number;message:string;image?:string;affected?:number;instances?:number;remaining?:[number,number]|null;sampleSizes?:[number,number]|null}|null>(null);let previewError=$state('');let localError=$state('');let folderName=$state(untrack(()=>'BPDF-'+tool.id));let showPassword=$state(false);
- const signature=$derived(JSON.stringify([tool.id,files,options]));let generation=0;
+ let busy=$state(false);let preview=$state<{pages:number;selected:number;message:string;original?:string;image?:string;affected?:number;instances?:number;remaining?:[number,number]|null;sampleSizes?:[number,number]|null}|null>(null);let previewError=$state('');let localError=$state('');let folderName=$state(untrack(()=>'BPDF-'+tool.id));let showPassword=$state(false);
+ let targetMB=$state<number|undefined>();
+ function modal(el:HTMLDialogElement){el.showModal()}
+ let compare=$state(false),original=$state(false),zoom=$state(2);
+ const invalidTarget=$derived(targetMB!==undefined&&(!Number.isFinite(targetMB)||targetMB<0.01||targetMB>2048));
+ const signature=$derived(JSON.stringify([tool.id,files,options,targetMB]));let generation=0;
  let inspecting=$state<AbortController|null>(null);
  function cancelInspection(){inspecting?.abort();}
  function filename(path:string){return sourceName&&path===initial[0]?sourceName:path.split(/[\\/]/).pop()||'document';}
@@ -53,8 +57,8 @@
   return '';
  });
  const needsPreview=$derived((tool.id==='clear_reviews'||tool.id==='delete'||tool.id==='remove_watermark')&&!preview);
- const cannotStart=$derived(!files.length||busy||!!inputHint||needsPreview);
- function parameters(){return {...$state.snapshot(options),pages:pageRange(options.pages)};}
+ const cannotStart=$derived(invalidTarget||!files.length||busy||!!inputHint||needsPreview);
+ function parameters(){return {...$state.snapshot(options),...(targetMB?{targetBytes:Math.floor(targetMB*1000000)}:{}),pages:pageRange(options.pages)};}
  export function acceptFiles(paths:string[]){
   if(busy){onerror(t('请等待当前操作完成。','Wait for the current action to finish.'));return;}
   const result=selectInputs(files,paths,tool.input||['pdf'],multiple);
@@ -132,6 +136,15 @@
        {#each compressionPresets as level}<button type="button" aria-pressed={level.id===options.quality} disabled={busy && !inspecting} onclick={()=>{if(options.quality!==level.id){options.quality=level.id;presetSaved=false}}}>{t(level.zh,level.en)}</button>{/each}
       </div>
       <p class="hint" aria-live="polite">{t(compression.hint,compression.hintEn)}</p>
+      <details><summary>{t('按大小压缩（可选）','Target size (optional)')}</summary>
+       <div class="sizes">
+        {#each [2,5,10] as mb}<button type="button" aria-pressed={targetMB===mb} onclick={()=>targetMB=mb}>{mb} MB</button>{/each}
+        <button type="button" onclick={()=>targetMB=undefined}>{t('清除','Reset')}</button>
+       </div>
+       <label>{t('每份文件上限（MB）','Limit per file (MB)')}<input type="number" min="0.01" step="0.01" max="2048" bind:value={targetMB}/></label>
+       {#if invalidTarget}<p class="error-message">0.01 – 2048 MB</p>{/if}
+      </details>
+      {#if targetMB}<p class="hint">{t('从无损尝试至当前档位，未达标会提示。预览展示当前档位的样张。','Tries lossless through the selected level. Reports misses. Preview shows this level only.')} · {targetMB} MB</p>{/if}
      </div>
      {:else if field==='language'}<label class="wide">{autoOCR?t('扫描页识别','Scanned pages'):t('识别语言','OCR languages')}<select bind:value={options.language}><option value="chi_sim+chi_tra+eng">{autoOCR?t('自动','Automatic'):t('简体中文 + 繁体中文 + 英文','Simplified + Traditional Chinese + English')}</option><option value="chi_sim+eng">{t('简体中文 + 英文','Simplified Chinese + English')}</option><option value="chi_tra+eng">{t('繁体中文 + 英文','Traditional Chinese + English')}</option><option value="eng">English</option></select></label>
      {:else if field==='colorMode'}<label class="wide">{t('颜色模式','Color mode')}<select bind:value={options.colorMode}><option value="gray">{t('灰度','Grayscale')}</option><option value="mono">{t('纯黑白','Monochrome')}</option></select></label>{/if}
@@ -147,7 +160,9 @@
    {#if tool.id==='compress' && options.quality!=='lossless'}<p class="hint">{t('有损压缩可能改变表单和批注。','Lossy compression can affect forms and annotations.')}</p>{/if}
    {#if tool.id==='caj_pdf'}<p class="hint">{t('支持标准 CAJ 的 PDF 数据恢复及单页 JPEG 型 HN。其他编码会明确报错。','Supports standard CAJ PDF recovery and single-JPEG-page HN. Other encodings are rejected explicitly.')}</p>{/if}
    {#if inputHint}<p class="hint">{inputHint}</p>{:else if needsPreview&&files.length&&!inspecting&&!previewError}<p class="hint">{t('请先生成预览，确认移除范围。','Preview and confirm the removal scope first.')}</p>{/if}{#if localError}<p class="error-message">{localError}</p>{/if}
-  </div><div class="preview-panel"><div class="field-heading"><span>{t('预览','Preview')}</span>{#if inspecting}<button class="text-button" onclick={cancelInspection}><X size={15}/>{t('取消预览','Cancel preview')}</button>{:else}<button class="text-button" disabled={!files.length||busy||!!inputHint} onclick={inspect}><Eye size={15}/>{t('生成预览','Preview')}</button>{/if}</div>{#if preview?.image}<img use:motion={{key:preview.image,kind:'item'}} src={preview.image} alt={t('处理预览','Processing preview')}/>{#if preview.remaining}<p>{t('删除后保留','Remaining pages')} {preview.remaining[0]}{t(' 页','')} · {t('首张保留页为原第','First retained source page')} {preview.remaining[1]}{t(' 页','')}</p>{:else}<p>{preview.message.startsWith('First selected')?t('处理后预览 · 首个选中页','Processed preview · first selected page'):t('原文件预览','Source preview')}</p>{/if}{#if tool.id==='merge'}<p>{files.length} {t('个文件，合并后共','files →')} {preview.pages} {t('页','pages')}</p>
+  </div><div class="preview-panel"><div class="field-heading"><span>{t('预览','Preview')}</span>{#if inspecting}<button class="text-button" onclick={cancelInspection}><X size={15}/>{t('取消预览','Cancel preview')}</button>{:else}<button class="text-button" disabled={!files.length||busy||!!inputHint} onclick={inspect}><Eye size={15}/>{t('生成预览','Preview')}</button>{/if}</div>{#if preview?.image}
+    {#if preview.original}<button class="text-button" onclick={()=>{original=false;compare=true}}>{t('放大对比原件','Compare zoomed sample')}</button>{/if}
+    <img use:motion={{key:preview.image,kind:'item'}} src={preview.image} alt={t('处理预览','Processing preview')}/>{#if preview.remaining}<p>{t('删除后保留','Remaining pages')} {preview.remaining[0]}{t(' 页','')} · {t('首张保留页为原第','First retained source page')} {preview.remaining[1]}{t(' 页','')}</p>{:else}<p>{preview.message.startsWith('First selected')?t('处理后预览 · 首个选中页','Processed preview · first selected page'):t('原文件预览','Source preview')}</p>{/if}{#if tool.id==='merge'}<p>{files.length} {t('个文件，合并后共','files →')} {preview.pages} {t('页','pages')}</p>
    {:else if tool.id==='blank_page'}<p>{t(`在第 ${options.pages} 页后插入空白页，共 ${preview.pages+1} 页`,`Blank sheet after page ${options.pages} · ${preview.pages+1} pages total`)}</p>
    {:else if tool.id==='clear_reviews'}<p>{t(`将从 ${preview.affected} 页中清除 ${preview.instances} 处标记`,`Remove ${preview.instances} marks on ${preview.affected} pages`)}</p>
    {:else if tool.id==='split'}<p>{preview.pages} {t('页，拆分为','pages →')} {Math.ceil(preview.pages/options.chunk)} {t('个文件','files')}</p>
@@ -164,4 +179,19 @@
 .sizes button[aria-pressed=true] { color:white;background:#3466d8;font-weight:600 }
 .sizes + .hint { margin-top: 8px; }
 .saving {display:block;font-variant-numeric:tabular-nums;margin-top:4px}
-.page-presets{display:flex;flex-wrap:wrap;gap:6px}.page-presets small{width:100%;color:var(--muted)}</style>
+.page-presets{display:flex;flex-wrap:wrap;gap:6px}.page-presets small{width:100%;color:var(--muted)}
+.compare{width:min(94vw,920px);border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:16px}
+.compare::backdrop{background:#10152099}
+.compare header{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.compare div{height:72vh;overflow:auto}.compare img{max-width:none}
+.compare button[aria-pressed=true]{color:var(--blue);background:var(--blue-soft)}
+</style>
+
+
+{#if compare && preview?.original && preview.image}
+ <dialog class="compare" use:modal onclose={()=>compare=false} aria-label={t('画质对比','Quality comparison')}>
+  <header>{#each [true,false] as before}<button class="secondary" aria-pressed={original===before} onclick={()=>original=before}>{before?t('原件','Before'):t('压缩样张','Sample')}</button>{/each}
+   <input type="range" min="1" max="5" step=".25" bind:value={zoom} aria-label={t('缩放','Zoom')}/><button class="text-button" onclick={()=>compare=false}>{t('关闭','Close')}</button></header>
+  <div><img src={original?preview.original:preview.image} style:width={zoom*100+'%'} alt={t('同位置画质对比','Aligned comparison')}/></div>
+ </dialog>
+{/if}

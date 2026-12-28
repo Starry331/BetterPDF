@@ -13,6 +13,7 @@ fn main() {
         .unwrap_or_else(|| base.join("build/release"));
     println!("cargo:rerun-if-changed=native/pdf.c");
     println!("cargo:rerun-if-changed=native/search.h");
+    println!("cargo:rerun-if-changed=native/scan.h");
     println!("cargo:rerun-if-changed=native/objects.h");
     println!("cargo:rerun-if-changed=native/archive.h");
     println!("cargo:rerun-if-changed=native/tools.h");

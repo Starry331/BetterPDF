@@ -139,6 +139,19 @@ static void draw_replacement(fz_context *ctx, pdf_document *doc, pdf_page *page,
     fz_catch(ctx) { fz_rethrow(ctx); }
 }
 
+// Fixed-point coordinates (one million units per axis) in the same rotated, cropped space as the rendered bitmap.
+static void append_hit_box(fz_context *ctx, fz_buffer *list, fz_rect page, fz_rect rect) {
+    float w = page.x1 - page.x0, h = page.y1 - page.y0;
+    rect = fz_intersect_rect(page, rect);
+    if (w > 0 && h > 0 && isfinite(w) && isfinite(h) && fz_is_valid_rect(rect) && !fz_is_empty_rect(rect) && !fz_is_infinite_rect(page))
+        fz_append_printf(ctx, list, ",\"box\":[%d,%d,%d,%d]",
+                         (int)roundf((rect.x0 - page.x0) / w * 1000000),
+                         (int)roundf((rect.y0 - page.y0) / h * 1000000),
+                         (int)roundf((rect.x1 - page.x0) / w * 1000000),
+                         (int)roundf((rect.y1 - page.y0) / h * 1000000));
+    fz_append_byte(ctx, list, '}');
+}
+
 static void page_objects(fz_context *ctx, pdf_document *doc, pdf_page *page, const char *output,
                          int selected, int image, const char *input, float size) {
     fz_device *dev = NULL;
@@ -151,7 +164,8 @@ static void page_objects(fz_context *ctx, pdf_document *doc, pdf_page *page, con
     fz_try(ctx) {
         fz_stext_options options = {0};
         options.flags = FZ_STEXT_PRESERVE_IMAGES;
-        layout = fz_new_stext_page(ctx, fz_bound_page(ctx, (fz_page *)page));
+        fz_rect visible = fz_bound_page(ctx, (fz_page *)page);
+        layout = fz_new_stext_page(ctx, visible);
         dev = fz_new_stext_device(ctx, layout, &options);
         fz_run_page_contents(ctx, (fz_page *)page, dev, fz_identity, NULL);
         fz_close_device(ctx, dev);
@@ -170,8 +184,9 @@ static void page_objects(fz_context *ctx, pdf_document *doc, pdf_page *page, con
                     target.expected = 1;
                 }
                 fz_append_printf(ctx, list,
-                                 "%s{\"id\":%d,\"kind\":\"image\",\"width\":%d,\"height\":%d,\"y\":%d}",
+                                 "%s{\"id\":%d,\"kind\":\"image\",\"width\":%d,\"height\":%d,\"y\":%d",
                                  i ? "," : "", i, b->u.i.image->w, b->u.i.image->h, (int)b->bbox.y0);
+                append_hit_box(ctx, list, visible, b->bbox);
                 i++;
             }
             if (b->type != FZ_STEXT_BLOCK_TEXT)
@@ -194,8 +209,9 @@ static void page_objects(fz_context *ctx, pdf_document *doc, pdf_page *page, con
                     target.line = l;
                     target.expected = expected;
                 }
-                fz_append_printf(ctx, list, "%s{\"id\":%d,\"kind\":\"text\",\"size\":%g,\"text\":%q}",
+                fz_append_printf(ctx, list, "%s{\"id\":%d,\"kind\":\"text\",\"size\":%g,\"text\":%q",
                                  i ? "," : "", i, l->first_char->size, fz_string_from_buffer(ctx, line));
+                append_hit_box(ctx, list, visible, l->bbox);
                 i++;
                 if (i > 2048 || fz_buffer_storage(ctx, list, NULL) > 1048576)
                     fz_throw(ctx, FZ_ERROR_LIMIT, "Complex page");

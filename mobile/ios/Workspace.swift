@@ -33,6 +33,7 @@ struct Reader: View {
   @State private var sizeBefore: Int64?
   @State private var sizeAfter: Int64?
   @State private var sharing = false
+  @State private var outputID: UUID?
   @State private var panel = ""
   @State private var error = ""
   @State private var value = ""
@@ -45,6 +46,14 @@ struct Reader: View {
   @State private var fields: [Payload] = []
   @State private var fieldValue = ""
   @State private var pending: URL?
+  @State private var pendingRecent: RecentFile?
+  @State private var scanning=false
+  @State private var typingSource = ""
+  @State private var quick = ""
+  @State private var editMode = false
+  @State private var editHint = "点按页面中的文字或图片"
+  @State private var auxiliary: Tool?
+  @State private var auxiliaryURL: URL?
   @State private var warnings = ""
   @State private var dirty = false
   @State private var replacing = false
@@ -76,6 +85,11 @@ struct Reader: View {
   @State private var choosing = false
   @State private var selected: Tool?
   @State private var queued: Tool?
+  @State private var target = ""
+  @State private var review:[Payload] = []
+  @State private var comparison: [String] = []
+  @State private var batch = false
+  @State private var pendingBatch: Payload?
   @State private var level = "balanced"
   @State private var language = "auto"
   @State private var closing = false
@@ -90,7 +104,7 @@ struct Reader: View {
   var allowedFiles: [UTType] {
     if merging { return [.pdf] }
     let formats =
-      queued?.formats ?? [
+      (auxiliary ?? queued)?.formats ?? [
         "pdf", "docx", "xlsx", "pptx", "txt", "png", "jpg", "jpeg", "epub", "caj", "hn", "nh",
       ]
     let types = formats.compactMap { UTType(filenameExtension: $0) }
@@ -98,6 +112,7 @@ struct Reader: View {
   }
   func choose(_ tool: Tool) {
     level = "balanced"
+    target = ""
     if doc.isEmpty {
       queued = tool
       merging = false
@@ -118,9 +133,26 @@ struct Reader: View {
         }
       #endif
       picking = true
+    } else if tool.group == .input {
+      auxiliary = tool
+      merging = false
+      choosing = false
     } else {
       withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) { selected = tool }
       choosing = false
+    }
+  }
+  func convert(_ tool: Tool, _ file: URL) {
+    auxiliaryURL = file
+    let args: Payload = ["op":"convert_input", "kind":tool.id, "path":file.path, "password":password]
+    password = ""
+    call(next(doc,"convert_input",args), access:file) { result in
+      var data = result
+      data["sourceName"] = file.lastPathComponent
+      data["operation"] = tool.title
+      auxiliary = nil
+      auxiliaryURL = nil
+      publish(data)
     }
   }
   func apply(_ tool: Tool) {
@@ -152,14 +184,15 @@ struct Reader: View {
         panel = "本页文字"
       }
     case "note":
+      selected = nil
       value = ""
-      panel = "批注"
+      quick = "note"
     case "word_pdf", "ppt_pdf", "excel_pdf", "images_pdf", "epub_pdf", "caj_pdf", "file_pdf":
-      run("save", [:], publish)
-    case "png", "file_images": run("png", [:], publish)
+      run("save", ["label": tool.title], publish)
+    case "png", "file_images": run("png", ["label": tool.title], publish)
     default:
       run(
-        "export", ["kind": tool.id == "compress" ? level : tool.id, "language": language], publish)
+        "export", ["kind": tool.id == "compress" ? level : tool.id, "targetBytes": tool.id == "compress" ? Int((Double(target) ?? 0)*1e6) : 0, "language": language, "label": tool.title], publish)
     }
   }
   func close() {
@@ -183,7 +216,7 @@ struct Reader: View {
     }
   }
 
-  func call(_ args: Payload, access: URL? = nil, then: @escaping (Payload) -> Void) {
+  func call(_ args: Payload, access: URL? = nil, recent: RecentFile? = nil, then: @escaping (Payload) -> Void) {
     guard busy.isEmpty else { return }
     var cmd = args
     let id = UUID().uuidString
@@ -191,14 +224,48 @@ struct Reader: View {
     busy = id
     let input = cmd
     DispatchQueue.global(qos: .userInitiated).async {
-      let scoped = access?.startAccessingSecurityScopedResource() ?? false
-      defer { if scoped { access?.stopAccessingSecurityScopedResource() } }
-      let result = Result { try request(input) }
+      var resolved = access
+      let result = Result { () -> Payload in
+        var requestBody = input
+        let label = requestBody.removeValue(forKey: "label") as? String
+        if let recent {
+          let file = try recent.resolve()
+          resolved = file
+          requestBody["path"] = file.path
+        }
+        let scoped = resolved?.startAccessingSecurityScopedResource() ?? false
+        defer { if scoped { resolved?.stopAccessingSecurityScopedResource() } }
+        if recent != nil, let file = resolved, !FileManager.default.isReadableFile(atPath: file.path) {
+          throw Problem("文件已移动或访问权限已过期，请重新选择文件。")
+        }
+        var data = try request(requestBody)
+        if input["op"] as? String == "open", RecentFiles.enabled, let file = resolved {
+          let entry = RecentFile(url: file)
+          Task { try? await RecentFiles.shared.remember(entry, replacing: recent?.id) }
+        }
+        if let op = input["op"] as? String, ["save","export","merge","png","office_pdf"].contains(op) {
+          let kind = input["kind"] as? String ?? op
+          data["operation"] = label ?? ProcessedFile.label(for: kind)
+        }
+        return data
+      }
+      let openedURL = resolved
       DispatchQueue.main.async {
         guard busy == id else { return }
         busy = ""
+        if input["op"] as? String == "convert_input", case .failure(let problem) = result,
+           problem.localizedDescription != "PASSWORD_REQUIRED" {
+          auxiliary = nil
+          auxiliaryURL = nil
+        }
+        if recent != nil { pending = openedURL }
         switch result {
-        case .success(let data): then(data)
+        case .success(let data):
+          if ["open","create","recover","join"].contains(input["op"] as? String ?? "") {
+            typingSource = (input["password"] as? String ?? "").isEmpty
+              ? (openedURL?.standardizedFileURL.path ?? data["documentId"] as? String ?? "") : ""
+          }
+          then(data)
         case .failure(let problem):
           if problem.localizedDescription == "PASSWORD_REQUIRED" {
             panel = "打开密码"
@@ -212,6 +279,11 @@ struct Reader: View {
   }
   func run(_ op: String, _ fields: Payload = [:], _ done: @escaping (Payload) -> Void) {
     var args = fields
+    if pages == 0 && ["edit","undo","redo"].contains(op) {
+      args["offset"] = offset
+      args["query"] = query
+      args["part"] = part
+    }
     args["page"] = page
     call(next(doc, op, args), then: done)
   }
@@ -231,8 +303,8 @@ struct Reader: View {
   // Keep the current page on screen during a LAN interruption. No timer
   // outside the active room and no refresh while the user is filling a form.
   func syncIfIdle() {
-    guard scene == .active, guest || hosting, !polling, busy.isEmpty, panel.isEmpty,
-      !closing, !sharing, !choosing, !picking, error.isEmpty,
+    guard scene == .active, guest || hosting, !polling, busy.isEmpty, panel.isEmpty, quick.isEmpty,
+      !closing, !batch, !sharing, !choosing, !picking, error.isEmpty,
       let id = doc["documentId"] as? String else { return }
     polling = true
     let input = next(doc, guest ? "sync" : "info")
@@ -264,6 +336,7 @@ struct Reader: View {
   func listRecoveries() {
     queued = nil
     pending = nil
+    pendingRecent = nil
     call(["op":"recoveries"]) { result in
       recoveries = result["entries"] as? [Payload] ?? []
       panel = "恢复自动保存"
@@ -280,6 +353,10 @@ struct Reader: View {
     }
   }
   func adopt(_ data: Payload) {
+    quick = ""
+    editMode = false
+    auxiliary = nil
+    auxiliaryURL = nil
     page = 0
     picture = nil
     code = ""
@@ -290,6 +367,7 @@ struct Reader: View {
     lastMatch = nil
     roomDraft = nil
     title = pending?.lastPathComponent ?? "BPDF"
+    pendingRecent = nil
     pending = nil
     panel = ""
     dirty = false
@@ -297,7 +375,16 @@ struct Reader: View {
     queued = nil
     display(data)
   }
+  func reopen(_ file: RecentFile) {
+    queued = nil
+    merging = false
+    pending = nil
+    password = ""
+    pendingRecent = file
+    call(["op": "open", "convert": false], recent: file, then: adopt)
+  }
   func open(_ url: URL) {
+    pendingRecent = nil
     pending = url
     let args: Payload = [
       "op": "open", "path": url.path, "password": password,
@@ -348,7 +435,8 @@ struct Reader: View {
     color = ""
     replacement = ""
     originalDraft = ""
-    panel = "编辑内容"
+    if isSheet && address.isEmpty { panel = "编辑内容" }
+    else { quick = "office" }
   }
   func updated(_ data: Payload) {
     dirty = true
@@ -358,12 +446,107 @@ struct Reader: View {
       return
     }
     doc = data
-    if offset > 0 || !part.isEmpty || !query.isEmpty {
-      list(offset)
+    if offset > 0 && offset >= (data["total"] as? Int ?? 0) {
+      list(0)
     } else {
       rows = data["items"] as? [Payload] ?? []
     }
   }
+  func pickObject(_ x: CGFloat, _ y: CGFloat) {
+    run("pick_object",["x":Double(x),"y":Double(y)]) { result in
+      guard let row = result["item"] as? Payload else {
+        editHint = "未选中，请点按文字或使用对象列表"
+        return
+      }
+      if row["kind"] as? String == "text" {
+        item = row
+        value = row["text"] as? String ?? ""
+        quick = "editObject"
+      } else {
+        objects = [row]
+        panel = "编辑文字与图片"
+      }
+    }
+  }
+
+  var editStrip: some View {
+    VStack(spacing:2) {
+      if !guest && !hosting { Text(editHint).font(.caption).foregroundStyle(.secondary) }
+      HStack(spacing: 16) {
+        if !guest && !hosting {
+          Button("对象列表",systemImage:"list.bullet") {
+            run("objects") { result in
+              objects = result["items"] as? [Payload] ?? []
+              panel = "编辑文字与图片"
+            }
+          }.labelStyle(.iconOnly)
+        }
+        Button("批注") { value = ""; quick = "note" }
+        if !guest { Button("高亮") { value = search; quick = "highlight" } }
+        if !guest && !hosting {
+          Button("撤销",systemImage:"arrow.uturn.backward") { run("undo",[:],updated) }
+            .disabled(doc["canUndo"] as? Bool != true).labelStyle(.iconOnly)
+          Button("重做",systemImage:"arrow.uturn.forward") { run("redo",[:],updated) }
+            .disabled(doc["canRedo"] as? Bool != true).labelStyle(.iconOnly)
+        }
+      }.frame(minHeight:44)
+    }.frame(maxWidth:.infinity).background(.bar)
+  }
+
+  var quickEditor: some View {
+    let office = quick == "office"
+    let pdfText = quick == "editObject"
+    let highlight = quick == "highlight"
+    let hint = pdfText ? "单行文字" : office ? (isSheet ? address : "编辑内容") : (highlight ? "高亮本页匹配文字" : "输入批注")
+    let id = (office || pdfText) ? (item["id"] as? Int ?? -1) : -1
+    let location = "\(quick):\(page):\(id):" + (office ? (item["part"] as? String ?? scope) + ":" + address : "")
+    let source = typingSource.isEmpty && title.hasPrefix("扫描") ? (doc["documentId"] as? String ?? "") : typingSource
+    let args: Payload = (guest || hosting || highlight || source.isEmpty) ? [:] :
+      ["source":source,"session":doc["documentId"] ?? "","location":location,"original":value,"revision":doc["revision"] ?? 0]
+    let after = rows.firstIndex { $0["id"] as? Int == id }.map { $0+1 } ?? rows.count
+    let following = office ? rows.dropFirst(after).first { $0["editable"] as? Bool == true } : nil
+    return QuickInput(label:hint, initial:value, singleLine:pdfText,fields:args,canAdvance:following != nil,
+      more: (office || pdfText) ? { draftText in
+        value = draftText
+        if office && isSheet && draftText.hasPrefix("=") { editingKind = "formula" }
+        if pdfText {
+          var draft = item
+          draft["text"] = value
+          objects = [draft]
+        }
+        quick = ""
+        panel = pdfText ? "编辑文字与图片" : "编辑内容"
+      } : nil,
+      cancel: { quick = ""; value = "" },
+      submit: { draft,advance,applied in
+        if (office || pdfText) && draft == value {
+          applied()
+          quick = ""
+          value = ""
+          if advance, let following { editItem(following) }
+          return
+        }
+        var fields: Payload = [highlight ? "query":"text": draft]
+        if office {
+          fields["id"] = item["id"]
+          fields["kind"] = isSheet ? "auto" : editingKind
+          fields["style"] = ["address":address,"part":item["part"] as? String ?? scope]
+        }
+        if pdfText {
+          fields["id"] = item["id"]
+          fields["kind"] = "text"
+        }
+        run(office ? "edit":quick,fields) { data in
+          quick = ""
+          value = ""
+          applied()
+          updated(data)
+          if advance, let target = following?["id"] as? Int,
+             let next = rows.first(where:{ $0["id"] as? Int == target }) { editItem(next) }
+        }
+      }).id(location)
+  }
+
   var officeView: some View {
     VStack(spacing: 0) {
       HStack {
@@ -488,13 +671,16 @@ struct Reader: View {
   func publish(_ data: Payload) {
     guard let path = data["path"] as? String else { return }
     let staged = URL(fileURLWithPath: path)
+    review = data["review"] as? [Payload] ?? []
+    comparison = [data["originalImage"],data["resultImage"]].compactMap { $0 as? String }
     sizeBefore = (data["before"] as? NSNumber)?.int64Value
     sizeAfter = (data["bytes"] as? NSNumber)?.int64Value
-    let stem = String((title as NSString).deletingPathExtension.prefix(48))
+    let sourceName = data["sourceName"] as? String ?? title
+    let stem = String((sourceName as NSString).deletingPathExtension.prefix(48))
     let label = Tool.levels.first(where: { $0.0 == data["compression"] as? String })?.1
     let suffix =
       label.map { "-压缩-" + $0 }
-      ?? (staged.pathExtension.lowercased() == (title as NSString).pathExtension.lowercased()
+      ?? (staged.pathExtension.lowercased() == (sourceName as NSString).pathExtension.lowercased()
         ? "-副本" : "")
     let name = stem + suffix + "." + staged.pathExtension
     let destination = staged.deletingLastPathComponent().appendingPathComponent(name)
@@ -506,6 +692,13 @@ struct Reader: View {
       share = staged
     }
     warnings = (data["warnings"] as? [String] ?? []).joined(separator: "\n")
+    outputID = nil
+    if RecentFiles.enabled, let file = share {
+      let row = ProcessedFile(id: UUID(), source: sourceName,
+        operation: data["operation"] as? String ?? "导出副本", output: file.lastPathComponent, date: Date())
+      outputID = row.id
+      Task { try? await RecentFiles.shared.record(row) }
+    }
     sharing = true
   }
   var body: some View {
@@ -518,11 +711,13 @@ struct Reader: View {
               merging = false
               picking = true
             },
+            scan: {scanning=true},
             join: {
               queued = nil
               panel = "协作"
             },
             recover: listRecoveries,
+            reopen: reopen,
             create: { type in
               queued = nil
               call(["op": "create", "format": type]) { data in
@@ -536,79 +731,59 @@ struct Reader: View {
           ZStack {
             ScenicBackdrop()
             if let picture {
-              PageCanvas(image: picture, page: page, turn: turn)
+              PageCanvas(image: picture, page: page, turn: turn,
+                         select: editMode && !hosting && !guest ? pickObject : nil)
             }
           }.frame(maxWidth: .infinity, maxHeight: .infinity)
-          HStack(spacing: 6) {
-            Button("上一页", systemImage: "chevron.left") { turn(-1) }.disabled(page == 0).frame(
-              width: 50, height: 44)
-            Button {
-              jump = String(page + 1)
-              panel = "跳转到页面"
-            } label: {
-              Text("\(page+1) / \(pages)").font(.subheadline.weight(.medium)).monospacedDigit()
-                .frame(minWidth: 72, minHeight: 44)
-            }.foregroundStyle(.primary)
-            Button("下一页", systemImage: "chevron.right") { turn(1) }.disabled(page + 1 == pages)
-              .frame(width: 50, height: 44)
-          }.labelStyle(.iconOnly)
-          if let tool = selected {
-            ToolOptions(
-              tool: tool, page: page, bytes: (doc["bytes"] as? NSNumber)?.int64Value, level: $level,
-              language: $language,
-              cancel: { selected = nil },
-              apply: { apply(tool) }
-            )
-            .disabled(picture == nil).transition(.opacity)
+          if quick.isEmpty {
+            HStack(spacing: 6) {
+              Button("多选页面",systemImage:"square.stack.3d.up") { batch = true }
+                .frame(width:44,height:44).accessibilityIdentifier("batch-pages")
+              Button("上一页", systemImage: "chevron.left") { turn(-1) }.disabled(page == 0).frame(
+                width: 50, height: 44)
+              Button {
+                jump = String(page + 1)
+                panel = "跳转到页面"
+              } label: {
+                Text("\(page+1) / \(pages)").font(.subheadline.weight(.medium)).monospacedDigit()
+                  .frame(minWidth: 72, minHeight: 44)
+              }.foregroundStyle(.primary)
+              Button("下一页", systemImage: "chevron.right") { turn(1) }.disabled(page + 1 == pages)
+                .frame(width: 50, height: 44)
+            }.labelStyle(.iconOnly)
+            if editMode { editStrip }
+            if let tool = selected {
+              ToolOptions(
+                tool: tool, page: page, bytes: (doc["bytes"] as? NSNumber)?.int64Value, level: $level, target:$target,
+                language: $language,
+                cancel: { selected = nil },
+                apply: { apply(tool) }
+              )
+              .disabled(picture == nil).transition(.opacity)
+            }
+            Divider()
+            HStack(spacing: 0) {
+              ActionButton(title: "查找", symbol: "magnifyingglass") {
+                run("text") {
+                  extracted = $0["text"] as? String ?? ""
+                  panel = "本页文字"
+                }
+              }
+              ActionButton(title: editMode ? "完成" : "编辑", symbol: editMode ? "checkmark" : "pencil.tip") {
+                editHint = "点按页面中的文字或图片"
+                selected = nil
+                withAnimation(reduceMotion ? nil : .easeOut(duration:0.14)) { editMode.toggle() }
+              }.accessibilityIdentifier("edit-mode")
+              ActionButton(title: "协作", symbol: "person.2") { panel = "协作" }
+              ActionButton(title: "全部工具", symbol: "square.grid.2x2.fill") { choosing = true }
+                .accessibilityIdentifier("reader-tools").foregroundStyle(Color.accentColor)
+            }.padding(.horizontal, 8).padding(.top, 4)
           }
-          Divider()
-          HStack(spacing: 0) {
-            ActionButton(title: "查找", symbol: "magnifyingglass") {
-              run("text") {
-                extracted = $0["text"] as? String ?? ""
-                panel = "本页文字"
-              }
-            }
-            Menu {
-              if !guest && !hosting {
-                Button("编辑文字与图片", systemImage: "text.below.photo") {
-                  run("objects") { result in
-                    objects = result["items"] as? [Payload] ?? []
-                    panel = "编辑文字与图片"
-                  }
-                }
-              }
-              Button("文字批注", systemImage: "note.text.badge.plus") {
-                value = ""
-                panel = "批注"
-              }
-              if !guest {
-                Button("高亮本页文字", systemImage: "highlighter") {
-                  value = search
-                  panel = "高亮本页文字"
-                }
-              }
-              if !guest && !hosting {
-                Divider()
-                Button("撤销", systemImage: "arrow.uturn.backward") { run("undo", [:], updated) }
-                  .disabled(doc["canUndo"] as? Bool != true)
-                Button("重做", systemImage: "arrow.uturn.forward") { run("redo", [:], updated) }
-                  .disabled(doc["canRedo"] as? Bool != true)
-              }
-            } label: {
-              VStack(spacing: 4) {
-                Image(systemName: "pencil.tip").font(.title3)
-                Text("编辑").font(.caption)
-              }.frame(maxWidth: .infinity, minHeight: 48)
-            }
-            ActionButton(title: "协作", symbol: "person.2") { panel = "协作" }
-            ActionButton(title: "全部工具", symbol: "square.grid.2x2.fill") { choosing = true }
-              .accessibilityIdentifier("reader-tools").foregroundStyle(Color.accentColor)
-          }.padding(.horizontal, 8).padding(.top, 4)
         } else {
           officeView
         }
       }
+      .disabled(!quick.isEmpty)
       .transition(.opacity)
 
       .toolbar(doc.isEmpty ? .hidden : .visible, for: .navigationBar)
@@ -627,7 +802,7 @@ struct Reader: View {
       }
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        if !doc.isEmpty {
+        if !doc.isEmpty && quick.isEmpty {
           ToolbarItem(placement: .topBarLeading) {
             Button("主页", systemImage: "house") {
               if dirty || guest || hosting { closing = true } else { close() }
@@ -643,7 +818,17 @@ struct Reader: View {
           }
         }
       }
-      .sheet(isPresented: $choosing) {
+      .safeAreaInset(edge:.bottom,spacing:0) {
+        if !quick.isEmpty { quickEditor }
+      }
+      .sheet(isPresented:$scanning){
+        ScanStudio { result in
+          scanning=false;queued=nil;typingSource=result["documentId"] as? String ?? "";adopt(result);dirty=true;title="扫描文档.pdf"
+        }
+      }
+      .sheet(isPresented: $choosing, onDismiss: {
+        if auxiliary != nil { picking = true }
+      }) {
         NavigationStack {
           Toolbox(choose: choose).toolbar { Button("完成") { choosing = false } }
         }.presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -662,12 +847,20 @@ struct Reader: View {
       }
       .fileImporter(
         isPresented: $picking,
-        allowedContentTypes: allowedFiles
+        allowedContentTypes: allowedFiles, allowsMultipleSelection: false
       ) { result in
         defer { merging = false }
         switch result {
-        case .success(let url):
-          if let tool = queued, !merging, !tool.formats.contains(url.pathExtension.lowercased()) {
+        case .success(let urls):
+          guard let url = urls.first else { auxiliary = nil; queued = nil; return }
+          if let tool = auxiliary {
+            guard tool.formats.contains(url.pathExtension.lowercased()) else {
+              error = tool.detail
+              auxiliary = nil
+              return
+            }
+            convert(tool,url)
+          } else if let tool = queued, !merging, !tool.formats.contains(url.pathExtension.lowercased()) {
             error = tool.detail
             queued = nil
           } else if merging {
@@ -676,13 +869,30 @@ struct Reader: View {
             open(url)
           }
         case .failure(let e):
+          auxiliary = nil
           queued = nil
           error = e.localizedDescription
+        }
+      } onCancellation: {
+        merging = false
+        queued = nil
+        auxiliary = nil
+      }
+      .sheet(isPresented:$batch,onDismiss:{
+        if let args = pendingBatch {
+          pendingBatch = nil
+          run("export",args,publish)
+        }
+      }) {
+        PageSelection(document:doc,page:page,count:pages) { kind, order, label in
+          pendingBatch = ["kind":kind,"order":order,"label":label]
+          batch = false
         }
       }
       .sheet(isPresented: $sharing) {
         if let share {
-          ExportResult(file: share, message: warnings, before: sizeBefore, after: sizeAfter)
+          ExportResult(file: share, message: warnings, before: sizeBefore, after: sizeAfter,
+                       outputID: outputID, comparison:comparison, review:review,document:doc)
         }
       }
       .sheet(
@@ -690,6 +900,7 @@ struct Reader: View {
           get: { !panel.isEmpty },
           set: {
             if !$0 {
+              if panel == "打开密码" { auxiliary = nil; auxiliaryURL = nil }
               panel = ""
               password = ""
             }
@@ -702,6 +913,7 @@ struct Reader: View {
           .navigationTitle(panel).navigationBarTitleDisplayMode(.inline)
           .toolbar {
             Button("完成") {
+              if panel == "打开密码" { auxiliary = nil; auxiliaryURL = nil }
               panel = ""
               password = ""
             }
@@ -948,8 +1160,16 @@ struct Reader: View {
     case "打开密码", "加密副本":
       SecureField("密码", text: $password)
       Button("确认") {
-        if panel == "打开密码", pending == nil, !recoveryKey.isEmpty {
+        if panel == "打开密码", let auxiliary, let auxiliaryURL {
+          panel = ""
+          convert(auxiliary,auxiliaryURL)
+        } else if panel == "打开密码", pending == nil, !recoveryKey.isEmpty {
           recover(recoveryKey)
+        } else if panel == "打开密码", let pendingRecent {
+          panel = ""
+          let secret = password
+          password = ""
+          call(["op": "open", "password": secret, "convert": false], recent: pendingRecent, then: adopt)
         } else if panel == "打开密码", let pending {
           panel = ""
           open(pending)

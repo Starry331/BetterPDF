@@ -257,17 +257,38 @@ test('balanced compression shrinks an image-heavy PDF and keeps preview and canc
  const initial=digest(),cache=join(run,'compression-preview');mkdirSync(cache);
  const preview=request({mode:'preview',tool:'compress',inputs:[large],options:{quality:'balanced'},cache}).data;
  assert.equal(preview.sampleSizes.length,2);assert(preview.sampleSizes[0]>preview.sampleSizes[1]);assert.match(preview.message,/after processing/);assert(statSync(preview.image).size>1000);
- assert.deepEqual(readdirSync(cache),[preview.image.split(/[\\/]/).pop()]);
+ assert(statSync(preview.original).size>1000);
+ assert.deepEqual(readdirSync(cache).sort(),[preview.original,preview.image].map(file=>file.split(/[\\/]/).pop()).sort());
  const output=join(cache,'cancelled.pdf');
  const start=performance.now();
  assert.throws(()=>request({mode:'job',tool:'compress',inputs:[large],output,options:{},cancelAfterMs:40}),/CANCELLED/);
- assert(performance.now()-start<2000);assert(!existsSync(output));assert.equal(readdirSync(cache).length,1);
+ assert(performance.now()-start<2000);assert(!existsSync(output));assert.equal(readdirSync(cache).length,2);
  assert.throws(()=>job('compress',[large],{quality:'bad'}),/Invalid compression preset/);
  const result=job('compress',[large],{quality:'balanced'});
  assert.equal(info(result.output).pages,3);
  const before=statSync(large).size,after=statSync(result.output).size;
  assert(after<before,`Expected balanced preset to shrink a raster PDF: ${before} -> ${after}`);
+ const fit=job('compress',[large],{quality:'screen',targetBytes:before});
+ assert.equal(statSync(fit.output).size,before);
+ const miss=job('compress',[large],{quality:'balanced',targetBytes:1});
+ assert.equal(info(miss.output).pages,3);
+ assert(statSync(miss.output).size<=after);
+ assert.match(JSON.stringify(miss.data),/Target missed/);
  assert.equal(digest(),initial);
+});
+test('compression preserves opening password and counts final protected bytes',()=>{
+ const raster=job('rasterize',[sample],{dpi:288}).output;
+ const password='test-only-pass';
+ const locked=job('protect',[raster],{newPassword:password}).output;
+ const original=readFileSync(locked);
+ assert.throws(()=>job('compress',[locked],{password:'wrong',quality:'balanced'}),/PASSWORD_REQUIRED/);
+ const result=job('compress',[locked],{password,quality:'balanced',targetBytes:1});
+ assert.equal(info(result.output,password).pages,3);
+ assert.throws(()=>info(result.output),/PASSWORD_REQUIRED/);
+ assert.throws(()=>info(result.output,'wrong'),/PASSWORD_REQUIRED/);
+ assert(statSync(result.output).size<original.length);
+ assert(JSON.stringify(result.data).includes('Target missed'));
+ assert(readFileSync(locked).equals(original));
 });
 test('lossless compression',()=>assert.equal(info(job('compress',[sample],{quality:'lossless'}).output).pages,3));
 for(const quality of ['light','fine','print','standard','balanced','compact','screen'])test(`${quality} compression preserves pages and editable text`,()=>{
@@ -275,7 +296,13 @@ for(const quality of ['light','fine','print','standard','balanced','compact','sc
  assert.equal(info(result.output).pages,3);
  assert(page(result.output).lines.some(line=>line.text.includes('Original editable sentence')));
  assert.equal(createHash('sha256').update(readFileSync(sample)).digest('hex'),originalHash);
- assert(result.data[1]?.some(warning=>warning.includes('Lossy'))||result.data.warnings?.some(warning=>warning.includes('Lossy')));
+ const warnings=result.data[1]??result.data.warnings;
+ if(readFileSync(sample).equals(readFileSync(result.output))){
+   assert(warnings.some(w=>w.includes('could not be made smaller')));
+ }else{
+   assert(statSync(result.output).size<statSync(sample).size);
+   assert(warnings.some(w=>w.includes('Lossy')));
+ }
 });
 test('repair',()=>assert.equal(info(job('repair',[sample]).output).pages,3));
 test('OCR accepts a standalone image and preserves the original',()=>{
@@ -297,7 +324,7 @@ test('OCR reads JPEG text without an existing PDF layer',()=>{
  assert(page(output).lines.some(line=>line.text.includes('Notebook')));
 });
 test('OCR with bundled English model',()=>{const r=job('ocr',[simple],{dpi:144,language:'eng'});assert.equal(info(r.output).pages,3);assert(page(r.output).lines.some(l=>l.text.toLowerCase().includes('bpdf')));});
-test('OCR corrects a rotated scanned page',()=>{const rotated=join(run,'orientation.pdf');assert.equal(spawnSync(mutool,['run',join(root,'tests/orientation-fixture.js'),rotated]).status,0);assert(info(rotated).bounds[0][2]>info(rotated).bounds[0][3]);const r=job('ocr',[rotated],{dpi:144,language:'eng',autoRotate:true});const b=info(r.output).bounds[0];assert(b[2]<b[3],'Corrected output should be portrait');assert(page(r.output).lines.some(l=>l.text.includes('document')));});
+test('OCR corrects a rotated scanned page',()=>{const rotated=join(run,'orientation.pdf');assert.equal(spawnSync(mutool,['run',join(root,'tests/orientation-fixture.js'),rotated]).status,0);assert(info(rotated).bounds[0][2]>info(rotated).bounds[0][3]);const scan=job('rasterize',[rotated],{dpi:144}).output;assert.equal(page(scan).lines.length,0);const r=job('ocr',[scan],{dpi:144,language:'eng',autoRotate:true});const b=info(r.output).bounds[0];assert(b[2]<b[3],'Corrected output should be portrait');assert(page(r.output).lines.some(l=>l.text.includes('document')));});
 for(const [label,language,text,phrase] of [['Simplified Chinese','chi_sim+eng','中文文字识别测试\n本地处理保护文档内容\n阅读编辑转换提高工作效率','中文文字识别'],['Traditional Chinese','chi_tra+eng','繁體中文文字識別測試\n本地處理保護文件內容\n閱讀編輯轉換提高工作效率','繁體中文']])test('OCR '+label+' scanned page',()=>{const edited=join(run,language+'-source.pdf');request({action:'edit',input:simple,output:edited,edit:{kind:'text',insert:true,page:0,rect:[50,150,550,320],size:24,font:language.startsWith('chi_tra')?'zh-Hant':'zh-Hans',text}});const scan=job('rasterize',[edited],{pages:'1',dpi:200}).output;assert.equal(page(scan).lines.length,0);const result=job('ocr',[scan],{dpi:200,language,autoRotate:false}).output;const recognized=page(result).lines.map(l=>l.text).join('').replace(/\s/g,'');assert(recognized.includes(phrase),recognized);
  const plain=readFileSync(job('to_txt',[scan],{language},'txt').output,'utf8');
  assert(plain.includes(text.split('\n')[0]),plain);

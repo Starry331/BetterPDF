@@ -24,6 +24,43 @@ public class Checks extends Instrumentation {
     if (!ok)
       throw new AssertionError(stage);
   }
+  // Deterministic exposure ramp, thin black rule and a red seal. This is a
+  // regression check for the local filter, not a physical scanner benchmark.
+  void checkIllumination(File source, File result) throws Exception {
+    stage="scanner-illumination";
+    android.graphics.Bitmap original=android.graphics.Bitmap.createBitmap(800,1000,
+        android.graphics.Bitmap.Config.ARGB_8888);
+    int[] row=new int[800];
+    for(int y=0;y<1000;y++){
+      for(int x=0;x<800;x++){
+        int value=135+x*110/800;
+        if(y>=496 && y<=504 && x>50 && x<750)value=42;
+        row[x]=(Math.abs(x-400)<5 && Math.abs(y-300)<5)
+            ?android.graphics.Color.rgb(190,30,30):android.graphics.Color.rgb(value,value,value);
+      }
+      original.setPixels(row,0,800,0,y,800,1);
+    }
+    try(FileOutputStream file=new FileOutputStream(source)){
+      check(original.compress(android.graphics.Bitmap.CompressFormat.JPEG,97,file));
+    }
+    original.recycle();
+    request("scan_page","source",source.getPath(),"dest",result.getPath(),"auto",false,"filter",1);
+    android.graphics.Bitmap processed=BitmapFactory.decodeFile(result.getPath());
+    android.graphics.Bitmap input=BitmapFactory.decodeFile(source.getPath());
+    int before=lum(input,720,420)-lum(input,80,420);
+    int after=Math.abs(lum(processed,720,420)-lum(processed,80,420));
+    int ink=lum(processed,80,420)-lum(processed,80,500);
+    int seal=processed.getPixel(400,300);
+    int red=android.graphics.Color.red(seal)-android.graphics.Color.green(seal);
+    Bundle b=new Bundle();
+    b.putString("illumination","before="+before+" after="+after+" contrast="+ink+" red="+red);
+    sendStatus(1,b);
+    check(before>70 && after<10 && ink>160 && red>120);
+    input.recycle();processed.recycle();
+  }
+  int lum(android.graphics.Bitmap b,int x,int y){
+    return android.graphics.Color.green(b.getPixel(x,y));
+  }
   JSONObject request(String op, Object... params) throws Exception {
     JSONObject o = new JSONObject().put("op", op);
     if (doc != null)
@@ -183,11 +220,54 @@ public class Checks extends Instrumentation {
       check(r.getLong("before") >= r.getLong("bytes"));
       pdf(output(r), doc.getInt("pages"), "");
     }
+    stage="target-size";
+    open("scan.pdf",false);
+    for(long target:new long[]{1L,20000000L}){
+      JSONObject r=request("export","kind","balanced","targetBytes",target);
+      check(r.getBoolean("met")==(r.getLong("bytes")<=target));
+      check(r.getLong("bytes")<=r.getLong("before"));
+      check(new File(r.getString("originalImage")).isFile());
+      check(new File(r.getString("resultImage")).isFile());
+    }
     pass("compress");
+    stage="photo-scan";
+    request("close");
+    doc=null;
+    File paper=new File(dir,"scanner");
+    if(!paper.isDirectory())check(paper.mkdir());
+    File source=new File(paper,"source.jpg"),dest=new File(paper,"final.jpg");
+    Files.copy(new File(dir,"sample.jpg").toPath(),source.toPath(),StandardCopyOption.REPLACE_EXISTING);
+    for(int filter=0;filter<5;filter++){
+      JSONObject scan=request("scan_page","source",source.getPath(),"dest",dest.getPath(),
+          "filter",filter,"auto",true,"turns",filter%4);
+      check(!scan.getBoolean("cropped"));
+      BitmapFactory.Options bounds=new BitmapFactory.Options();
+      bounds.inJustDecodeBounds=true;
+      BitmapFactory.decodeFile(dest.getPath(),bounds);
+      check(bounds.outWidth>0 && bounds.outHeight>0);
+      check((bounds.outWidth>bounds.outHeight)==(filter%2==1));
+    }
+    doc=request("scan_finish","files",new JSONArray().put(dest.getPath()).put(dest.getPath()));
+    check(doc.getInt("pages")==2);
+    checkIllumination(source,dest);
+    stage="batch";
+    check(request("page_grid").getJSONArray("images").length()==2);
+    JSONArray selection=new JSONArray().put(2);
+    try(ZipFile images=new ZipFile(output(request("export","kind","batch_images","order",selection)))){
+      check(images.size()==1);
+    }
+    pdf(output(request("export","kind","batch_rotate","order",selection)),2,"");
+    pdf(output(request("export","kind","batch_extract","order",selection)),1,"");
+
     for (String ext : new String[] {"docx", "xlsx", "pptx", "txt", "md", "epub"}) {
       stage = "to_" + ext;
       open("scanned.pdf", false);
-      File f = output(request("export", "kind", stage));
+      JSONObject conversion=request("export","kind",stage);
+      if(ext.equals("docx")||ext.equals("xlsx")){
+        JSONArray report=conversion.getJSONArray("review");
+        check(report.length()>0 && !report.getJSONObject(0).getString("output").isEmpty());
+      }
+      File f = output(conversion);
       evidence(f, "scan." + ext);
       if (ext.equals("txt") || ext.equals("md"))
         check(new String(Files.readAllBytes(f.toPath())).trim().length() > 0);

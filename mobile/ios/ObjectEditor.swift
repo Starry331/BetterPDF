@@ -15,12 +15,21 @@ struct ObjectEditor: View {
   @State private var deleting = false
   @State private var filter = ""
   @State private var importError = false
+  init(items: [Payload], apply: @escaping (Payload, URL?) -> Void) {
+    self.items = items
+    self.apply = apply
+    if items.count == 1 {
+      _selection = State(initialValue: 0)
+      _text = State(initialValue: items[0]["text"] as? String ?? "")
+      _size = State(initialValue: items[0]["size"] as? Double ?? 12)
+    }
+  }
   var body: some View {
     if let selection {
       let row = items[selection]
       let image = row["kind"] as? String == "image"
       Section {
-        Button("返回对象列表", systemImage: "chevron.left") { self.selection = nil }
+        if items.count > 1 { Button("返回对象列表", systemImage: "chevron.left") { self.selection = nil } }
         if image {
           Button(photo?.lastPathComponent ?? "替换图片", systemImage: "photo") { picking = true }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.png, .jpeg]) { result in
@@ -40,7 +49,7 @@ struct ObjectEditor: View {
       Section {
         Button("应用修改", systemImage: "checkmark") {
           var args: Payload = [
-            "id": selection, "kind": image ? "image" : "text",
+            "id": row["id"] as? Int ?? selection, "kind": image ? "image" : "text",
             "text": text, "size": size, "dx": dx, "dy": dy, "scale": scale / 100,
           ]
           if let photo { args["path"] = photo.path }
@@ -49,7 +58,7 @@ struct ObjectEditor: View {
         Button("删除此对象", role: .destructive) { deleting = true }
           .confirmationDialog("确定删除此对象？", isPresented: $deleting) {
             Button("删除", role: .destructive) {
-              apply(["id": selection, "kind": image ? "image" : "text", "delete": true], nil)
+              apply(["id": row["id"] as? Int ?? selection, "kind": image ? "image" : "text", "delete": true], nil)
             }
           }
       }

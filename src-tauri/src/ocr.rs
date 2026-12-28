@@ -85,6 +85,49 @@ impl Batch {
         }
         Ok(digest.finalize().into())
     }
+    // Render ahead only within this batch. Never retain a raster between jobs.
+    fn prepare(
+        &self,
+        source: &Source,
+        pages: impl Iterator<Item = usize>,
+        scale: f64,
+        gray: bool,
+    ) -> Result<(), String> {
+        let indices: Vec<_> = pages
+            .take((self.limit - self.images.len()).min(6))
+            .collect();
+        if indices.len() < 2
+            || self
+                .folder
+                .path()
+                .join(format!("source-{}.png", indices[0]))
+                .exists()
+        {
+            return Ok(());
+        }
+        cancelled(source.cancel)?;
+        let result = source.engine.request(json!({"action":"ocr_render","input":source.input,
+            "password":source.password,"assetDir":self.folder.path(),"indices":indices,"scale":scale,"gray":gray}),source.cancel)?;
+        let done = result["done"]
+            .as_u64()
+            .filter(|&n| n > 0 && n <= indices.len() as u64)
+            .ok_or(IO_ERROR)?;
+        for index in indices.iter().take(done as usize) {
+            let path = self.folder.path().join(format!("source-{index}.png"));
+            let meta = fs::symlink_metadata(path).map_err(|_| IO_ERROR)?;
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & 0x400 != 0 {
+                    return Err(IO_ERROR.into());
+                }
+            }
+            if !meta.is_file() || meta.len() == 0 || meta.len() > 160 * 1024 * 1024 {
+                return Err(IO_ERROR.into());
+            }
+        }
+        Ok(())
+    }
     fn render(
         &mut self,
         source: &Source,
@@ -94,7 +137,12 @@ impl Batch {
     ) -> Result<bool, String> {
         let root = self.folder.path();
         let image = root.join(format!("{}.png", self.images.len()));
-        source.engine.request(json!({"action":"render","input":source.input,"password":source.password,"page":index,"scale":scale,"output":image}),source.cancel)?;
+        let staged = root.join(format!("source-{index}.png"));
+        if staged.exists() {
+            fs::rename(staged, &image).map_err(|_| IO_ERROR)?;
+        } else {
+            source.engine.request(json!({"action":"render","input":source.input,"password":source.password,"page":index,"scale":scale,"output":image}),source.cancel)?;
+        }
         // Hash the rendered input, including dimensions, before orientation.
         // Repeated scans share recognition only within the same DPI and job.
         if self.limit > 1 {
@@ -269,6 +317,15 @@ pub(super) fn editable(
                 0.1 + 0.7 * cursor as f64 / scans.len() as f64,
                 "Recognizing text",
             );
+            batch.prepare(
+                &source,
+                scans[cursor..]
+                    .iter()
+                    .take_while(|p| p.1 == scale)
+                    .map(|p| p.0),
+                scale,
+                true,
+            )?;
             batch.render(&source, index, scale, false)?;
             cursor += 1;
         }
@@ -377,6 +434,12 @@ pub(super) fn searchable(
         while cursor < total && !batch.full() {
             cancelled(cancel)?;
             if native[cursor].is_none() {
+                batch.prepare(
+                    &source,
+                    (cursor..total).filter(|&i| native[i].is_none()),
+                    dpi / 72.,
+                    false,
+                )?;
                 uncertain |= batch.render(&source, cursor, dpi / 72., rotate)?;
             }
             cursor += 1;
@@ -415,7 +478,7 @@ pub(super) fn searchable(
     } else {
         merge_page_ranges(engine, parts, output, temp, cancel)?;
     }
-    if count(output, "")? != total {
+    if keep.len() != total && count(output, "")? != total {
         return Err("Incomplete OCR document. Original retained.".into());
     }
     Ok(uncertain)

@@ -26,7 +26,7 @@ unsafe extern "C" {
         stop: *const AtomicBool,
     ) -> i32;
 }
-fn convert(
+pub(crate) fn convert(
     files: &[PathBuf],
     flip: &[u8],
     dest: &Path,

@@ -154,7 +154,8 @@ use bpdf_core::cache::Recent;
 struct State {
     journal: Option<(std::path::PathBuf, String)>,
     text: search::PageText,
-    rendered: Recent<(u32, u32), Vec<u8>>,
+    rendered: Recent<(u32, u32), Arc<[u8]>>,
+    objects: Recent<u32, Arc<serde_json::Value>>,
     // Only this document and revision. Store validated TSV, never pixels or files.
     recognized: Recent<(u32, &'static str, u64), Arc<str>>,
     file: Arc<TempPath>,
@@ -168,6 +169,16 @@ pub struct Document {
     folder: TempDir,
 }
 impl Document {
+    pub(crate) fn cache_bytes(&self, clear: bool) -> usize {
+        let mut state = self.state.lock();
+        if clear {
+            state.text.clear();
+            state.rendered.clear();
+            state.recognized.clear();
+            state.objects.clear();
+        }
+        state.text.bytes() + state.rendered.bytes() + state.recognized.bytes() + state.objects.bytes()
+    }
     pub fn import(source: &Path, password: &str, cache: &Path) -> Result<Self, String> {
         let meta = fs::symlink_metadata(source).map_err(|_| "Source unavailable")?;
         if !meta.is_file() || meta.len() > 2 * 1024 * 1024 * 1024 {
@@ -205,6 +216,7 @@ impl Document {
                 journal: None,
                 text: search::PageText::default(),
                 rendered: Recent::new(16 << 20, 6),
+                objects: Recent::new(2 << 20, 2),
                 recognized: Recent::new(2 << 20, 128),
                 file: Arc::new(file),
                 revision: 0,
@@ -233,13 +245,25 @@ impl Document {
         }
         Ok(s.file.clone())
     }
+    pub(crate) fn comparison(&self,rev:u64,page:u32,output:&Path,dir:&Path,cancel:&Cancel)->Result<(),String>{
+        let source=self.pin(rev,page)?;
+        for (src,name) in [(source.as_ref().as_ref(),"before.png"),(output,"after.png")] {
+            cancelled(cancel)?;
+            let mut message=[0;256];
+            if unsafe{bpdf_render(path(src)?.as_ptr(),self.password.as_ptr(),page as i32,1.9,
+                path(&dir.join(name))?.as_ptr(),message.as_mut_ptr(),message.len())}!=0{
+                return Err("无法生成对比图".into())
+            }
+        }
+        Ok(())
+    }
     pub fn render(
         &self,
         revision: u64,
         page: u32,
         scale: f32,
         cancel: &Cancel,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Arc<[u8]>, String> {
         cancelled(cancel)?;
         let file = self.pin(revision, page)?;
         let key = (page, scale.to_bits());
@@ -271,7 +295,7 @@ impl Document {
         }
         cancelled(cancel)?;
         self.pin(revision, page)?;
-        let data = fs::read(out).map_err(|_| "Cannot read rendered image")?;
+        let data: Arc<[u8]> = fs::read(out).map_err(|_| "Cannot read rendered image")?.into();
         cancelled(cancel)?;
         let mut state = self.state.lock();
         if state.revision != revision {
@@ -460,6 +484,20 @@ impl Document {
                 }
                 (Op::Reorder, kind.to_string(), [0.; 2])
             }
+            "batch_extract" | "batch_delete" | "batch_rotate" => {
+                let n=self.info().1;
+                let mut ids:Vec<u32>=serde_json::from_value(q["order"].clone()).map_err(|_|"请选择页面")?;
+                let selected:std::collections::HashSet<_>=ids.iter().copied().collect();
+                if ids.is_empty() || selected.len()!=ids.len() || ids.iter().any(|v|*v<1 || *v>n){
+                    return Err("请选择不重复的有效页码".into())
+                }
+                if kind=="batch_delete" {
+                    ids=(1..=n).filter(|i|!selected.contains(i)).collect();
+                    if ids.is_empty(){return Err("至少保留一页".into())}
+                }
+                let angle=if kind=="batch_rotate"{90.}else{0.};
+                (Op::Reorder,ids.iter().map(u32::to_string).collect::<Vec<_>>().join(","),[ids.len() as f32,angle])
+            }
             "reorder" => {
                 let n = self.info().1;
                 let order: Vec<u32> =
@@ -612,6 +650,9 @@ impl Document {
         language: &str,
         cancel: &Cancel,
     ) -> Result<(TempPath, Vec<String>), String> {
+        self.reconstruct_checked(rev,kind,language,cancel,&mut Vec::new())
+    }
+    pub(crate) fn reconstruct_checked(&self,rev:u64,kind:&str,language:&str,cancel:&Cancel,report:&mut Vec<serde_json::Value>)->Result<(TempPath,Vec<String>),String>{
         let models = crate::export::scan::models(language)?;
         let suffix = match kind {
             "to_docx" => ".docx",
@@ -735,7 +776,7 @@ impl Document {
         cancelled(cancel)?;
         drop(session);
         let out = temporary(self.folder.path(), suffix)?;
-        let warnings = crate::export::export(&serde_json::json!({"pages":pages}), kind, &out)?;
+        let warnings = crate::export::export_checked(&serde_json::json!({"pages":pages}), kind, &out,report)?;
         cancelled(cancel)?;
         self.pin(rev, 0)?;
         Ok((out, warnings))
@@ -745,8 +786,17 @@ impl Document {
         rev: u64,
         page: u32,
         cancel: &Cancel,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<Arc<serde_json::Value>, String> {
+        cancelled(cancel)?;
         let file = self.pin(rev, page)?;
+        {
+            let mut state = self.state.lock();
+            if state.revision == rev {
+                if let Some(items) = state.objects.get(&page) {
+                    return Ok(items);
+                }
+            }
+        }
         let out = temporary(self.folder.path(), ".json")?;
         run(
             &file,
@@ -759,9 +809,19 @@ impl Document {
             Some(cancel),
         )?;
         cancelled(cancel)?;
-        self.pin(rev, page)?;
-        serde_json::from_slice(&fs::read(out).map_err(|_| "无法读取页面对象")?)
-            .map_err(|_| "无法解析页面对象".into())
+        let bytes = fs::read(out).map_err(|_| "无法读取页面对象")?;
+        let items = Arc::new(serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|_| "无法解析页面对象")?);
+        // Include the estimated cost of each JSON map and its hit rectangle.
+        let count = items.as_array().ok_or("无法解析页面对象")?.len();
+        let cost = bytes.len() + 1024 * count;
+        cancelled(cancel)?;
+        let mut state = self.state.lock();
+        if state.revision != rev {
+            return Err("Document changed".into());
+        }
+        state.objects.put(page, items.clone(), cost);
+        Ok(items)
     }
     pub fn edit_object(
         &self,
@@ -874,6 +934,7 @@ impl Document {
         s.file = file;
         s.revision += 1;
         s.rendered.clear();
+        s.objects.clear();
         s.recognized.clear();
         s.text.clear();
         Ok(())
@@ -910,6 +971,7 @@ impl Document {
         s.file = Arc::new(out);
         s.revision += 1;
         s.rendered.clear();
+        s.objects.clear();
         s.recognized.clear();
         s.text.clear();
         s.pages = pages;

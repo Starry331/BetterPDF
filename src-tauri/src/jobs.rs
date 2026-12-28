@@ -188,7 +188,7 @@ pub fn webp_to_png(input:&Path,output:&Path)->Result<(),String>{
 fn convert_pdf(engine:&Engine,input:&Path,output:&Path,temp:&Path,options:&Value,cancel:&Cancel)->Result<Vec<String>,String>{
  let suffix=ext(input);match suffix.as_str(){
  "pdf"=>{engine.request(json!({"action":"unlock","input":input,"password":str_opt(options,"password",""),"output":output}),cancel)?;},
- "doc"|"docx"|"ppt"|"pptx"|"xls"|"xlsx"=>{office(engine,input,output,temp,cancel)?;return Ok(vec!["Office pagination depends on available fonts. Review font substitutions and spreadsheet print areas.".into()]);},
+ "doc"|"docx"|"ppt"|"pptx"|"xls"|"xlsx"=>{office(engine,input,output,temp,cancel)?;let mut notes=crate::export::office_review(input);notes.push("Office pagination depends on available fonts. Review font substitutions and spreadsheet print areas.".into());return Ok(notes);},
  "webp"=>{
   let image=temp.join("decoded-webp.png");
   webp_to_png(input,&image)?;
@@ -206,7 +206,7 @@ fn convert_pdf(engine:&Engine,input:&Path,output:&Path,temp:&Path,options:&Value
  "caj"|"nh"=>{crate::caj::convert(engine,input,output,temp,cancel)?;},
  _=>return Err(format!("Unsupported input format: {suffix}"))
  }
- let _=options;Ok(vec![])
+ let _=options;Ok(if matches!(suffix.as_str(),"docx"|"xlsx"|"pptx"){crate::export::office_review(input)}else{vec![]})
 }
 fn gs(engine:&Engine,input:&Path,output:&Path,args:&[String],cancel:&Cancel)->Result<(),String>{let mut cmd=engine.command("gs",&[input],&[output])?;cmd.args(["-dSAFER","-dBATCH","-dNOPAUSE","-dQUIET","-sDEVICE=pdfwrite"]).args(args).arg(format!("-sOutputFile={}",output.display())).arg(input);engine.execute(cmd,cancel,900)?;Ok(())}
 // Keep page annotations and reconcile AcroForm fields (including name
@@ -221,7 +221,25 @@ fn merge_page_ranges(engine:&Engine,ranges:Vec<Value>,output:&Path,temp:&Path,ca
  fs::write(&config,serde_json::to_vec(&job).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
  let mut cmd=engine.command("qpdf",&[temp],&[output])?;cmd.arg(format!("--job-json-file={}",config.display()));engine.execute(cmd,cancel,900)?;Ok(())
 }
-fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<Vec<String>,String>{
+// Keep the original encryption dictionary, including owner permissions. Only
+// compare sizes after re-encryption. Neither password appears in process args.
+fn protect_trial(engine:&Engine,source:&Path,trial:&Path,password:&str,cancel:&Cancel)->Result<PathBuf,String>{
+ let dest=trial.with_extension("protected.pdf");
+ let mut config=tempfile::NamedTempFile::new().map_err(|_|"Cannot stage protection")?;
+ serde_json::to_writer(config.as_file_mut(),&json!({
+    "inputFile":trial,"outputFile":dest,"copyEncryption":source,"encryptionFilePassword":password
+ })).map_err(|_|"Cannot stage protection")?;
+ let mut command=engine.command("qpdf",&[source,trial,config.path()],&[&dest])?;
+ command.arg(format!("--job-json-file={}",config.path().display()));
+ if engine.execute(command,cancel,600).is_err(){
+    cancelled(cancel)?;
+    return Err("Cannot preserve PDF protection. The original file was kept.".into())
+ }
+ drop(config);
+ fs::remove_file(trial).map_err(|_|"Cannot clear trial")?;
+ Ok(dest)
+}
+fn one(report:&mut Vec<Value>,engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<Vec<String>,String>{
  cancelled(cancel)?;let input=&inputs[0];let password=str_opt(options,"password","");let mut warnings=Vec::new();
  match tool{
  "blank_page"|"page_numbers"|"clear_reviews"=>{
@@ -297,7 +315,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
     let pages=layout["pages"].as_array_mut().ok_or("Invalid page layout")?;
     ocr::editable(engine,input,password,temp,models,pages,cancel,progress)?;
     progress(0.85,"Rebuilding editable content");cancelled(cancel)?;
-    warnings.extend(export::export(&layout,tool,output)?);
+    warnings.extend(export::export_checked(&layout,tool,output,report)?);
  },
  "split"=>{fs::create_dir_all(output).map_err(|e|e.to_string())?;let count=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?["pages"].as_u64().ok_or("Invalid page count")? as usize;let chunk=options["chunk"].as_u64().unwrap_or(1)as usize;if chunk==0{return Err("Pages per file must be positive".into())}for start in (0..count).step_by(chunk){cancelled(cancel)?;let end=(start+chunk).min(count);let dest=output.join(format!("pages-{:05}-{:05}.pdf",start+1,end));engine.request(json!({"action":"extract","input":input,"password":password,"output":dest,"options":{"pages":format!("{}-{}",start+1,end)}}),cancel)?;progress(end as f64/count as f64,"Splitting pages");}},
  "to_images"=>{export_images(engine,input,output,options,cancel,progress)?;},
@@ -323,23 +341,59 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
  },
  "compress"=>{
   progress(0.05,"Preparing PDF");
-  let source=engine.request(json!({"action":"page_count","input":input,"password":password}),cancel)?;
+  let source=engine.request(json!({"action":"page_count","input":input,"password":password,"checkEncryption":true}),cancel)?;
+  let encrypted=source["encrypted"].as_bool().ok_or("Could not verify PDF protection")?;
+  // Decrypted scratch data belongs to the worker directory, never the user-selected folder.
+  let private=tempfile::tempdir().map_err(|_|"No private compression storage")?;
+  let temp=private.path();
   let quality=str_opt(options,"quality","balanced");let unlocked=temp.join("unlocked.pdf");engine.request(json!({"action":"unlock","input":input,"password":password,"output":unlocked}),cancel)?;
-  progress(0.25,"Compressing PDF");
-  if quality=="lossless"{let mut cmd=engine.command("qpdf",&[&unlocked],&[output])?;cmd.args(["--object-streams=generate","--recompress-flate","--compression-level=9"]).arg(&unlocked).arg(output);engine.execute(cmd,cancel,600)?;}else{let dpi=compression_dpi(quality).ok_or("Invalid compression preset")?;
-   let preset=if dpi>=240{"/printer"}else if dpi>=110{"/ebook"}else{"/screen"};
-   let mut args=vec![format!("-dPDFSETTINGS={preset}")];
-   for kind in ["Color","Gray"]{
-    args.extend([format!("-dDownsample{kind}Images=true"),format!("-d{kind}ImageResolution={dpi}"),format!("-d{kind}ImageDownsampleThreshold=1.0"),format!("-d{kind}ImageDownsampleType=/Bicubic")]);
+  let target=options["targetBytes"].as_u64().unwrap_or(0);
+  let levels=["lossless","standard","balanced","compact","screen"];
+  let allowed=levels.iter().position(|q|*q==quality);
+  let attempts:Vec<&str>=if target>0 && allowed.is_some(){levels[..=allowed.unwrap()].to_vec()}else{vec![quality]};
+  let mut best=input.to_path_buf();
+  let mut bytes=fs::metadata(&best).map_err(|_|"Input unavailable")?.len();
+  let mut lossy=false;
+  for (i,&level) in attempts.iter().enumerate(){
+   cancelled(cancel)?;
+   if bytes<=target{break}
+   progress(0.15+0.75*i as f64/attempts.len() as f64,"Compressing PDF");
+   let trial=temp.join(format!("compression-{i}.pdf"));
+   if level=="lossless"{
+    let mut cmd=engine.command("qpdf",&[&unlocked],&[&trial])?;
+    cmd.args(["--object-streams=generate","--recompress-flate","--compression-level=9"]).arg(&unlocked).arg(&trial);
+    engine.execute(cmd,cancel,600)?;
+   }else{
+    let dpi=compression_dpi(level).ok_or("Invalid compression preset")?;
+    let preset=if dpi>=240{"/printer"}else if dpi>=110{"/ebook"}else{"/screen"};
+    let mut args=vec![format!("-dPDFSETTINGS={preset}")];
+    for kind in ["Color","Gray"]{
+     args.extend([format!("-dDownsample{kind}Images=true"),format!("-d{kind}ImageResolution={dpi}"),format!("-d{kind}ImageDownsampleThreshold=1.0"),format!("-d{kind}ImageDownsampleType=/Bicubic")]);
+    }
+    gs(engine,&unlocked,&trial,&args,cancel)?;
    }
-   gs(engine,&unlocked,output,&args,cancel)?;warnings.push("Lossy compression may change image quality, forms and annotations.".into());}
+   let trial=if encrypted{protect_trial(engine,input,&trial,password,cancel)?}else{trial};
+   let size=fs::metadata(&trial).map_err(|_|"Compression output missing")?.len();
+   if size<bytes{
+    if best.as_path()!=input.as_path() {fs::remove_file(&best).map_err(|_|"Cannot clear compression trial")?;}
+    best=trial;bytes=size;lossy=level!="lossless";
+   }else{fs::remove_file(trial).map_err(|_|"Cannot clear compression trial")?;}
+  }
   progress(0.95,"Checking output");
-  let checked=engine.request(json!({"action":"info","input":output}),cancel)?;
+  cancelled(cancel)?;
+  if best.as_path()==input.as_path(){
+   fs::copy(&best,output).map_err(|_|"Cannot preserve original PDF")?;
+   if target==0 || bytes>target {warnings.push("This document could not be made smaller with the selected preset.".into());}
+  }else{fs::copy(&best,output).map_err(|_|"Cannot save compressed copy")?;}
+  let checked=engine.request(json!({"action":"page_count","input":output,"password":password,"checkEncryption":true}),cancel)?;
+  if checked["encrypted"]!=source["encrypted"] {return Err("Compression changed PDF protection".into())}
+  if encrypted{warnings.push("已保留原件密码保护 / Preserved original PDF protection".into())}
   if source["pages"].as_u64().unwrap_or(0)==0 || checked["pages"]!=source["pages"]{return Err("Compression changed the page count".into())}
-  if fs::metadata(output).map_err(|e|e.to_string())?.len()>=fs::metadata(input).map_err(|e|e.to_string())?.len(){if password.is_empty() {
-    fs::copy(input,output).map_err(|_|"Cannot preserve original PDF")?;
-   }
-   warnings.push("This document could not be made smaller with the selected preset.".into());}
+  if lossy{warnings.push("Lossy compression may change image quality, forms and annotations.".into());}
+  if target>0 {
+   let msg=if bytes<=target{"已达到大小上限 / Target met"}else{"未达到大小上限，已保留允许范围内最小的副本 / Target missed"};
+   warnings.push(format!("{msg} · {bytes} / {target} B"));
+  }
  },
  "rasterize"|"grayscale"=>{
   let info=engine.request(json!({"action":"info","input":input,"password":password}),cancel)?;
@@ -362,7 +416,7 @@ fn one(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,temp:&Path,option
  if tool!="compress"&&output.is_file()&&ext(output)=="pdf"{engine.request(json!({"action":"info","input":output,"password":if tool=="protect"{str_opt(options,"newPassword","")}else{""}}),cancel)?;}
  Ok(warnings)
 }
-pub fn run_isolated(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(Vec<String>,Vec<String>),String>{
+pub fn run_isolated(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(Vec<String>,Vec<String>,Vec<Value>),String>{
  validate(tool,inputs,options)?;cancelled(cancel)?;
  if output.exists(){return Err("Output already exists. Choose a new name.".into())}
  let parent=output.parent().ok_or("Invalid destination")?;
@@ -378,7 +432,8 @@ pub fn run_isolated(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,opti
  cancelled(cancel)?;validate_output_tree(&target,0)?;
  // The parser reports warnings, never authoritative paths to publish.
  let warnings=result["warnings"].as_array().ok_or("Invalid worker report")?.iter().map(|v|v.as_str().map(str::to_owned).ok_or("Invalid worker warning")).collect::<Result<Vec<_>,_>>()?;
- cancelled(cancel)?;publish_output(&target,output)?;Ok((vec![output.to_string_lossy().into()],warnings))
+ let report=result["review"].as_array().map(|r|r.iter().take(20).cloned().collect()).unwrap_or_default();
+ cancelled(cancel)?;publish_output(&target,output)?;Ok((vec![output.to_string_lossy().into()],warnings,report))
 }
 fn validate_output_tree(path:&Path,depth:usize)->Result<(),String>{
  if depth>32{return Err("Output directory nesting exceeds limit".into())}
@@ -397,16 +452,16 @@ fn publish_output(stage:&Path,output:&Path)->Result<(),String>{
   #[cfg(not(any(target_os="macos",windows)))] return Err("Atomic directory publication is unsupported on this platform".into());
  }else{return Err("No output produced".into())}Ok(())
 }
-pub fn run(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(Vec<String>,Vec<String>),String>{
+pub fn run(engine:&Engine,tool:&str,inputs:&[PathBuf],output:&Path,options:&Value,cancel:&Cancel,progress:&dyn Fn(f64,&str))->Result<(Vec<String>,Vec<String>,Vec<Value>),String>{
  validate(tool,inputs,options)?;cancelled(cancel)?;
  if output.exists(){return Err("Output already exists. Choose a new name.".into())}let parent=output.parent().ok_or("Invalid destination")?;if !parent.is_dir(){return Err("Destination folder does not exist".into())}
  let work=TempDir::new_in(parent).map_err(|e|e.to_string())?;let stage=work.path().join(output.file_name().ok_or("Invalid destination name")?);
- let batch=inputs.len()>1&&tool!="merge"&&tool!="images_pdf";let mut warnings=Vec::new();
- if batch{fs::create_dir(&stage).map_err(|e|e.to_string())?;for (i,input)in inputs.iter().enumerate(){let suffix=match tool{"to_docx"=>"docx","to_pptx"=>"pptx","to_xlsx"=>"xlsx","to_txt"=>"txt","to_md"=>"md","to_epub"=>"epub","file_images"|"to_images"|"split"=>"",_=>"pdf"};let stem=format!("{:03}-{}",i+1,input.file_stem().unwrap_or_default().to_string_lossy());let dest=if suffix.is_empty(){stage.join(stem)}else{stage.join(format!("{stem}.{suffix}"))};let per=tempfile::tempdir_in(work.path()).map_err(|e|e.to_string())?;warnings.extend(one(engine,tool,&[input.clone()],&dest,per.path(),options,cancel,&|p,m|progress((i as f64+p)/inputs.len()as f64,m))?);}}
- else{warnings.extend(one(engine,tool,inputs,&stage,work.path(),options,cancel,progress)?);}
+ let mut report=Vec::new();let batch=inputs.len()>1&&tool!="merge"&&tool!="images_pdf";let mut warnings=Vec::new();
+ if batch{fs::create_dir(&stage).map_err(|e|e.to_string())?;for (i,input)in inputs.iter().enumerate(){let suffix=match tool{"to_docx"=>"docx","to_pptx"=>"pptx","to_xlsx"=>"xlsx","to_txt"=>"txt","to_md"=>"md","to_epub"=>"epub","file_images"|"to_images"|"split"=>"",_=>"pdf"};let stem=format!("{:03}-{}",i+1,input.file_stem().unwrap_or_default().to_string_lossy());let dest=if suffix.is_empty(){stage.join(stem)}else{stage.join(format!("{stem}.{suffix}"))};let per=tempfile::tempdir_in(work.path()).map_err(|e|e.to_string())?;warnings.extend(one(&mut report,engine,tool,&[input.clone()],&dest,per.path(),options,cancel,&|p,m|progress((i as f64+p)/inputs.len()as f64,m))?);}}
+ else{warnings.extend(one(&mut report,engine,tool,inputs,&stage,work.path(),options,cancel,progress)?);}
  cancelled(cancel)?;
  if stage.is_file(){sync_staged_file(&stage).map_err(|e|e.to_string())?;if fs::hard_link(&stage,output).is_err(){let f=tempfile::NamedTempFile::new_in(parent).map_err(|e|e.to_string())?;fs::copy(&stage,f.path()).map_err(|e|e.to_string())?;f.as_file().sync_all().map_err(|e|e.to_string())?;f.persist_noclobber(output).map_err(|e|e.to_string())?;}}else if stage.is_dir(){fs::create_dir(output).map_err(|e|e.to_string())?;for entry in fs::read_dir(&stage).map_err(|e|e.to_string())?{let entry=entry.map_err(|e|e.to_string())?;if let Err(e)=fs::rename(entry.path(),output.join(entry.file_name())){let _=fs::remove_dir_all(output);return Err(e.to_string())}}}else{return Err("No output produced".into())}
- warnings.sort();warnings.dedup();Ok((vec![output.to_string_lossy().into()],warnings))
+ warnings.sort();warnings.dedup();Ok((vec![output.to_string_lossy().into()],warnings,report))
 }
 
 pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&Path,cancel:Cancel)->Result<Value,String>{
@@ -436,25 +491,33 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
  if tool=="remove_watermark"{let result=engine.request(json!({"action":"watermark_matches","input":inputs[0],"password":password,"options":options}),&cancel)?;let matched=result["matches"].as_array().ok_or("Invalid watermark results")?;if matched.is_empty(){return Err("No matching independent watermark found".into())}first=matched[0]["page"].as_u64().ok_or("Invalid matched page")?as usize;affected=matched.len();instances=result["count"].as_u64().unwrap_or(0);}
 
  let dir=tempfile::Builder::new().prefix("preview-").tempdir_in(cache).map_err(|e|e.to_string())?;let image=dir.path().join("preview.png");
- let mut sample_sizes=None;
+ let mut sample_sizes=None;let mut original=None;
  let visual=["page_numbers","clear_reviews","compress","rotate","crop","resize","watermark","remove_watermark","grayscale","rasterize"];
  if visual.contains(&tool){
   let single=dir.path().join("source.pdf");engine.request(json!({"action":"extract","input":inputs[0],"password":password,"output":single,"options":{"pages":(first+1).to_string()}}),&cancel)?;
-  let pdf=dir.path().join("preview.pdf");let mut opts=options.clone();opts["pages"]=json!("1");opts["password"]=json!("");
+  let pdf=dir.path().join("preview.pdf");let mut opts=options.clone();opts["targetBytes"]=json!(0);opts["pages"]=json!("1");opts["password"]=json!("");
   // Windows native tools may recreate intermediate files. Use the same
   // private workspace and AppContainer as the complete conversion.
   #[cfg(windows)]
   run_isolated(engine,tool,std::slice::from_ref(&single),&pdf,&opts,&cancel,&|_,_|{})?;
   #[cfg(not(windows))]
-  one(engine,tool,std::slice::from_ref(&single),&pdf,dir.path(),&opts,&cancel,&|_,_|{})?;
-  if tool=="compress"{sample_sizes=Some([fs::metadata(&single).map_err(|e|e.to_string())?.len(),fs::metadata(&pdf).map_err(|e|e.to_string())?.len()]);}
-  engine.request(json!({"action":"render","input":pdf,"page":0,"scale":0.65,"output":image}),&cancel)?;
+  one(&mut Vec::new(),engine,tool,std::slice::from_ref(&single),&pdf,dir.path(),&opts,&cancel,&|_,_|{})?;
+  if tool=="compress"{
+   let before=dir.path().join("before.png");
+   engine.request(json!({"action":"render","input":single,"page":0,"scale":1.6,"output":before}),&cancel)?;
+   original=Some(before);
+   sample_sizes=Some([fs::metadata(&single).map_err(|e|e.to_string())?.len(),fs::metadata(&pdf).map_err(|e|e.to_string())?.len()]);}
+  engine.request(json!({"action":"render","input":pdf,"page":0,"scale":if tool=="compress"{1.6}else{0.65},"output":image}),&cancel)?;
  }else{engine.request(json!({"action":"render","input":inputs[0],"password":password,"page":first,"scale":0.65,"output":image}),&cancel)?;}
  cancelled(&cancel)?;
  // Keep only the small preview image. Intermediate PDFs disappear with the TempDir.
  let kept=cache.join(format!("preview-image-{}.png",uuid::Uuid::new_v4()));fs::rename(&image,&kept).map_err(|e|e.to_string())?;
+ let before=if let Some(p)=original{
+  let path=cache.join(format!("preview-image-{}.png",uuid::Uuid::new_v4()));
+  fs::rename(p,&path).map_err(|_|"Cannot save comparison")?;Some(path)
+ }else{None};
  trim_previews(cache,&kept);
- Ok(json!({"remaining":remaining,"sampleSizes":sample_sizes,"pages":count,"selected":selected.len(),"affected":affected,"instances":instances,"message":if visual.contains(&tool){"First selected page after processing"}else{"Source page preview; conversion fidelity must be checked in the output"},"image":kept}))
+ Ok(json!({"original":before,"remaining":remaining,"sampleSizes":sample_sizes,"pages":count,"selected":selected.len(),"affected":affected,"instances":instances,"message":if visual.contains(&tool){"First selected page after processing"}else{"Source page preview; conversion fidelity must be checked in the output"},"image":kept}))
 }
 
 pub fn watermark_candidates(engine:&Engine,input:&Path,password:&str,page:usize,cache:&Path)->Result<Value,String>{

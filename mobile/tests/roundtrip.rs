@@ -247,13 +247,21 @@ fn edit_pdf_line_on_one_page() -> Result<(), String> {
         .iter()
         .find(|r| r["text"] == "Original editable sentence.")
         .unwrap();
+    assert!(Arc::ptr_eq(&objects, &doc.objects(0, 0, &cancel)?));
+    let bounds = line["box"].as_array().unwrap();
+    assert_eq!(bounds.len(), 4);
+    assert!(bounds.iter().all(|v| v.as_u64().is_some_and(|n| n <= 1_000_000)));
+    assert!(bounds[0].as_u64() < bounds[2].as_u64());
     let mut change = json!({"kind":"text","id":line["id"],"text":"修订版本 2026","size":12});
     doc.edit_object(0, 0, &change, &cancel)?;
     let edited = doc.text(1, 0, &cancel)?;
     assert!(edited.contains("修订版本 2026") && !edited.contains("Original editable"));
     assert_eq!(original, doc.render(1, 1, 1., &cancel)?);
     assert!(doc.edit_object(0, 0, &change, &cancel).is_err());
-    let objects = doc.objects(1, 0, &cancel)?;
+    assert!(doc.objects(0, 0, &cancel).is_err());
+    let changed = doc.objects(1, 0, &cancel)?;
+    assert!(!Arc::ptr_eq(&objects, &changed));
+    let objects = changed;
     change["id"] = objects
         .as_array()
         .unwrap()

@@ -32,6 +32,199 @@ final class Tools: XCTestCase {
     XCTAssertFalse(app.buttons["tool-merge"].exists)
   }
 
+  func testPageTextEditing() {
+    continueAfterFailure = false
+    app.launchEnvironment["BPDF_UI_FIXTURE"] = "1"
+    app.launch()
+    let merge = app.buttons["tool-merge"]
+    XCTAssertTrue(merge.waitForExistence(timeout: 8))
+    merge.tap()
+    let page = app.descendants(matching: .any)["page-canvas"]
+    XCTAssertTrue(page.waitForExistence(timeout: 8))
+    app.buttons["edit-mode"].tap()
+    let bounds = page.frame
+    let scale = min((bounds.width-20)/595, (bounds.height-20)/842)
+    let x = (bounds.width-595*scale)/2 + 102*scale
+    let y = (bounds.height-842*scale)/2 + 103*scale
+    page.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx:x,dy:y)).tap()
+    let input = app.descendants(matching: .any)["quick-input"]
+    XCTAssertTrue(input.waitForExistence(timeout: 5))
+    XCTAssertTrue((input.value as? String ?? "").contains("Original editable"))
+    input.typeText(" QA")
+    app.buttons["quick-apply"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["撤销"].isEnabled)
+    app.buttons["撤销"].tap()
+  }
+
+  func testPendingPDFInputSurvivesRelaunch() {
+    continueAfterFailure = false
+    app.launchEnvironment["BPDF_UI_FIXTURE"] = "1"
+    let input = app.descendants(matching: .any)["quick-input"]
+    for pass in 0..<2 {
+      app.launch()
+      let merge=app.buttons["tool-merge"]
+      XCTAssertTrue(merge.waitForExistence(timeout:8))
+      merge.tap()
+      let page=app.descendants(matching:.any)["page-canvas"]
+      XCTAssertTrue(page.waitForExistence(timeout:8))
+      app.buttons["edit-mode"].tap()
+      let bounds=page.frame
+      let scale=min((bounds.width-20)/595,(bounds.height-20)/842)
+      page.coordinate(withNormalizedOffset:.zero).withOffset(CGVector(
+        dx:(bounds.width-595*scale)/2+102*scale,dy:(bounds.height-842*scale)/2+103*scale)).tap()
+      XCTAssertTrue(input.waitForExistence(timeout:6))
+      if pass==0 {
+        input.tap()
+        input.typeText(" SavedInput")
+        XCTAssertTrue(app.staticTexts["草稿已保存到本机"].waitForExistence(timeout:5))
+        app.terminate()
+      } else {
+        let restore=app.buttons["恢复到输入框"]
+        XCTAssertTrue(restore.waitForExistence(timeout:5))
+        restore.tap()
+        XCTAssertTrue((input.value as? String ?? "").contains("SavedInput"))
+        app.buttons["quick-apply"].tap()
+        XCTAssertTrue(input.waitForNonExistence(timeout:6))
+      }
+    }
+  }
+  func testScannerProcessesTwoPhotos() {
+    continueAfterFailure=false
+    app.launchEnvironment["BPDF_SCAN_FIXTURE"]="1"
+    app.launch()
+    let scan=app.buttons["scanner"]
+    XCTAssertTrue(scan.waitForExistence(timeout:8))
+    scan.tap()
+    let filters=app.segmentedControls.firstMatch.buttons
+    XCTAssertTrue(filters["增强"].waitForExistence(timeout:8))
+    XCTAssertEqual(filters.count,5)
+    filters["黑白"].tap()
+    app.buttons["裁边"].tap()
+    let crop=app.buttons["应用裁剪"]
+    XCTAssertTrue(crop.waitForExistence(timeout:5))
+    crop.tap()
+    app.buttons["下一页"].firstMatch.tap()
+    filters["票据"].tap()
+    app.buttons["生成 PDF"].tap()
+    XCTAssertTrue(app.descendants(matching:.any)["page-canvas"].waitForExistence(timeout:12))
+    XCTAssertTrue(app.buttons["2 / 2"].exists || app.buttons["1 / 2"].exists)
+  }
+
+  func testBatchPageExport() {
+    continueAfterFailure=false
+    app.launchEnvironment["BPDF_UI_FIXTURE"]="1"
+    app.launch()
+    let merge=app.buttons["tool-merge"]
+    XCTAssertTrue(merge.waitForExistence(timeout:8))
+    merge.tap()
+    let choose=app.buttons["batch-pages"]
+    XCTAssertTrue(choose.waitForExistence(timeout:6))
+    choose.tap()
+    let all=app.buttons["全选"]
+    XCTAssertTrue(all.waitForExistence(timeout:5))
+    all.tap()
+    let process=app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@", "处理 ")).firstMatch
+    XCTAssertTrue(process.waitForExistence(timeout:6))
+    process.tap()
+    app.buttons["提取为 PDF"].tap()
+    XCTAssertTrue(app.staticTexts["result-ready"].waitForExistence(timeout:10))
+    app.buttons["result-done"].tap()
+  }
+
+  func testInlineEditing() {
+    continueAfterFailure = false
+    app.launchEnvironment["BPDF_UI_FIXTURE"] = "1"
+    app.launch()
+    let create = app.buttons["new-document"]
+    XCTAssertTrue(create.waitForExistence(timeout: 8))
+    create.tap()
+    app.buttons["新建 Word 文档"].tap()
+    let input = app.descendants(matching: .any)["quick-input"]
+    XCTAssertTrue(input.waitForExistence(timeout: 6))
+    input.tap()
+    input.typeText("InlineDraft")
+    app.buttons["quick-apply"].tap()
+    XCTAssertTrue(input.waitForNonExistence(timeout: 6))
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "InlineDraft")).firstMatch.waitForExistence(timeout: 4))
+  }
+
+  func testRecentFiles() {
+    continueAfterFailure = false
+    app.launchEnvironment["BPDF_UI_FIXTURE"] = "1"
+    app.launch()
+    let recent = app.buttons.matching(identifier: "recent-open")
+    let home = app.buttons["home"]
+    let merge = app.buttons["tool-merge"]
+    XCTAssertTrue(merge.waitForExistence(timeout: 8))
+    merge.tap()
+    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    home.tap()
+    XCTAssertTrue(recent.firstMatch.waitForExistence(timeout: 5))
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(recent.firstMatch.waitForExistence(timeout: 8))
+    recent.firstMatch.tap()
+    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    home.tap()
+    XCTAssertTrue(recent.firstMatch.waitForExistence(timeout: 5))
+    XCTAssertEqual(recent.count, 1)
+    app.buttons["recent-remove"].tap()
+    XCTAssertTrue(recent.firstMatch.waitForNonExistence(timeout: 4))
+    merge.tap()
+    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    home.tap()
+    app.buttons["清空记录"].tap()
+    app.alerts.buttons["清空"].tap()
+    XCTAssertTrue(recent.firstMatch.waitForNonExistence(timeout: 4))
+  }
+
+  func testLocalProfile() {
+    continueAfterFailure = false
+    app.launchEnvironment["BPDF_UI_FIXTURE"] = "1"
+    app.launch()
+    let profile = app.buttons["profile"]
+    let home = app.buttons["home"]
+    let merge = app.buttons["tool-merge"]
+    let recent = app.buttons["recent-open"]
+    XCTAssertTrue(merge.waitForExistence(timeout: 8))
+    merge.tap()
+    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    app.buttons["导出副本"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["result-done"].waitForExistence(timeout: 8))
+    app.buttons["result-done"].tap()
+    home.tap()
+    XCTAssertTrue(profile.waitForExistence(timeout: 5))
+    profile.tap()
+    app.buttons["处理记录与保存路径"].tap()
+    XCTAssertTrue(app.staticTexts["已生成 · 未确认保存位置"].firstMatch.waitForExistence(timeout: 5))
+    app.buttons["清空全部"].tap()
+    app.alerts.buttons["清空"].tap()
+    XCTAssertTrue(app.staticTexts["暂无处理记录"].waitForExistence(timeout: 5))
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["设置"].tap()
+    let toggle = app.switches["record-history"].firstMatch
+    XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+    if toggle.value as? String == "1" {
+      toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+    }
+    XCTAssertEqual(toggle.value as? String, "0")
+    app.navigationBars.buttons.element(boundBy: 0).tap()
+    app.buttons["完成"].tap()
+    merge.tap()
+    XCTAssertTrue(home.waitForExistence(timeout: 10))
+    home.tap()
+    XCTAssertTrue(profile.waitForExistence(timeout: 5))
+    XCTAssertFalse(recent.exists)
+    profile.tap()
+    app.buttons["设置"].tap()
+    XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+    if toggle.value as? String == "0" {
+      toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+    }
+    XCTAssertEqual(toggle.value as? String, "1")
+  }
+
   func testFilePicker() {
     continueAfterFailure = false
     app.launchArguments.append("--ui-check")
@@ -62,32 +255,11 @@ final class Tools: XCTestCase {
         let box = app.textFields["tool-search"]
         XCTAssertTrue(box.exists || box.waitForExistence(timeout: 6))
         if !card.exists || !card.isHittable {
-          let categories: [(String, [String])] = [
-            (
-              "square.stack.3d.up",
-              ["split", "rotate", "extract", "delete", "reorder", "resize", "crop", "blank_page", "page_numbers"]
-            ),
-            ("arrow.up.doc", ["to_pptx", "png", "pdfa", "to_txt", "to_md", "to_epub"]),
-            (
-              "arrow.down.doc",
-              [
-                "word_pdf", "ppt_pdf", "excel_pdf", "images_pdf", "epub_pdf", "caj_pdf", "file_pdf",
-                "file_images",
-              ]
-            ),
-            ("wand.and.stars", ["repair", "ocr", "gray"]),
-            (
-              "lock.shield",
-              ["watermark", "remove_watermark", "protect", "unlock", "raster", "flatten", "clear_reviews"]
-            ),
-            ("pencil.and.outline", ["fields", "note", "text"]),
-          ]
-          let name = try! XCTUnwrap(categories.first { $0.1.contains(id) }?.0)
-          let category = app.buttons["group-" + name]
-          if !category.isHittable { app.swipeUp() }
-          category.tap()
-          XCTAssertTrue(card.waitForExistence(timeout: 3))
-          if !card.isHittable { app.swipeUp() }
+          // All groups are now visible on one scrollable shelf.
+          for _ in 0..<9 {
+            if card.exists && card.isHittable { break }
+            app.swipeUp(velocity: .slow)
+          }
         }
         XCTAssertTrue(card.isHittable, id)
         card.tap()
@@ -133,6 +305,10 @@ final class Tools: XCTestCase {
     app.buttons["tool-to_xlsx"].tap()
     XCTAssertTrue(app.buttons["reader-tools"].waitForExistence(timeout: 6))
     app.buttons["reader-tools"].tap()
+    let toolSearch = app.textFields["tool-search"]
+    XCTAssertTrue(toolSearch.waitForExistence(timeout: 4))
+    toolSearch.tap()
+    toolSearch.typeText("compress")
     XCTAssertTrue(app.buttons["tool-compress"].waitForExistence(timeout: 4))
     app.buttons["tool-compress"].tap()
     XCTAssertTrue(app.buttons["apply-compress"].waitForExistence(timeout: 4))

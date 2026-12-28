@@ -34,6 +34,7 @@ impl<K: Eq, V: Clone> Recent<K, V> {
         self.items.push_front((key, value, size));
         self.bytes += size;
     }
+    pub fn bytes(&self) -> usize { self.bytes }
     pub fn clear(&mut self) {
         self.items.clear();
         self.bytes = 0;

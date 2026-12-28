@@ -12,6 +12,11 @@ pub struct Snapshot {
  pub path:PathBuf, pub password:String, pub view:SessionView,
  pub cache:PathBuf, pub office:Option<PathBuf>, _lease:tempfile::TempDir,
 }
+fn render_key(dir:&Path,view:&SessionView,page:usize,scale:f64)->Result<(PathBuf,f64),String>{
+ if page>=view.pages||!scale.is_finite()||!(0.1..=4.0).contains(&scale){return Err("Invalid page or zoom".into())}
+ let scale=(scale*20.).round()/20.;
+ Ok((dir.join(format!("render-{}-{page}-{}.png",view.revision,(scale*100.)as u32)),scale))
+}
 impl Snapshot {
  pub fn preview_edit(&self,engine:&Engine,mut edit:Value,cancel:&crate::engine::Cancel)->Result<String,String>{
   if self.view.format!="pdf"{return Err("Preview requires a PDF document".into())}
@@ -29,9 +34,8 @@ impl Snapshot {
  }
 
  pub fn render(&self,engine:&Engine,page:usize,scale:f64,cancel:&crate::engine::Cancel)->Result<PathBuf,String>{
-  if page>=self.view.pages||!scale.is_finite()||!(0.1..=4.0).contains(&scale){return Err("Invalid page or zoom".into())}
   crate::engine::cancelled(cancel)?;
-  let scale=(scale*20.).round()/20.;let path=self.cache.join(format!("render-{}-{page}-{}.png",self.view.revision,(scale*100.)as u32));
+  let (path,scale)=render_key(&self.cache,&self.view,page,scale)?;
   if !path.exists(){
    let temp=tempfile::Builder::new().suffix(".png").tempfile_in(&self.cache).map_err(|e|e.to_string())?;
    engine.request(json!({"action":"render","input":self.path,"password":self.password,"page":page,"scale":scale,"output":temp.path()}),cancel)?;
@@ -66,6 +70,25 @@ impl Session{
    crate::recovery::put(root,&format!("{}.{}",self.view.id,self.view.format),source)?;
   }
   Ok(())
+ }
+ pub fn cached_render(&self,revision:Option<u64>,page:usize,scale:f64)->Result<Option<PathBuf>,String>{
+  if revision.is_some_and(|r|r!=self.view.revision){return Err("STALE_REVISION: document changed".into())}
+  let (path,_)=render_key(&self.dir,&self.view,page,scale)?;
+  Ok(fs::symlink_metadata(&path).is_ok_and(|m|crate::recovery::plain(&m)).then_some(path))
+ }
+ pub fn cache_bytes(&mut self,clear:bool)->Result<u64,String>{
+  if clear {self.responses.clear();}
+  let mut total=self.responses.bytes() as u64;
+  for item in fs::read_dir(&self.dir).map_err(|_|"Cannot inspect preview cache")? {
+   let entry=item.map_err(|_|"Cannot inspect preview cache")?;
+   let name=entry.file_name();let name=name.to_string_lossy();
+   if !name.starts_with("render-")||!name.ends_with(".png"){continue}
+   let Ok(meta)=fs::symlink_metadata(entry.path()) else {continue};
+   if !crate::recovery::plain(&meta){continue}
+   if clear && fs::remove_file(entry.path()).is_ok(){continue}
+   total+=meta.len();
+  }
+  Ok(total)
  }
  pub fn cached(&mut self,revision:Option<u64>,key:&String)->Option<Arc<Vec<u8>>>{
   if revision.is_some_and(|r|r!=self.view.revision){return None}

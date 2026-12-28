@@ -28,6 +28,8 @@ struct Workspace {
     undo: Vec<TempPath>,
     redo: Vec<TempPath>,
     revision: u64,
+    office_excerpt: Option<String>,
+    source_warnings: Vec<String>,
     id: String,
     share: Option<TempDir>,
 }
@@ -44,6 +46,8 @@ impl Workspace {
             undo: vec![],
             redo: vec![],
             revision: 0,
+            office_excerpt: None,
+            source_warnings: Vec::new(),
             id: String::new(),
             files: tempfile::tempdir().map_err(|_| "Cannot create workspace")?,
             share: None,
@@ -63,6 +67,8 @@ impl Workspace {
         self.pdf_redo.clear();
         self.undo.clear();
         self.redo.clear();
+        self.office_excerpt=None;
+        self.source_warnings.clear();
         self.revision = 0;
         self.id = uuid::Uuid::new_v4().to_string();
     }
@@ -125,6 +131,38 @@ impl Workspace {
         self.share = Some(share);
         Ok(json!({"path":dest,"bytes":bytes,"warnings":warnings}))
     }
+    // Office import reflows the whole document. Do not attribute a paragraph
+    // or a worksheet to a particular PDF page unless the mapping is known.
+    fn excerpt(path:&Path)->String {
+        let Ok(page)=office::page(path,0,"","") else {return "无法提取源文件内容".into()};
+        let mut content=String::new();
+        for item in page.items {
+            if !item.label.is_empty(){content.push_str(&item.label);content.push(' ');}
+            content.extend(item.text.chars().take(1000));
+            content.push('\n');
+            if content.len()>3000 {break}
+        }
+        content.chars().take(1000).collect()
+    }
+    fn publish_office_pdf(&mut self,doc:&Document,source:String,mut warnings:Vec<String>,cancel:&Cancel)->Answer{
+        let (rev,pages)=doc.info();
+        let output=doc.copy(rev)?;
+        let sample=doc.text(rev,0,cancel).unwrap_or_default();
+        let reason=format!("源文件开头与输出首页抽查，共 {pages} 页。重排后无法自动确认逐页对应。");
+        if sample.trim().is_empty() && !source.trim().is_empty(){warnings.push("第 1 页未提取到文字，请核对原件。".into())}
+        let mut result=self.publish(&output,"pdf",warnings,cancel)?;
+        let mut row=json!({"page":1,"reason":reason,"office":true,"source":source,
+            "output":sample.chars().take(1000).collect::<String>()});
+        if let Some(folder)=self.share.as_ref() {
+            let file=folder.path().join("office-result.png");
+            if let Ok(image)=doc.render(rev,0,1.25,cancel) {
+                if fs::write(&file,image).is_ok(){row["preview"]=json!(file)}
+            }
+        }
+        bpdf_core::cancelled(cancel)?;
+        result["review"]=json!([row]);
+        Ok(result)
+    }
     fn office_file(&self, ext: &str) -> Result<TempPath, String> {
         tempfile::Builder::new()
             .suffix(&format!(".{ext}"))
@@ -161,6 +199,12 @@ impl Workspace {
             self.recovery = Some(root.into())
         }
         let cmd = q["op"].as_str().unwrap_or("");
+        if cmd == "storage" {
+            let root = self.recovery.as_ref().ok_or("Recovery unavailable")?;
+            let mut stats = crate::typing::run(root, "", &json!({"action":"stats"}))?;
+            stats["cacheBytes"] = json!(self.pdf.as_ref().map_or(0, |pdf| pdf.cache_bytes(q["clearCache"] == true)));
+            return Ok(stats);
+        }
         if matches!(cmd, "recoveries" | "recover" | "forgetRecovery") {
             if self.office.is_some() || self.pdf.is_some() {
                 return Err("请先关闭当前文档".into());
@@ -199,6 +243,29 @@ impl Workspace {
         let command = arg("op")?;
         let page =
             u32::try_from(q["page"].as_u64().unwrap_or_default()).map_err(|_| "Invalid page")?;
+        if command == "scan_page" { return crate::scanner::page(q,cancel); }
+        if command == "scan_finish" {
+            if self.office.is_some() || self.pdf.is_some(){return Err("请先关闭当前文档".into())}
+            let files:Vec<std::path::PathBuf>=serde_json::from_value(q["files"].clone()).map_err(|_|"无效照片")?;
+            if !(1..=60).contains(&files.len()){return Err("每次扫描支持 1–60 页".into())}
+            let mut total=0;
+            for src in &files {
+                let meta=fs::symlink_metadata(src).map_err(|_|"照片不存在")?;
+                total+=meta.len();
+                if !meta.is_file() || meta.len()>32<<20 || total>384<<20 || !src.ends_with("final.jpg"){
+                    return Err("请减少扫描页数或图片尺寸".into())
+                }
+            }
+            let temp=tempfile::tempdir_in(self.files.path()).map_err(|_|"存储不足")?;
+            let pdf=temp.path().join("scan.pdf");
+            crate::engine::convert(&files,&vec![2;files.len()],&pdf,false,cancel)?;
+            let next=Document::import(&pdf,"",self.files.path())?;
+            bpdf_core::cancelled(cancel)?;
+            self.reset();
+            self.checkpoint(&pdf,"pdf")?;
+            self.pdf=Some(Arc::new(next));
+            return self.summary()
+        }
         if command == "create" {
             if self.office.is_some() || self.pdf.is_some() {
                 return Err("请先关闭当前文档".into());
@@ -212,6 +279,7 @@ impl Workspace {
             let first = office::page(&out, 0, "", "")?;
             bpdf_core::cancelled(cancel)?;
             self.reset();
+            self.checkpoint(&out,ext)?;
             let info = self.office_summary(&out, first);
             self.office = Some(out);
             return Ok(info);
@@ -240,6 +308,11 @@ impl Workspace {
                 };
                 bpdf_core::cancelled(cancel)?;
                 self.reset();
+                if matches!(ext.as_str(),"docx"|"xlsx"|"pptx"){
+                    self.office_excerpt=Some(Self::excerpt(src));
+                    self.source_warnings=crate::export::office_review(src);
+                    self.source_warnings.push("按内容重排，请核对分页、公式和图表。".into());
+                }
                 self.pdf = Some(Arc::new(doc));
             }
             return self.summary();
@@ -306,17 +379,21 @@ impl Workspace {
                 return Err("Office document changed".into());
             }
             let ext = office::format(path);
+            // Reopen the current filtered page once, instead of opening the
+            // first page and immediately reparsing the archive with "list".
+            let view = |file: &Path| office::page(
+                file,
+                q["offset"].as_u64().unwrap_or(0) as usize,
+                q["query"].as_str().unwrap_or(""),
+                q["part"].as_str().unwrap_or(""),
+            );
             match command {
                 "save" => return self.publish(&path.to_path_buf(), &ext, vec![], cancel),
                 "office_pdf" => {
                     let pdf = crate::engine::import(path, self.files.path(), cancel)?;
-                    let output = pdf.copy(0)?;
-                    return self.publish(
-                        &output,
-                        "pdf",
-                        vec!["按内容重排，公式显示为表达式。请核对分页、图片和图表。".into()],
-                        cancel,
-                    );
+                    let mut notes=crate::export::office_review(path);
+                    notes.push("按内容重排，公式显示为表达式。请核对分页、图片和图表。".into());
+                    return self.publish_office_pdf(&pdf,Self::excerpt(path),notes,cancel);
                 }
                 "undo" | "redo" => {
                     let (from, to) = if command == "undo" {
@@ -325,7 +402,7 @@ impl Workspace {
                         (&mut self.redo, &mut self.undo)
                     };
                     let previous = from.last().ok_or("No history")?;
-                    let first = office::page(previous, 0, "", "")?;
+                    let first = view(previous)?;
                     bpdf_core::cancelled(cancel)?;
                     if let Some(root) = &self.recovery {
                         crate::recovery::put(root, &format!("{}.{}", self.id, ext), previous)?;
@@ -335,12 +412,7 @@ impl Workspace {
                     return Ok(self.office_summary(self.office.as_ref().unwrap(), first));
                 }
                 "list" => {
-                    return Ok(json!(office::page(
-                        path,
-                        q["offset"].as_u64().unwrap_or(0) as usize,
-                        q["query"].as_str().unwrap_or(""),
-                        q["part"].as_str().unwrap_or("")
-                    )
+                    return Ok(json!(view(path)
                     .map_err(|_| "Cannot read Office page")?))
                 }
                 "edit" => {
@@ -355,10 +427,24 @@ impl Workspace {
                         .as_u64()
                         .filter(|n| *n <= 100002)
                         .ok_or("Invalid item")? as usize;
-                    office::edit(path, &new, id, arg("text")?, arg("kind")?, &q["style"])
+                    let value = arg("text")?;
+                    let kind = match arg("kind")? {
+                        "auto" if ext == "xlsx" && value.starts_with('=') => "formula",
+                        "auto" if ext == "xlsx" => {
+                            // Keep identifiers such as 0012 and long account numbers verbatim.
+                            let unsigned = value.strip_prefix('-').unwrap_or(value);
+                            let digits = unsigned.bytes().filter(u8::is_ascii_digit).count();
+                            let numeric = digits <= 15 && !unsigned.starts_with('+')
+                                && (!unsigned.starts_with('0') || unsigned == "0" || unsigned.starts_with("0."))
+                                && value.parse::<f64>().is_ok_and(f64::is_finite);
+                            if numeric { "number" } else { "text" }
+                        }
+                        kind => kind,
+                    };
+                    office::edit(path, &new, id, value, kind, &q["style"])
                         .map_err(|_| "Cannot edit this item")?;
                     let first =
-                        office::page(&new, 0, "", "").map_err(|_| "Cannot reopen edited file")?;
+                        view(&new).map_err(|_| "Cannot reopen edited file")?;
                     bpdf_core::cancelled(cancel)?;
                     self.checkpoint(&new, &ext)?;
                     self.redo.clear();
@@ -415,6 +501,39 @@ impl Workspace {
             rev
         };
         let pinned = doc.copy(local)?;
+        // Import a second file for a one-shot conversion. Keep the active
+        // document, undo stack, LAN connection and recovery journal untouched.
+        if command == "convert_input" {
+            let src = Path::new(arg("path")?);
+            let temp = tempfile::tempdir_in(self.files.path()).map_err(|_| "Storage unavailable")?;
+            let ext = office::format(src);
+            let input = if ext == "pdf" {
+                Document::import(src, q["password"].as_str().unwrap_or(""), temp.path())?
+            } else {
+                crate::engine::import(src, temp.path(), cancel)?
+            };
+            bpdf_core::cancelled(cancel)?;
+            let (revision, pages) = input.info();
+            let mut warnings = Vec::new();
+            if matches!(ext.as_str(), "docx" | "pptx" | "xlsx") {
+                warnings.extend(crate::export::office_review(src));
+                warnings.push("按内容重排，请核对分页、图片、公式和图表。".into());
+            }
+            if q["kind"] == "file_images" {
+                let png = temp.path().join("page.png");
+                fs::write(&png, input.render(revision, page, 1.75, cancel)?)
+                    .map_err(|_| "Cannot save image")?;
+                if pages > 1 {
+                    warnings.push(format!("仅导出第 {} 页，共 {} 页。", page + 1, pages));
+                }
+                return self.publish(&png, "png", warnings, cancel);
+            }
+            if matches!(ext.as_str(),"docx"|"pptx"|"xlsx") {
+                return self.publish_office_pdf(&input,Self::excerpt(src),warnings,cancel)
+            }
+            let pdf = input.copy(revision)?;
+            return self.publish(&pdf, "pdf", warnings, cancel);
+        }
         match command {
             "undo" | "redo" => {
                 if self.host.is_some() || self.client.is_some() {
@@ -434,7 +553,34 @@ impl Workspace {
                 to.push(pinned);
                 self.summary()
             }
-            "objects" => Ok(json!({"items":doc.objects(local,page,cancel)?})),
+            "page_grid" => {
+                use base64::{Engine as _,engine::general_purpose::STANDARD};
+                let mut images=Vec::new();
+                for n in page..doc.info().1.min(page.saturating_add(12)){
+                    bpdf_core::cancelled(cancel)?;
+                    match doc.render(local,n,0.18,cancel){
+                        Ok(bytes) if bytes.len()<120_000=>images.push(STANDARD.encode(bytes)),
+                        _=>images.push(String::new()),
+                    }
+                }
+                bpdf_core::cancelled(cancel)?;
+                Ok(json!({"images":images}))
+            }
+            "pick_object" => {
+                let x = q["x"].as_f64().ok_or("Missing x")? * 1_000_000.;
+                let y = q["y"].as_f64().ok_or("Missing y")? * 1_000_000.;
+                let items = doc.objects(local, page, cancel)?;
+                let hit = items.as_array().into_iter().flatten().filter_map(|row| {
+                    let b = row["box"].as_array()?;
+                    let (l, t, r, bottom) = (b.first()?.as_f64()?, b.get(1)?.as_f64()?,
+                        b.get(2)?.as_f64()?, b.get(3)?.as_f64()?);
+                    // Prefer a text line over the scanned background behind it.
+                    if x < l || y < t || x > r || y > bottom { return None; }
+                    Some((row["kind"] == "image", (r - l) * (bottom - t), row))
+                }).min_by(|a,b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+                Ok(json!({"item":hit.map(|(_,_,row)|row)}))
+            }
+            "objects" => Ok(json!({"items":doc.objects(local,page,cancel)?.as_ref()})),
             "editObject" => {
                 if self.client.is_some() || self.host.is_some() {
                     return Err("请先结束协作再编辑页面对象".into());
@@ -514,7 +660,9 @@ impl Workspace {
                 self.remember_pdf(pinned);
                 self.summary()
             }
-            "save" => self.publish(&pinned, "pdf", vec![], cancel),
+            "save" => if let Some(source)=self.office_excerpt.clone(){
+                self.publish_office_pdf(&doc,source,self.source_warnings.clone(),cancel)
+            }else{ self.publish(&pinned,"pdf",vec![],cancel) },
             "export" => {
                 let kind = arg("kind")?;
                 if kind == "split" {
@@ -522,13 +670,65 @@ impl Workspace {
                     return self.publish(&out, "zip", vec![], cancel);
                 }
                 if let Some(ext) = kind.strip_prefix("to_") {
-                    let (file, warnings) = doc.reconstruct_with_language(
+                    let mut report=Vec::new();
+                    let (file, warnings) = doc.reconstruct_checked(
                         local,
                         kind,
                         q["language"].as_str().unwrap_or("auto"),
-                        cancel,
+                        cancel,&mut report
                     )?;
-                    return self.publish(&file, ext, warnings, cancel);
+                    let mut data=self.publish(&file, ext, warnings, cancel)?;
+                    data["review"]=json!(report);
+                    return Ok(data);
+                }
+                if kind=="batch_images" {
+                    let ids:Vec<u32>=serde_json::from_value(q["order"].clone()).map_err(|_|"请选择页面")?;
+                    if ids.is_empty() || ids.len()>doc.info().1 as usize || ids.iter().copied().collect::<std::collections::HashSet<_>>().len()!=ids.len(){return Err("请选择不重复的页面".into())}
+                    let file=tempfile::NamedTempFile::new_in(self.files.path()).map_err(|_|"存储不足")?;
+                    let mut zip=zip::ZipWriter::new(file);
+                    let mut total=0;
+                    use std::io::Write;
+                    for (i,id) in ids.into_iter().enumerate(){
+                        let data=doc.render(local,id.checked_sub(1).ok_or("无效页码")?,2.,cancel)?;
+                        total+=data.len();
+                        if total>1024<<20{return Err("批量图片超过 1 GiB".into())}
+                        zip.start_file(format!("{:05}-page-{id}.png",i+1),zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).map_err(|_|"无法打包")?;
+                        zip.write_all(&data).map_err(|_|"存储不足")?;
+                    }
+                    let out=zip.finish().map_err(|_|"无法保存图片")?;
+                    return self.publish(out.path(),"zip",vec![],cancel)
+                }
+                let presets=["compress","light","balanced","strong","tiny"];
+                if let Some(limit)=presets.iter().position(|k|*k==kind) {
+                    let target=q["targetBytes"].as_u64().unwrap_or(0);
+                    let before=fs::metadata(&*pinned).map_err(|_|"无法读取文件")?.len();
+                    let mut size=before;
+                    let mut chosen=None;
+                    let mut level=kind;
+                    for &candidate in &presets[if target==0{limit}else{0}..=limit] {
+                        if target>0 && size<=target {break;}
+                        let output=doc.configured(local,page,candidate,q,cancel)?;
+                        let bytes=fs::metadata(&output).map_err(|_|"输出不可用")?.len();
+                        if bytes<size {chosen=Some(output);level=candidate;size=bytes;}
+                    }
+                    let mut warnings=vec![];
+                    if chosen.is_none(){warnings.push("保留原文件画质与大小。".into());level="compress";}
+                    if target>0 {warnings.push(if size<=target{"已达到目标大小。"}else{"未达到目标大小，已保留允许范围内最小的副本。"} .into());}
+                    let selected=chosen.as_deref().unwrap_or(pinned.as_ref());
+                    let mut result=self.publish(selected,"pdf",warnings,cancel)?;
+                    if let Some(share)=self.share.as_ref(){
+                        // Use a single selected page. A failed preview must not hide a verified export.
+                        if doc.comparison(local,page,selected,share.path(),cancel).is_ok(){
+                            result["originalImage"]=json!(share.path().join("before.png"));
+                            result["resultImage"]=json!(share.path().join("after.png"));
+                        }else{if let Some(list)=result["warnings"].as_array_mut(){list.push(json!("当前页面无法生成对比图，请打开副本检查。"))}}
+                    }
+                    bpdf_core::cancelled(cancel)?;
+                    result["before"]=json!(before);
+                    result["compression"]=json!(level);
+                    result["targetBytes"]=json!(target);
+                    result["met"]=json!(target==0 || size<=target);
+                    return Ok(result);
                 }
                 let out = if kind == "protect" {
                     doc.protect(local, arg("password")?, cancel)?
@@ -544,22 +744,6 @@ impl Workspace {
                 if matches!(kind, "gray" | "raster") {
                     warnings.push("输出采用位图，文字将无法选择。".into())
                 }
-                if matches!(kind, "compress" | "light" | "balanced" | "strong" | "tiny") {
-                    let before = fs::metadata(&*pinned)
-                        .map_err(|_| "Input unavailable")?
-                        .len();
-                    let after = fs::metadata(&out).map_err(|_| "Output unavailable")?.len();
-                    let selected = if after >= before {
-                        warnings.push("这一档无法进一步缩小，已保留原件画质。".into());
-                        &**pinned
-                    } else {
-                        out.as_ref()
-                    };
-                    let mut result = self.publish(selected, "pdf", warnings, cancel)?;
-                    result["before"] = json!(before);
-                    result["compression"] = json!(kind);
-                    return Ok(result);
-                }
                 self.publish(&out, "pdf", warnings, cancel)
             }
             _ => Err("Unsupported action".into()),
@@ -569,6 +753,10 @@ impl Workspace {
 static CURRENT: Mutex<Option<(String, Cancel)>> = Mutex::new(None);
 static WORKSPACE: OnceLock<Mutex<Option<Workspace>>> = OnceLock::new();
 fn execute(q: Value) -> Answer {
+    if q["op"]=="typing" {
+        let root=q["recoveryRoot"].as_str().ok_or("Missing recovery root")?;
+        return crate::typing::run(Path::new(root),q["source"].as_str().unwrap_or(""),&q)
+    }
     let id = q["requestId"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -617,5 +805,164 @@ pub unsafe extern "C" fn bpdf_request(input: *const c_char) -> *mut c_char {
 pub unsafe extern "C" fn bpdf_free(p: *mut c_char) {
     if !p.is_null() {
         drop(CString::from_raw(p))
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+
+    #[test]
+    fn quick_cell_edits_keep_identifiers_and_use_the_filtered_view() -> Result<(), String> {
+        let mut work = Workspace::new()?;
+        let cancel = fresh_cancel();
+        let mut doc = work.run(&json!({"op":"create","format":"xlsx"}), &cancel)?;
+        for (text, kind) in [
+            ("00123", "text"),
+            ("1234567890123456", "text"),
+            ("214.5", "number"),
+            ("=SUM(B1:B3)", "formula"),
+            ("Label", "text"),
+        ] {
+            doc = work.run(&json!({
+                "op":"edit","documentId":doc["documentId"],"revision":doc["revision"],
+                "kind":"auto","style":{},"text":text,"id":0
+            }), &cancel)?;
+            assert_eq!(doc["items"][0]["text"], text);
+            assert_eq!(doc["items"][0]["kind"], kind);
+        }
+        let filtered = work.run(&json!({
+            "op":"undo","documentId":doc["documentId"],"revision":doc["revision"],
+            "query":"Label"
+        }), &cancel)?;
+        assert_eq!(filtered["total"], 0);
+        let restored = work.run(&json!({
+            "op":"redo","documentId":doc["documentId"],"revision":filtered["revision"],
+            "query":"Label"
+        }), &cancel)?;
+        assert_eq!(restored["items"][0]["text"], "Label");
+        Ok(())
+    }
+
+    #[test]
+    fn secondary_conversion_preserves_revision_and_undo() -> Result<(), String> {
+        let mut work = Workspace::new()?;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("input.txt");
+        fs::write(&file, "Test document").unwrap();
+        let cancel = fresh_cancel();
+        let open = work.run(&json!({"op":"open","path":file,"convert":true}), &cancel)?;
+        let id = &open["documentId"];
+        let changed = work.run(&json!({
+            "op":"note","documentId":id,"revision":open["revision"],"text":"test"
+        }), &cancel)?;
+        let mut convert = json!({
+            "op":"convert_input","documentId":id,"revision":open["revision"],
+            "kind":"file_pdf","path":file
+        });
+        assert!(work.run(&convert, &cancel).is_err());
+        convert["revision"] = changed["revision"].clone();
+        let output = work.run(&convert, &cancel)?;
+        let pdf = Document::import(Path::new(output["path"].as_str().unwrap()), "", temp.path())?;
+        assert_eq!(pdf.info().1, 1);
+        assert_eq!(work.summary()?, changed);
+        assert_eq!(work.run(&json!({
+            "op":"undo","documentId":id,"revision":changed["revision"]
+        }), &cancel)?["canRedo"], true);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    fn photo(dir:&Path, paper:bool) {
+        let mut rgb=b"P6\n900 1100\n255\n".to_vec();
+        for y in 0..1100 {
+            for x in 0..900 {
+                let on_page=x>125-y/18 && x<750+y/28 && y>100+x/30 && y<990-x/20;
+                let print=x>185 && x<720 && y>205 && y<890 && (y%60<4 || x%108<3);
+                let c=if print {22} else if !paper {255} else if on_page {(190+x/16) as u8} else {48};
+                rgb.extend_from_slice(&[c,c,c]);
+            }
+        }
+        fs::write(dir.join("source.jpg"),rgb).unwrap();
+    }
+
+    #[test]
+    fn new_office_checkpoint_precedes_first_keystroke() {
+        let dir=tempfile::tempdir().unwrap();
+        for format in ["docx","xlsx"] {
+            let mut first=Workspace::new().unwrap();
+            let created=first.dispatch(&json!({"op":"create","format":format,"recoveryRoot":dir.path()}),&fresh_cancel()).unwrap();
+            let session=created["documentId"].as_str().unwrap();
+            drop(first);
+            let mut next=Workspace::new().unwrap();
+            let resumed=next.dispatch(&json!({"op":"recover","key":format!("{session}.{format}"),"recoveryRoot":dir.path()}),&fresh_cancel()).unwrap();
+            assert_eq!(created["documentId"],resumed["documentId"]);
+            assert_eq!(created["items"],resumed["items"]);
+        }
+    }
+    #[test]
+    fn edge_confidence_filters_and_invalid_corners() {
+        let root=tempfile::tempdir().unwrap();
+        let dir=root.path();
+        let cancel=fresh_cancel();
+        let mut q=json!({"source":dir.join("source.jpg"),"dest":dir.join("preview.jpg"),"auto":true,"filter":1});
+        for paper in [false,true] {
+            photo(dir,paper);
+            let result=crate::scanner::page(&q,&cancel).unwrap();
+            assert_eq!(result["cropped"],paper,"{result}");
+        }
+        q["corners"]=json!([0.1,0.1,0.8,0.1,0.85,0.86,0.08,0.89]);
+        for mode in 0..5 {
+            q["filter"]=json!(mode);
+            assert_eq!(crate::scanner::page(&q,&cancel).unwrap()["cropped"],true);
+            assert!(fs::read(dir.join("preview.jpg")).unwrap().starts_with(&[255,216]));
+        }
+        q["turns"]=json!(1);
+        assert_eq!(crate::scanner::page(&q,&cancel).unwrap()["cropped"],true);
+        q["corners"]=json!([0,0,1,1,0,1,1,0]);
+        assert!(crate::scanner::page(&q,&cancel).is_err());
+    }
+    #[test]
+    fn multi_scan_grid_export_and_compress() -> Result<(),String> {
+        let mut state=Workspace::new()?;
+        let root=tempfile::tempdir().unwrap();
+        let dir=root.path();
+        photo(dir,true);
+        let cancel=fresh_cancel();
+        let src=dir.join("source.jpg");
+        let dest=dir.join("final.jpg");
+        state.run(&json!({"op":"scan_page","source":src,"dest":dest,"filter":1,"auto":true}),&cancel)?;
+        let doc=state.run(&json!({"op":"scan_finish","files":[dest,dest,dest]}),&cancel)?;
+        assert_eq!(doc["pages"],3);
+        let mut q=json!({"op":"page_grid","page":0,"revision":doc["revision"],"documentId":doc["documentId"]});
+        let grid=state.run(&q,&cancel)?;
+        assert_eq!(grid["images"].as_array().unwrap().len(),3);
+        assert!(!grid["images"][0].as_str().unwrap().is_empty());
+        q["op"]=json!("export");
+        q["order"]=json!([3,1]);
+        for (kind,n) in [("batch_extract",2),("batch_delete",1),("batch_rotate",3),("batch_images",2)] {
+            q["kind"]=json!(kind);
+            let r=state.run(&q,&cancel)?;
+            let path=Path::new(r["path"].as_str().unwrap());
+            if kind=="batch_images" {
+                let zip=zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+                assert_eq!(zip.len(),n);
+            }else{ assert_eq!(Document::import(path,"",dir)?.info().1 as usize,n); }
+            q["order"]=json!([1,1]);
+            assert!(state.run(&q,&cancel).is_err(),"{kind}");
+            q["order"]=json!([3,1]);
+        }
+        q["kind"]=json!("balanced");
+        for target in [1,10000000] {
+            q["targetBytes"]=json!(target);
+            let r=state.run(&q,&cancel)?;
+            assert_eq!(r["met"],target>1);
+            assert!(r["bytes"].as_u64()<=r["before"].as_u64());
+            assert!(Path::new(r["resultImage"].as_str().unwrap()).is_file());
+        }
+        Ok(())
     }
 }

@@ -63,13 +63,37 @@ impl Query {
                     .matches(text)
                     .then(|| snippet(line, end.saturating_sub(pattern.length)));
             }
-            let chars = line
-                .chars()
-                .enumerate()
-                .flat_map(|(i, ch)| normalized(ch).map(move |c| (i, c)));
-            let matched = pattern.matches(chars.map(|(index, c)| {
-                end = index;
-                c
+            // Most mixed lines contain Han characters and plain ASCII.
+            // Avoid Unicode case expansion for these two common ranges.
+            let mut chars = line.chars().enumerate();
+            let mut rest = None;
+            let matched = pattern.matches(std::iter::from_fn(|| loop {
+                if let Some(extra) = rest.as_mut() {
+                    if let Some(c) = Iterator::next(extra) {
+                        return Some(c);
+                    }
+                    rest = None;
+                }
+                let (index, ch) = chars.next()?;
+                match ch {
+                    '-' | ' ' | '\t'..='\r' => continue,
+                    '㐀'..='䶿' | '一'..='鿿' => {
+                        end = index;
+                        return Some(ch);
+                    }
+                    c if c.is_ascii() => {
+                        end = index;
+                        return Some(c.to_ascii_lowercase());
+                    }
+                    _ => {
+                        let mut expanded = normalized(ch);
+                        if let Some(first) = expanded.next() {
+                            end = index;
+                            rest = Some(expanded);
+                            return Some(first);
+                        }
+                    }
+                }
             }));
             matched.then(|| snippet(line, end.saturating_sub(pattern.length)))
         })
@@ -166,6 +190,15 @@ impl Pattern {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_text_preserves_unicode_normalization() {
+        let q = Query::new("国際 archive 报表", true).unwrap();
+        assert!(q.first_line("前言：国際 ＡＲＣＨＩ-ＶＥ 报表").is_some());
+        assert!(q.first_line("国際 archve 报表").is_some());
+        assert!(q.first_line("国際 xyz 报表").is_none());
+        assert!(Query::new("目录 i\u{307}tem", true).unwrap().first_line("目录 İt-em").is_some());
+    }
 
     #[test]
     fn exact_and_fuzzy_are_distinct() {

@@ -40,10 +40,10 @@ with tempfile.TemporaryDirectory(dir=out) as folder:
     info = plistlib.loads((temp/'icons.plist').read_bytes())
     info.update(CFBundleIdentifier='org.bpdf.mobile',CFBundleName='BPDF',CFBundleDisplayName='Better PDF',
         CFBundleExecutable='BPDF',CFBundleInfoDictionaryVersion='6.0',CFBundleDevelopmentRegion='zh-Hans',
-        CFBundleVersion='14',CFBundleShortVersionString='1.0.2',CFBundlePackageType='APPL',
+        CFBundleVersion='18',CFBundleShortVersionString='1.0.3',CFBundlePackageType='APPL',
         CFBundleSupportedPlatforms=['iPhoneOS'],UIDeviceFamily=[1,2],MinimumOSVersion='18.0',
         LSRequiresIPhoneOS=True,UIRequiredDeviceCapabilities=['arm64'],UILaunchScreen={},
-        NSLocalNetworkUsageDescription='与同一局域网中的 BPDF 用户协作编辑所选文档。',
+        NSCameraUsageDescription='拍摄纸质文件，在本机扫描并生成 PDF。', NSLocalNetworkUsageDescription='与同一局域网中的 BPDF 用户协作编辑所选文档。',
         UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False})
     assert info.get('CFBundleIcons') and (app/'Assets.car').exists()
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(dir=out) as folder:
         assert 'Payload/BPDF.app/BPDF' in z.namelist()
         assert len([n for n in z.namelist() if n.endswith('.traineddata')])==3
         assert not any(n.endswith(('.mobileprovision','.p12','.key')) for n in z.namelist())
-    dest=out/'BPDF-1.0.2-iOS-resign.ipa'
+    dest=out/'BPDF-1.0.3-iOS-resign.ipa'
     candidate.replace(dest)
     print(json.dumps(dict(name=dest.name,bytes=dest.stat().st_size,sha256=hashlib.sha256(dest.read_bytes()).hexdigest(),
         appBytes=sum(p.stat().st_size for p in app.rglob('*') if p.is_file()),requiresSigning=True)))

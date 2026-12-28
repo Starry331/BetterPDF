@@ -7,6 +7,8 @@
 #include "tools.h"
 
 extern int bpdf_interrupted(const void *);
+#include <float.h>
+#include "scan.h"
 #include "recognize.h"
 #include "archive.h"
 #include "objects.h"
@@ -164,16 +166,29 @@ int bpdf_page_op(const char *path, const char *password, int op, int index,
                     break;
                 }
                 const char *start=note;
-                order=fz_malloc_array(ctx,count,int);
-                for(int i=0;i<count;i++){
+                int length = x>0 ? (int)x : count;
+                if(length<1 || length>count) fz_throw(ctx,FZ_ERROR_ARGUMENT,"Bad page count");
+                order=fz_malloc_array(ctx,length,int);
+                for(int i=0;i<length;i++){
                     char *end=NULL;
                     long num=strtol(start,&end,10);
-                    if(num<1||num>count||start==end||(i==count-1?*end!=0:*end!=','))
+                    if(num<1||num>count||start==end||(i==length-1?*end!=0:*end!=','))
                         fz_throw(ctx,FZ_ERROR_ARGUMENT,"Bad order");
                     order[i]=(int)num-1;
                     start=end+1;
                 }
-                pdf_rearrange_pages(ctx,doc,count,order,PDF_CLEAN_STRUCTURE_KEEP);break;
+                if(y>0){
+                    for(int i=0;i<length;i++){
+                        if(stop && bpdf_interrupted(stop))fz_throw(ctx,FZ_ERROR_ABORT,"Cancelled");
+                        pdf_obj *o=pdf_lookup_page_obj(ctx,doc,order[i]);
+                        int angle=pdf_to_int(ctx,pdf_dict_get_inheritable(ctx,o,PDF_NAME(Rotate)))%360;
+                        pdf_dict_put_int(ctx,o,PDF_NAME(Rotate),(angle+360+(int)y)%360);
+                    }
+                }else{
+                    pdf_rearrange_pages(ctx,doc,length,order,PDF_CLEAN_STRUCTURE_KEEP);
+                    count=length;
+                }
+                break;
             }
             case REVERSE:
                 order=fz_malloc_array(ctx,count,int);
@@ -341,10 +356,12 @@ int bpdf_convert(const char *const *inputs, const unsigned char *flip, int n,
                 im=fz_new_image_from_file(ctx,inputs[i]);
                 if(im->w<1||im->h<1||(double)im->w*im->h>24000000)
                     fz_throw(ctx,FZ_ERROR_LIMIT,"Image limit");
-                float scale=fminf(1,1440.f/fmaxf(im->w,im->h));
+                // Scanner mode fits A4 without stretching and retains source pixels.
+                float scale=flip[i]==2?fminf(842.f/fmaxf(im->w,im->h),595.f/fminf(im->w,im->h)):
+                    fminf(1,1440.f/fmaxf(im->w,im->h));
                 float w=im->w*scale,h=im->h*scale;
                 fz_device *dev=fz_begin_page(ctx,writer,fz_make_rect(0,0,w,h));
-                fz_matrix transform=fz_make_matrix(w,0,0,flip[i]?-h:h,0,flip[i]?h:0);
+                fz_matrix transform=fz_make_matrix(w,0,0,flip[i]==1?-h:h,0,flip[i]==1?h:0);
                 fz_fill_image(ctx,dev,im,transform,1,fz_default_color_params);
                 fz_end_page(ctx,writer);
                 fz_drop_image(ctx,im);im=NULL;

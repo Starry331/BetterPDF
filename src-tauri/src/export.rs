@@ -47,7 +47,24 @@ fn rels(body:&str)->String{format!(r#"<?xml version="1.0" encoding="UTF-8"?><Rel
 fn types(overrides:&[(&str,&str)])->String{let mut x=String::from(r#"<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>"#);for (name,t)in overrides{x+=&format!(r#"<Override PartName="/{name}" ContentType="application/vnd.openxmlformats-officedocument.{t}"/>"#)}x+"</Types>"}
 fn image_bytes(im:&Value)->Result<Vec<u8>,String>{fs::read(s(im,"path")).map_err(|e|e.to_string())}
 fn text_pages(layout:&Value)->String{list(layout,"pages").iter().map(|p|list(p,"lines").iter().map(|l|s(l,"text")).collect::<Vec<_>>().join("\n")).collect::<Vec<_>>().join("\n\n\u{c}\n\n")}
+// Inspect the ZIP directory only, never execute or follow embedded content.
+pub fn office_review(path:&Path)->Vec<String>{
+ let Ok(file)=fs::File::open(path) else{return vec!["无法核查源文件，请复核输出。".into()]};
+ let Ok(package)=zip::ZipArchive::new(file) else{return vec!["无法自动核对旧版 Office 内容。".into()]};
+ let (mut images,mut charts,mut objects)=(0,0,0);
+ for name in package.file_names().filter_map(Result::ok){
+  if name.contains("/media/"){images+=1;}
+  if name.contains("/charts/chart") && name.ends_with(".xml"){charts+=1;}
+  if name.contains("/embeddings/"){objects+=1;}
+ }
+ if images+charts+objects==0{return vec![]}
+ vec![format!("源文件有 {images} 个媒体资源、{charts} 个图表、{objects} 个嵌入对象。请核对转换后是否完整，页码可能重排。")]
+}
+#[path="conversion_review.rs"] mod conversion_review;
 pub fn export(layout:&Value,kind:&str,output:&Path)->Result<Vec<String>,String>{
+ export_checked(layout,kind,output,&mut Vec::new())
+}
+pub fn export_checked(layout:&Value,kind:&str,output:&Path,report:&mut Vec<Value>)->Result<Vec<String>,String>{
  let ordered=reading_order(layout);let layout=&ordered;
  let pages=list(layout,"pages");
  if pages.is_empty(){return Err("Empty document".into())}
@@ -64,6 +81,7 @@ pub fn export(layout:&Value,kind:&str,output:&Path)->Result<Vec<String>,String>{
   "to_md"=>{let mut out=String::new();for (i,p)in list(layout,"pages").iter().enumerate(){out+=&format!("<!-- Page {} -->\n\n",i+1);for l in list(p,"lines"){if n(&l["size"])>=20.{out+="# ";}out+=s(l,"text");out+="\n\n";}for im in list(p,"images"){out+=&format!("![Image](data:image/png;base64,{})\n\n",STANDARD.encode(image_bytes(im)?));}}fs::write(output,out).map_err(|e|e.to_string())?;},
   "to_docx"=>docx(layout,output)?,"to_pptx"=>pptx(layout,output)?,"to_xlsx"=>{let omitted=xlsx(layout,output)?;if !omitted.is_empty(){warnings.push(format!("No reliable table was detected on pages {}; these pages were not exported. Review the source before using this workbook.",omitted.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")));}},"to_epub"=>epub(layout,output)?,_=>return Err("Unknown export format".into())
  }
+ conversion_review::inspect(layout,kind,output,&mut warnings,report);
  warnings.push("已按原页重建内容，请核对复杂排版、分栏和表格。".into());
  Ok(warnings)
 }

@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod lan_outbox;
 mod document_search;
-mod recovery;mod printing;use bpdf_core::{scheduler,operations};mod images;mod lan_control;mod office;mod native_icon;mod native_menu;mod collaboration;mod engine;mod documents;mod jobs;mod export;mod caj;
+mod typing;mod recovery;mod printing;use bpdf_core::{scheduler,operations};mod images;mod lan_control;mod office;mod native_icon;mod native_menu;mod collaboration;mod engine;mod documents;mod jobs;mod export;mod caj;
 use engine::{Engine,Cancel,fresh_cancel};
 use documents::{Session,SessionView};
 use jobs::Task;
@@ -26,7 +26,21 @@ fn expose_document_image(state:&AppState,id:&str,path:&std::path::Path)->Result<
  let documents=state.docs.lock();if !documents.contains_key(id){return Err("Document is closed".into())}state.images.register(&state.cache,path,id)
 }
 fn expose_tool_image(state:&AppState,value:&mut Value)->Result<(),String>{
- if let Some(path)=value["image"].as_str(){let token=state.images.register(&state.cache,&PathBuf::from(path),"tools")?;value["image"]=json!(token);}Ok(())
+ for key in ["image","original"]{if let Some(path)=value[key].as_str(){let token=state.images.register(&state.cache,&PathBuf::from(path),"tools")?;value[key]=json!(token);}}Ok(())
+}
+// Keep only open, opaque image grants. Do not retain the source path or the
+// password in the task list. A failed comparison never invalidates a saved PDF.
+fn compression_images(state:&AppState,job:&Job)->Result<Vec<String>,String>{
+ let dir=tempfile::tempdir_in(&state.cache).map_err(|_|"No preview storage")?;
+ let mut tokens=Vec::new();
+ let owner=format!("compare-{}",job.id);
+ for (i,file) in [&job.inputs[0],&job.output].into_iter().enumerate(){
+    let path=dir.path().join(format!("page-{i}.png"));
+    let password=job.options["password"].as_str().unwrap_or("");
+    state.engine.request(json!({"action":"render","input":file,"password":password,"page":0,"scale":1.6,"output":path}),&job.cancel)?;
+    tokens.push(state.images.register(&state.cache,&path,&owner)?);
+ }
+ Ok(tokens)
 }
 async fn blocking<T:Send+'static>(f:impl FnOnce()->Result<T,String>+Send+'static)->Result<T,String>{tauri::async_runtime::spawn_blocking(f).await.map_err(|e|e.to_string())?}
 #[tauri::command]
@@ -44,7 +58,9 @@ async fn open_document(state:State<'_,AppState>,path:String,password:String)->Re
 #[tauri::command]fn cancel_request(state:State<AppState>,request_id:String){state.operations.cancel(&request_id);}
 #[tauri::command]async fn render_page(state:State<'_,AppState>,id:String,page:usize,scale:f64,revision:Option<u64>,thumbnail:Option<bool>,request_id:Option<String>)->Result<String,String>{
  let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();
- let scheduler=state.scheduler.clone();let path=blocking(move||{let _permit=scheduler.acquire(scheduler::Lane::Render,thumbnail.unwrap_or(false),&operation.cancel)?;let snapshot=d.lock().snapshot(revision)?;let path=snapshot.render(&engine,page,scale,&operation.cancel)?;operation.check()?;Ok(path)}).await?;expose_document_image(&state,&id,&path)
+ let scheduler=state.scheduler.clone();let path=blocking(move||{
+ if let Some(hit)=d.lock().cached_render(revision,page,scale)?{operation.check()?;return Ok(hit)}
+ let _permit=scheduler.acquire(scheduler::Lane::Render,thumbnail.unwrap_or(false),&operation.cancel)?;let snapshot=d.lock().snapshot(revision)?;let path=snapshot.render(&engine,page,scale,&operation.cancel)?;operation.check()?;Ok(path)}).await?;expose_document_image(&state,&id,&path)
 }
 #[tauri::command]async fn page_data(state:State<'_,AppState>,id:String,page:usize,include_chars:Option<bool>,revision:Option<u64>,request_id:Option<String>)->Result<Value,String>{
  let d=doc(&state,&id)?;let operation=state.operations.begin(&id,request_id)?;let engine=state.engine.clone();
@@ -92,6 +108,7 @@ fn remove_history(tasks:&mut Vec<Task>,ids:&[String]){
 fn clear_task_history(state:State<AppState>,ids:Vec<String>)->Result<(),String>{
  if ids.len()>200{return Err("Too many task IDs".into())}
  remove_history(&mut state.tasks.lock(),&ids);
+ for id in ids {state.images.close(&format!("compare-{id}"));}
  Ok(())
 }
 #[tauri::command]fn list_tasks(state:State<AppState>)->Vec<Task>{state.tasks.lock().clone()}
@@ -204,6 +221,29 @@ async fn collaboration_draft(state:State<'_,AppState>,id:String)->Result<Value,S
  }).await
 }
 #[tauri::command]fn collaboration_leave(state:State<AppState>,id:String){state.hosts.lock().remove(&id);if let Some(c)=state.client_connections.lock().remove(&id){c.close();}state.clients.lock().remove(&id);}
+#[tauri::command]
+async fn local_storage(state:State<'_,AppState>,clear_cache:bool)->Result<Value,String>{
+ let docs:Vec<_>=state.docs.lock().values().cloned().collect();
+ let root=state.recovery.clone();
+ blocking(move||{
+  let mut stats=typing::run(&root,"",&json!({"action":"stats"}))?;
+  let mut bytes=0u64;
+  for doc in docs {bytes+=doc.lock().cache_bytes(clear_cache)?;}
+  stats["cacheBytes"]=json!(bytes);
+  Ok(stats)
+ }).await
+}
+#[tauri::command]
+async fn typing_input(state:State<'_,AppState>,id:String,request:Value)->Result<Value,String>{
+ let root=state.recovery.clone();
+ let source=if request["action"]=="clear"{String::new()}else{
+    if state.clients.lock().contains_key(&id)||state.hosts.lock().contains_key(&id){return Err("Private input".into())}
+    let session=doc(&state,&id)?;let d=session.lock();
+    if !d.password.is_empty(){return Err("Private input".into())}
+    d.view.path.clone()
+ };
+ blocking(move||typing::run(&root,&source,&request)).await
+}
 #[tauri::command]fn recovery_list(state:State<AppState>)->Result<Vec<Value>,String>{
  let docs=state.docs.lock();
  Ok(recovery::list(&state.recovery)?.into_iter().filter(|v|!docs.contains_key(v["key"].as_str().unwrap_or("").split('.').next().unwrap_or(""))).collect())
@@ -242,7 +282,7 @@ fn main(){
    let last_update=Mutex::new(std::time::Instant::now()-std::time::Duration::from_secs(1));
    let update=|progress:f64,message:&str|{
     let mut last=last_update.lock();if last.elapsed()<std::time::Duration::from_millis(100){return}*last=std::time::Instant::now();
-    let task={let mut tasks=worker_tasks.lock();tasks.iter_mut().find(|t|t.id==job.id).and_then(|t|{
+   let task={let mut tasks=worker_tasks.lock();tasks.iter_mut().find(|t|t.id==job.id).and_then(|t|{
      if job.cancel.load(Ordering::Acquire)||t.state=="cancelled"||(t.progress==progress&&t.message==message){return None}
      t.state="running".into();t.progress=progress;t.message=message.into();t.revision+=1;Some(t.clone())
     })};if let Some(task)=task{let _=handle.emit("task-updated",task);}
@@ -250,8 +290,15 @@ fn main(){
    update(0.01,"Processing locally");
    let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||jobs::run_isolated(&worker_engine,&job.tool,&job.inputs,&job.output,&job.options,&job.cancel,&update))).unwrap_or_else(|_|Err("Task worker failed".into()));
    let sizes=if job.tool=="compress"&&job.inputs.len()==1{std::fs::metadata(&job.inputs[0]).ok().zip(std::fs::metadata(&job.output).ok()).filter(|(_,out)|out.is_file()).map(|(input,out)|(input.len(),out.len()))}else{None};
+   if result.is_ok() && sizes.is_some(){
+    let state=handle.state::<AppState>();
+    if let Ok(files)=compression_images(&state,&job){
+      let _=handle.emit("compression-images",json!({"id":job.id,"files":files}));
+    }else{state.images.close(&format!("compare-{}",job.id));}
+   }
+   if let Ok((_,_,report))=&result{if !report.is_empty(){let _=handle.emit("conversion-review",json!({"id":job.id,"items":report}));}}
    let task={let mut tasks=worker_tasks.lock();tasks.iter_mut().find(|t|t.id==job.id).map(|t|{
-    match result{Ok((outputs,warnings))=>{t.state="completed".into();t.progress=1.;t.message="Completed".into();t.outputs=outputs;t.warnings=warnings;if let Some((input,output))=sizes{t.input_bytes=Some(input);t.output_bytes=Some(output);}},Err(e)=>{t.state=if e=="CANCELLED"{"cancelled"}else{"failed"}.into();t.message=e;}}
+    match result{Ok((outputs,warnings,_))=>{t.state="completed".into();t.progress=1.;t.message="Completed".into();t.outputs=outputs;t.warnings=warnings;if let Some((input,output))=sizes{t.input_bytes=Some(input);t.output_bytes=Some(output);}},Err(e)=>{t.state=if e=="CANCELLED"{"cancelled"}else{"failed"}.into();t.message=e;}}
     t.revision+=1;t.clone()
    })};if let Some(task)=task{let _=handle.emit("task-updated",task);}
    handle.state::<AppState>().cancels.lock().remove(&job.id);
@@ -261,7 +308,7 @@ fn main(){
  }).on_menu_event(|app,event|{
   if event.id().as_ref()=="quit"{if let Some(window)=app.get_webview_window("main"){let _=window.close();}}
   else{let _=app.emit("menu-action",event.id().as_ref());}
- }).invoke_handler(tauri::generate_handler![recovery_list,recovery_remove,recovery_export,native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,clear_task_history,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,release_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_draft,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
+ }).invoke_handler(tauri::generate_handler![local_storage,typing_input,recovery_list,recovery_remove,recovery_export,native_menu::update_native_menu,cancel_request,office_content,edit_office,open_document,close_document,render_page,page_data,search_document,preview_edit,edit_document,document_history,save_document,save_original_document,list_tasks,clear_task_history,cancel_task,capabilities,submit_task,watermark_suggestions,watermark_candidates,preview_task,print_document,prepare_tool_input,release_tool_input,launch_files,quit_application,lan_address,collaboration_host,collaboration_join,collaboration_sync,collaboration_draft,collaboration_leave]).build(tauri::generate_context!()).expect("Failed to start BPDF");
  app.run(|handle,event|{match event{
   tauri::RunEvent::Exit=>{let state=handle.state::<AppState>();state.operations.shutdown();for c in state.cancels.lock().values(){c.store(true,Ordering::Relaxed);}state.hosts.lock().clear();for c in state.client_connections.lock().values(){c.close();}state.client_connections.lock().clear();state.clients.lock().clear();state.docs.lock().clear();let _=std::fs::remove_dir_all(&state.cache);},
   #[cfg(target_os="macos")] tauri::RunEvent::Opened{urls}=>{let files:Vec<_>=urls.into_iter().filter_map(|u|u.to_file_path().ok()).map(|p|p.to_string_lossy().to_string()).collect();let _=handle.emit("open-files",files);},_=>{}

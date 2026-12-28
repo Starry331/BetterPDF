@@ -246,17 +246,32 @@ function run(r){
   var im=new Image(r.inputs[i]),w=im.getWidth(),h=im.getHeight(),scale=Math.min(1,1440/Math.max(w,h));w*=scale;h*=scale;d.insertPage(-1,d.addPage([0,0,w,h],0,{XObject:{Im:d.addImage(im)}},'q '+w+' 0 0 '+(r.flipVertical&&r.flipVertical[i]?-h:h)+' 0 '+(r.flipVertical&&r.flipVertical[i]?h:0)+' cm /Im Do Q'));}save(d,r.output);return {};}
  // A preview needs the page count, not every page's bounds and outline.
  if(r.action==='page_count'){
-  var paths=r.inputs||[r.input],total=0;
+  var paths=r.inputs||[r.input],total=0,encrypted=false;
   for(i=0;i<paths.length;i++){
-   var n=open(paths[i],r.password||o.password).countPages();
+   var counted=open(paths[i],r.password||o.password);
+   if(r.checkEncryption && counted.getTrailer().get('Encrypt'))encrypted=true;
+   var n=counted.countPages();
    if(n<1)fail('Document contains no pages');
    total+=n;
    if(total>20000)fail('Document exceeds the 20,000-page safety limit');
   }
-  return {pages:total};
+  return r.checkEncryption ? {pages:total,encrypted:encrypted} : {pages:total};
  }
  d=open(r.input||r.inputs[0],r.password||o.password);
  if(r.action==='info')return info(d);
+ if(r.action==='ocr_render'){
+  // One parser and one document per group. Release large pixmaps between pages.
+  if(!r.indices||!r.indices.length||r.indices.length>6)fail('Invalid OCR group');
+  var scale=number(r.scale,1,0.1,4), pixelBudget=16000000, done=0;
+  for(var k=0;k<r.indices.length;k++){
+   var pg=d.loadPage(number(r.indices[k],0,0,d.countPages()-1)), bounds=pg.getBounds();
+   var pixels=(bounds[2]-bounds[0])*(bounds[3]-bounds[1])*scale*scale;
+   if(k && pixels>pixelBudget)break;
+   checkedPixmap(pg,scale,r.gray===true).saveAsPNG(r.assetDir+'/source-'+r.indices[k]+'.png');
+   pixelBudget-=pixels;done++;
+  }
+  return {done:done};
+ }
  if(r.action==='ocr_plan')return ocrPlan(d,r.assetDir);
  if(r.action==='watermark_suggestions')return watermarkSuggestions(d);
  if(r.action==='watermark_candidates'){var index=number(r.page,0,0,d.countPages()-1);return {bounds:d.loadPage(index).getBounds(),candidates:imageCandidates(d,index)};}

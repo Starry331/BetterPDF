@@ -43,9 +43,9 @@ def build():
         '-L','mobile/target/aarch64-apple-ios-sim/debug','-lbpdf_mobile','-lc++','-lz',
         '-framework','Security','-framework','SystemConfiguration','-o',app/'BPDF')
     info = dict(CFBundleIdentifier=bundle,CFBundleExecutable='BPDF',CFBundleDisplayName='Better PDF',
-                CFBundleVersion='14',CFBundleShortVersionString='1.0.2',CFBundlePackageType='APPL',
+                CFBundleVersion='18',CFBundleShortVersionString='1.0.3',CFBundlePackageType='APPL',
                 CFBundleSupportedPlatforms=['iPhoneSimulator'],UIDeviceFamily=[1,2],MinimumOSVersion='18.0',
-                NSLocalNetworkUsageDescription='与同一局域网中的 BPDF 用户协作编辑所选文档。',
+                NSCameraUsageDescription='拍摄纸质文件，在本机扫描并生成 PDF。', NSLocalNetworkUsageDescription='与同一局域网中的 BPDF 用户协作编辑所选文档。',
                 CFBundleIconFiles=['Icon'],UILaunchScreen={},
                 UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False})
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
@@ -291,7 +291,7 @@ if options.ui:
     sample=Path(sim('get_app_container',device,bundle,'data'))/'tmp/bpdf-ui-sample.pdf'
     generated=[]
     try:
-        fixtures=['sample.'+ext for ext in ['pdf','caj','txt','epub','png','docx','pptx','xlsx']]+['scan.pdf','watermark.pdf','scanned.pdf','note.pdf']
+        fixtures=['sample.'+ext for ext in ['jpg','pdf','caj','txt','epub','png','docx','pptx','xlsx']]+['scan.pdf','watermark.pdf','scanned.pdf','note.pdf']
         for fixture in fixtures:
             f=out/'fixtures'/('bpdf-ui-'+fixture)
             target=sample.with_name(f.name)

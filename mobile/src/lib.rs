@@ -2,6 +2,11 @@
 pub use bpdf_core::{operations, scheduler, Cancel};
 #[cfg(all(feature = "lan", feature = "pdf"))]
 mod bridge;
+#[cfg(all(feature = "lan", feature = "pdf"))]
+mod scanner;
+#[cfg(all(feature = "lan", feature = "pdf"))]
+#[path = "../../src-tauri/src/typing.rs"]
+mod typing;
 #[cfg(feature = "pdf")]
 #[path = "../../src-tauri/src/caj.rs"]
 mod caj;

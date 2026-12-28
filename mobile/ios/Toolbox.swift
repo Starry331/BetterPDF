@@ -110,6 +110,13 @@ struct Tool: Identifiable, Equatable {
     Tool("text", "查找文字", "text.magnifyingglass", .edit, "查找全文或复制本页文字。"),
   ]
   static let featured = ["compress", "to_docx", "merge", "to_xlsx"]
+  static let byGroup = Dictionary(grouping: all, by: \.group)
+  static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+  static func shortcuts(_ saved: String) -> [Tool] {
+    var seen = Set<String>()
+    return (saved.split(separator: ",").map(String.init) + featured)
+      .filter { seen.insert($0).inserted }.compactMap { byID[$0] }.prefix(4).map { $0 }
+  }
   static let levels = [
     ("compress", "无损"), ("light", "大"), ("balanced", "中"), ("strong", "小"), ("tiny", "极小"),
   ]
@@ -151,18 +158,24 @@ extension SectionKind {
 
 struct Toolbox: View {
   var open: (() -> Void)?
+  var scan: (() -> Void)?
   var join: (() -> Void)?
   var recover: (() -> Void)?
+  var reopen: ((RecentFile) -> Void)?
   var create: ((String) -> Void)?
   let choose: (Tool) -> Void
   @State private var query = ""
   @Environment(\.skin) private var skin
   @State private var overlay: HomePanel?
+  @State private var afterProfile: (() -> Void)?
+  @State private var revision = 0
+  @AppStorage("hideRecents") private var hideRecents = false
   @AppStorage("tourFinished") private var finished = false
   @State private var group: SectionKind?
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   @Environment(\.dynamicTypeSize) var dynamicType
-  var groups: [SectionKind] { SectionKind.allCases.filter { open != nil || $0 != .input } }
+  @AppStorage("quickTools") private var pins = ""
+  var groups: [SectionKind] { SectionKind.allCases }
   var surface: Color { skin.surface }
   var body: some View {
     ScrollViewReader { proxy in
@@ -174,7 +187,13 @@ struct Toolbox: View {
                 .accessibilityLabel("返回分类").accessibilityIdentifier("categories")
               Text(group.rawValue).font(.title2.bold())
             } else {
-              Text(open == nil ? "全部工具" : "Better PDF").font(.system(size:29,weight:.bold,design:.rounded))
+              if open != nil {
+                Button { overlay = .profile } label: { LocalAvatar(size: 40).frame(width: 44, height: 44) }
+                  .accessibilityLabel("我的").accessibilityIdentifier("profile")
+              }
+              Text(open == nil ? "全部工具" : "Better PDF")
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .lineLimit(1).minimumScaleFactor(0.65)
             }
             Spacer()
             if let create, group == nil {
@@ -215,6 +234,15 @@ struct Toolbox: View {
               }.foregroundStyle(.white).padding(22).frame(minHeight:154)
               .background { ScenicHero().clipShape(.rect(cornerRadius:25)) }
             }.accessibilityIdentifier("open-document")
+            if let scan {
+              Button(action:scan) {
+                HStack{Image(systemName:"document.viewfinder").foregroundStyle(.tint)
+                  Text("智能扫描").font(.headline);Spacer()
+                  Text("拍摄 · 照片转 PDF").font(.footnote).foregroundStyle(.secondary)
+                  Image(systemName:"chevron.right").font(.footnote).foregroundStyle(.secondary)
+                }.padding(.horizontal).frame(height:52).background(surface,in:.rect(cornerRadius:16))
+              }.accessibilityIdentifier("scanner")
+            }
           }
           HStack {
             Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
@@ -222,8 +250,9 @@ struct Toolbox: View {
             if !query.isEmpty { Button("清空",systemImage:"xmark.circle.fill"){query=""}.labelStyle(.iconOnly) }
           }.padding(.horizontal,15).frame(minHeight:48).background(surface,in:.rect(cornerRadius:15))
           if query.isEmpty && group == nil {
+            if open != nil {
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:9),count:dynamicType.isAccessibilitySize ? 2 : 4),spacing:9) {
-              ForEach(Tool.featured.compactMap { id in Tool.all.first { $0.id == id } }) { t in
+              ForEach(Tool.shortcuts(pins)) { t in
                 Button { choose(t) } label: {
                   VStack(spacing:10) {
                     icon(t.icon,t.group.tint)
@@ -233,20 +262,17 @@ struct Toolbox: View {
                 }.accessibilityIdentifier("tool-"+t.id)
               }
             }
+            if let reopen, !hideRecents { RecentSection(reopen: reopen).id(revision) }
+            }
             HStack {
-              Text("工具分类").font(.title3.bold())
+              Text("全部工具 · \(Tool.all.count)").font(.title3.bold())
               Spacer()
               if open != nil {
                 Button("主题",systemImage:"paintpalette") { overlay = .appearance }.foregroundStyle(.tint).frame(minHeight:44)
               }
             }
-            VStack(spacing:0) {
-              ForEach(groups,id: \.self){ g in
-                Button { group=g } label:{ row(g.symbol,g.tint,g.rawValue,g.subtitle) }
-                  .accessibilityIdentifier("group-"+g.symbol)
-                if g != groups.last { Divider().padding(.leading,70) }
-              }
-            }.background(surface,in:.rect(cornerRadius:20))
+            ToolShelf(standalone: open == nil, shortcuts: Tool.shortcuts(pins).map(\.id),
+                      inspect: { group = $0 }, choose: choose)
             if open != nil {
               Button("新手教程", systemImage:"book") { overlay = .guide }.foregroundStyle(.tint).frame(minHeight:44)
             }
@@ -274,9 +300,28 @@ struct Toolbox: View {
         if open != nil && !finished && !ProcessInfo.processInfo.arguments.contains("--ui-check") &&
           ProcessInfo.processInfo.environment["BPDF_PROBE"] != "1" && ProcessInfo.processInfo.environment["BPDF_UI_FIXTURE"] != "1" { overlay = .guide }
       }
-      .sheet(item:$overlay){ mode in
-        if mode == .appearance { AppearancePanel() }
-        else { TourPanel { finished=true; overlay=nil }.interactiveDismissDisabled() }
+      .sheet(item: $overlay, onDismiss: {
+        revision += 1
+        let action = afterProfile
+        afterProfile = nil
+        action?()
+      }) { mode in
+        switch mode {
+        case .appearance: AppearancePanel()
+        case .guide: TourPanel { finished=true; overlay=nil }.interactiveDismissDisabled()
+        case .profile:
+          ProfileView { route in
+            afterProfile = {
+              switch route {
+              case .document(let file): reopen?(file)
+              case .recovery: recover?()
+              case .guide: overlay = .guide
+              case .appearance: overlay = .appearance
+              }
+            }
+            overlay = nil
+          }
+        }
       }
     }
   }
@@ -302,6 +347,13 @@ struct ToolOptions: View {
   let page: Int
   let bytes: Int64?
   @Binding var level: String
+  @Binding var target: String
+  @State private var custom = ""
+  @State private var entering = false
+  private var valid: Bool {
+    guard let n = Double(custom.replacingOccurrences(of:",",with:".")) else { return false }
+    return (0.01...2048).contains(n)
+  }
   @Binding var language: String
   let cancel: () -> Void
   let apply: () -> Void
@@ -326,6 +378,18 @@ struct ToolOptions: View {
             ).foregroundStyle(.secondary).accessibilityIdentifier("source-size")
           }
         }
+        Menu {
+          Button("不限") { target = "" }
+          ForEach(["2","5","10"],id: \.self) { n in Button(n+" MB") { target = n } }
+          Button("自定义…") { custom = target; entering = true }
+        } label: {
+          Label("文件上限 · " + (target.isEmpty ? "不限" : target+" MB"), systemImage:"chevron.down.circle")
+        }.alert("文件上限（0.01–2048 MB）",isPresented:$entering) {
+          TextField("MB",text:$custom).keyboardType(.decimalPad)
+          Button("取消",role:.cancel) {}
+          Button("确定") { target = custom.replacingOccurrences(of:",",with:".") }.disabled(!valid)
+        }
+        if !target.isEmpty { Text("从无损尝试到所选档位，未达标会提示。").font(.caption) }
         Picker("输出大小", selection: $level) {
           ForEach(Tool.levels, id: \.0) { entry in Text(entry.1).tag(entry.0) }
         }.pickerStyle(.segmented)
@@ -352,5 +416,48 @@ struct ToolOptions: View {
         .borderedProminent
       ).controlSize(.large).accessibilityIdentifier("apply-" + tool.id)
     }.padding().background(.regularMaterial)
+  }
+}
+
+private struct ToolShelf: View {
+  let standalone: Bool
+  let shortcuts: [String]
+  let inspect: (SectionKind) -> Void
+  let choose: (Tool) -> Void
+  @Environment(\.skin) private var skin
+  @Environment(\.dynamicTypeSize) private var type
+  var body: some View {
+    LazyVStack(spacing: 18) {
+      ForEach(SectionKind.allCases,id: \.self) { group in
+        let tools = Tool.byGroup[group] ?? []
+        VStack(spacing: 6) {
+          Button { inspect(group) } label: {
+            HStack {
+              Text(group.rawValue).font(.headline)
+              Text(String(tools.count)).foregroundStyle(.secondary).font(.caption)
+              Spacer()
+              Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+            }.padding(.horizontal,14).frame(minHeight: 44).contentShape(Rectangle())
+          }.accessibilityIdentifier("group-"+group.symbol)
+          if standalone && group == .input {
+            Text("另选文件转换，当前文档不变。文件转图片导出首页。")
+              .font(.footnote).foregroundStyle(.secondary).padding(.horizontal,12)
+          }
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: type.isAccessibilitySize ? 155 : 91),spacing: 4)], spacing: 6) {
+            ForEach(tools) { tool in
+              Button { choose(tool) } label: {
+                VStack(spacing: 6) {
+                  Image(systemName:tool.icon).font(.system(size:20,weight:.medium)).foregroundStyle(group.tint)
+                    .frame(width:36,height:36).background(group.tint.opacity(0.10), in:.rect(cornerRadius:11))
+                  Text(tool.title).font(.footnote).lineLimit(2).minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center).frame(minHeight: 31,alignment:.top)
+                }.frame(maxWidth:.infinity).contentShape(Rectangle())
+              }.accessibilityHint(tool.detail)
+                .accessibilityIdentifier((!standalone && shortcuts.contains(tool.id) ? "shelf-" : "tool-") + tool.id)
+            }
+          }.padding(.horizontal,6).padding(.bottom,8)
+        }.background(skin.surface, in:.rect(cornerRadius:20))
+      }
+    }
   }
 }

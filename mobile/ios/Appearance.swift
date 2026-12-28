@@ -9,7 +9,7 @@ func resource<T: Decodable>(_ name: String) -> T? {
 }
 
 enum HomePanel: String, Identifiable {
-  case appearance, guide
+  case appearance, guide, profile
   var id: String { rawValue }
 }
 

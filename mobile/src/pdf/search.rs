@@ -231,6 +231,7 @@ pub(super) struct PageText {
 }
 
 impl PageText {
+    pub(super) fn bytes(&self) -> usize { self.bytes }
     pub(super) fn get(&self, page: &u32) -> Option<Arc<str>> {
         self.pages.get(page).cloned()
     }

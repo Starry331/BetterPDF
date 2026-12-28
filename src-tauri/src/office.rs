@@ -2,6 +2,8 @@
 //! are copied verbatim. Layout is previewed by the bundled isolated Office worker.
 #[path="office/paragraphs.rs"]
 mod paragraphs;
+#[path="office/flow.rs"]
+mod flow;
 #[path="office/lists.rs"] mod lists;
 #[path="office/slides.rs"]
 mod slides;
@@ -25,6 +27,7 @@ pub struct Item {
     pub text: String,
     pub kind: String,
     pub editable: bool,
+    pub flow: usize,
     #[serde(skip)]
     start: usize,
     #[serde(skip)]
@@ -294,7 +297,9 @@ fn visit_items(path: &Path, mut visit: impl FnMut(Item)) -> Result<Vec<(String,S
     for (part, _) in &parts {
         let s = xml(&mut z, part)?;
         let protected = fmt == "xlsx" && !spans(&s, "sheetProtection")?.is_empty();
-        for (index, (start, end, label)) in spans(&s, if fmt == "xlsx" { "c" } else { "t" })?
+        let texts = spans(&s, if fmt == "xlsx" { "c" } else { "t" })?;
+        let groups = if fmt=="docx" && !word_protected {flow::groups(&s,&texts)?} else {Vec::new()};
+        for (index, (start, end, label)) in texts
             .into_iter()
             .enumerate()
         {
@@ -361,6 +366,7 @@ fn visit_items(path: &Path, mut visit: impl FnMut(Item)) -> Result<Vec<(String,S
                 text: value,
                 kind,
                 editable,
+                flow:groups.get(index).copied().unwrap_or(1),
                 start,
                 end,
             });
@@ -433,6 +439,12 @@ pub fn edit(
     }
     let mut z = archive(input)?;
     let mut s = xml(&mut z, &item.part)?;
+    if kind=="paragraph_flow" {
+        if format(input)!="docx" {return Err("Continuous editing requires Word".into())}
+        let count=style["count"].as_u64().filter(|n|(2..=8).contains(n)).ok_or("Invalid paragraph count")?;
+        flow::change(&mut s,&all[id..],count as usize,value)?;
+        return write_package(z,output,[(item.part.clone(),s)].into_iter().collect());
+    }
     if kind=="paragraph_list" {
         if format(input)!="docx"{return Err("List editing requires Word compatibility mode".into())}
         return lists::edit(z,output,&s,item,style["list"].as_str().ok_or("Choose list type")?);
@@ -939,6 +951,17 @@ mod tests {
             assert_eq!(content(&output,"media/preserved.bin"),"DATA");assert_eq!(content(&input,part),source);
             let invalid=temp.path().join(format!("bad.{fmt}"));assert!(edit(&input,&invalid,0,"x","text",&serde_json::json!({"color":"red"})).is_err());assert!(!invalid.exists());
         }
+    }
+    #[test]
+    fn flow_edits_neighbours_without_merging_styles_or_crossing_table_cells() {
+        let t=tempfile::tempdir().unwrap();let input=t.path().join("in.docx");let output=t.path().join("out.docx");
+        package(&input,&[("word/document.xml",r#"<w:document xmlns:w="urn:w"><w:body><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>A</w:t></w:r></w:p><w:p><w:r><w:t>B</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#)]);
+        assert_eq!(items(&input).unwrap()[0].flow,2);
+        assert!(edit(&input,&output,0,"1\n2\n3","paragraph_flow",&serde_json::json!({"count":3})).is_err());
+        assert!(edit(&input,&output,0,"1","paragraph_flow",&serde_json::json!({"count":2})).is_err());
+        edit(&input,&output,0,"甲 & 乙\n second ","paragraph_flow",&serde_json::json!({"count":2})).unwrap();
+        assert_eq!(items(&output).unwrap().into_iter().map(|i|i.text).collect::<Vec<_>>(),["甲 & 乙"," second ","C"]);
+        assert!(content(&output,"word/document.xml").contains("<w:b/>"));
     }
     #[test]
     fn inserted_paragraph_keeps_content_without_copying_section_breaks_or_objects(){

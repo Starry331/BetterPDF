@@ -21,6 +21,16 @@ import org.json.*;
 
 public class Main extends Activity {
   Appearance appearance;
+  Profile profile;
+  ScanStudio scanner;
+  private View inputDock;
+  String typingSource="";
+  private InputRecord typing,submitted;
+  private JSONObject advance;
+  private LinearLayout editStrip, readerControls;
+  private boolean editingPage;
+  Uri pendingSource;
+  String resultId;
   View heroView;
   final Map<String,String> toolIndex=new HashMap<>();
   final Map<String,Integer> iconIDs=new HashMap<>();
@@ -213,6 +223,9 @@ public class Main extends Activity {
   }
   void screen() {
     readerPaper = null;
+    editStrip = null;
+    readerControls = null;
+    editingPage = false;
     readerCounter = null;
     readerId = null;
     root.removeAllViews();
@@ -260,7 +273,7 @@ public class Main extends Activity {
       }
       boolean rapid = room && now < rapidUntil && syncFailures == 0 && hasWindowFocus() && !tools;
       frame.postDelayed(this, rapid ? 65L : 650L << syncFailures);
-      if (doc == null || polling || !active.isEmpty() || tools || !hasWindowFocus()
+      if (doc == null || polling || !active.isEmpty() || tools || inputDock!=null || !hasWindowFocus()
           || (!doc.optBoolean("guest") && !doc.optBoolean("hosting"))) return;
       final JSONObject current = doc;
       final JSONObject q = obj("op",doc.optBoolean("guest")?"sync":"info",
@@ -297,6 +310,7 @@ public class Main extends Activity {
     super.onResume();appearance.resume();syncFailures=0;syncRevision=-1;frame.removeCallbacks(refresh);frame.post(refresh);
   }
   @Override protected void onPause(){
+    if(typing!=null)typing.flush();
     appearance.pause();frame.removeCallbacks(refresh);super.onPause();
   }
   protected void onCreate(Bundle b) {
@@ -329,6 +343,7 @@ public class Main extends Activity {
     } catch (Exception e) {
       throw new IllegalStateException(e);
     }
+    profile=new Profile(this);
     appearance=new Appearance(this);
     home();
     appearance.welcome();
@@ -363,6 +378,7 @@ public class Main extends Activity {
     recoveryKey = key;
     execute(() -> send(obj("op","recover","key",key,"password",password)), r -> {
       recoveryKey = "";
+      typingSource=password.isEmpty()?r.optString("documentId"):"";
       title = "已恢复." + r.optString("format");
       doc = r;
       dirty = true;
@@ -378,11 +394,17 @@ public class Main extends Activity {
     group = "";
     screen();
     LinearLayout top = stack(true);
-    flex(top, text("Better PDF", 28, INK, true));
+    top.addView(profile.button());
+    gap(top,9);
+    TextView brand = text("Better PDF", 24, INK, true);
+    brand.setSingleLine();
+    brand.setAutoSizeTextTypeUniformWithConfiguration(15,24,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+    flex(top,brand);
     TextView create =
         button("＋", false, () -> options("新建", new String[] {"Word 文档", "Excel 表格"}, i -> {
           execute(() -> send(obj("op", "create", "format", i == 0 ? "docx" : "xlsx")), r -> {
             doc = r;
+            typingSource=r.optString("documentId");
             title = i == 0 ? "新建文档.docx" : "新建表格.xlsx";
             dirty = true;
             page = offset = 0;
@@ -440,6 +462,8 @@ public class Main extends Activity {
     hero.addView(paper, dp(96), dp(106));
     click(hero, () -> pick("", false));
     body.addView(hero);
+    gap(body,10);
+    body.addView(button("智能扫描    ·    拍摄或导入照片",false,()->{scanner=new ScanStudio(this);scanner.show();}));
     gap(body, 23);
     LinearLayout extras=stack(true);
     flex(extras,button("恢复自动保存",false,this::recoveryList));
@@ -449,17 +473,19 @@ public class Main extends Activity {
     body.addView(text("常用工具", 19, INK, true));
     gap(body, 12);
     LinearLayout quick = stack(true);
-    String[] ids = {"compress", "to_docx", "merge", "to_xlsx"},
-             titles = {"压缩", "转 Word", "合并", "转 Excel"};
+    String[] ids = profile.shortcuts();
     for (int i = 0; i < ids.length; i++) {
       String id = ids[i];
       LinearLayout tile = stack(false);
       tile.setGravity(Gravity.CENTER);
       tile.setBackground(shape(WHITE, 17));
       pad(tile, 0, 13);
-      tile.addView(mark(id, colors[new int[] {3, 1, 0, 2}[i]]), dp(40), dp(40));
+      tile.addView(mark(id, colors[Arrays.asList(groups).indexOf(catalog.get(id).optString(2))]), dp(40), dp(40));
       gap(tile, 7);
-      TextView caption = text(titles[i], 13, INK, true);
+      String label = catalog.get(id).optString(1).replace("PDF 转 ", "转 ").replace(" PDF", "");
+      TextView caption = text(label, 13, INK, true);
+      caption.setMaxLines(2);
+      caption.setEllipsize(TextUtils.TruncateAt.END);
       caption.setGravity(Gravity.CENTER);
       tile.addView(caption);
       click(tile, () -> choose(id));
@@ -469,8 +495,9 @@ public class Main extends Activity {
     }
     body.addView(quick);
     gap(body, 22);
+    profile.home(body);
     LinearLayout title = stack(true);
-    flex(title, text("工具分类", 19, INK, true));
+    flex(title, text("工具分类 · "+catalog.size(), 19, INK, true));
     title.addView(button("全部工具  ›", false, () -> menu("")));
     body.addView(title);
     gap(body, 10);
@@ -493,7 +520,7 @@ public class Main extends Activity {
                    .show());
     body.addView(about);
   }
-  private String installedVersion() {
+  String installedVersion() {
     try {
       return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
     } catch (android.content.pm.PackageManager.NameNotFoundException unavailable) {
@@ -501,18 +528,44 @@ public class Main extends Activity {
     }
   }
   void categories(LinearLayout into) {
-    LinearLayout list = stack(false);
-    list.setBackground(shape(WHITE, 18));
-    into.addView(list);
-    String[] labels = {"合并、拆分、旋转与裁剪", "Word、表格、图片与更多格式",
-        "将办公文档与图片转为 PDF", "压缩、修复与文字识别", "密码、水印与压平", "全文查找、批注与表单"};
-    for (int i = 0; i < groups.length; i++) {
-      if (doc != null && i == 2)
-        continue;
-      final int k = i;
-      row(list, badges[i], colors[i], names[i], labels[i], () -> menu(groups[k]));
+    int columns = getResources().getConfiguration().fontScale > 1.25f ? 2
+        : getResources().getConfiguration().screenWidthDp >= 640 ? 5 : 3;
+    for (int i=0;i<groups.length;i++) {
+      final int k=i;
+      LinearLayout list=stack(false);
+      list.setBackground(shape(WHITE,18));
+      LinearLayout heading=stack(true);
+      pad(heading,14,10);
+      flex(heading,text(names[i],16,INK,true));
+      heading.addView(text("›",22,MUTED,false));
+      click(heading,()->menu(groups[k]));
+      list.addView(heading);
+      if (doc!=null && groups[i].equals("input")) {
+        TextView hint=text("另选文件转换，当前文档不变。文件转图片导出首页。",13,MUTED,false);
+        pad(hint,14,6);list.addView(hint);
+      }
+      LinearLayout line=null;
+      int count=0;
+      for(JSONArray t:catalog.values()) {
+        if(!t.optString(2).equals(groups[i])) continue;
+        if(count++%columns==0) {line=stack(true);list.addView(line);}
+        String id=t.optString(0);
+        LinearLayout tile=stack(false);
+        tile.setGravity(Gravity.CENTER_HORIZONTAL);
+        pad(tile,2,6);
+        tile.addView(mark(id,colors[i]),dp(38),dp(38));
+        gap(tile,5);
+        TextView label=text(t.optString(1),13,INK,false);
+        label.setGravity(Gravity.CENTER_HORIZONTAL);
+        label.setMinLines(2);
+        tile.addView(label);
+        click(tile,()->choose(id));
+        flex(line,tile);
+      }
+      if(line!=null)while(count++%columns!=0)flex(line,new Space(this));
+      into.addView(list);
+      gap(into,12);
     }
-    gap(into, 18);
   }
   static String normalizeTool(String raw){
     return java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKC)
@@ -546,7 +599,7 @@ public class Main extends Activity {
         if(rows.isEmpty()) {
           for (JSONArray t : catalog.values()) {
             String id=t.optString(0),kind=t.optString(2);
-            if(doc!=null && kind.equals("input"))continue;
+
             int i=Arrays.asList(groups).indexOf(kind);
             row(list,id,colors[i],t.optString(1),t.optString(3),()->choose(id));
             rows.put(id,list.getChildAt(list.getChildCount()-1));
@@ -582,7 +635,7 @@ public class Main extends Activity {
     });
   }
   void choose(String id) {
-    if (doc == null)
+    if (doc == null || catalog.get(id).optString(2).equals("input"))
       pick(id, false);
     else {
       showDocument();
@@ -600,6 +653,7 @@ public class Main extends Activity {
       boolean pdfOnly = merge || !id.isEmpty() && !catalog.get(id).optString(2).equals("input");
       i.setType(pdfOnly ? "application/pdf" : "*/*");
     }
+    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
     startActivityForResult(i, 1);
   }
   interface Job {
@@ -685,6 +739,10 @@ public class Main extends Activity {
   Runnable restoreDraft;
   void op(String operation, Result callback, Object... args) {
     JSONObject o = obj(args);
+    if(doc!=null && !doc.has("pages") && ("edit".equals(operation)||"undo".equals(operation)||"redo".equals(operation))) {
+      try { o.put("offset",offset).put("part",part).put("query",query); }
+      catch(JSONException invalid){ toast("无法读取当前范围"); return; }
+    }
     execute(()
                 -> send(o.put("op", operation)
                             .put("page", page)
@@ -694,6 +752,11 @@ public class Main extends Activity {
   }
   protected void onActivityResult(int code, int result, Intent intent) {
     super.onActivityResult(code, result, intent);
+    if(code==5 || code==6){if(scanner!=null)scanner.result(code,result,intent);return;}
+    if (code == Profile.PHOTO) {
+      if (result==RESULT_OK && intent!=null && intent.getData()!=null) profile.setPhoto(intent.getData());
+      return;
+    }
     if (code == 3) {
       JSONObject target = pendingObject;
       pendingObject = null;
@@ -716,6 +779,7 @@ public class Main extends Activity {
                  OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
               Core.copy(in, out, Long.MAX_VALUE);
             }
+            profile.history.saved(resultId, uri);
             return obj();
           },
           r
@@ -727,6 +791,15 @@ public class Main extends Activity {
           false);
       return;
     }
+    if (code == 1) importDocument(uri, false);
+  }
+  void reopen(Uri uri) {
+    queued = "";
+    merging = false;
+    importDocument(uri, true);
+  }
+  private void importDocument(Uri uri, boolean recent) {
+    if (!"content".equals(uri.getScheme())) { toast("请重新选择文件"); return; }
     execute(
         ()
             -> {
@@ -735,7 +808,10 @@ public class Main extends Activity {
                    uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst())
               name = c.getString(0);
+          } catch (RuntimeException e) {
+            throw new IOException("无法访问文件，请重新选择文件");
           }
+          if (recent && name==null) throw new IOException("文件已移动或访问权限已过期，请重新选择文件");
           if (name == null || !name.matches("(?s).+\\.[A-Za-z0-9]{1,6}"))
             throw new IOException("请选择支持的文件格式");
           String suffix = name.substring(name.lastIndexOf('.')).toLowerCase(Locale.ROOT);
@@ -771,12 +847,15 @@ public class Main extends Activity {
           if (pending != null)
             pending.delete();
           pending = File.createTempFile("import", suffix, new File(getCacheDir(), "workspace"));
+          pendingSource = merging ? null : uri;
           pendingName = name;
           try (InputStream in = getContentResolver().openInputStream(uri);
                OutputStream out = new FileOutputStream(pending)) {
             Core.copy(in, out, 512L << 20, () -> canceled);
           } catch (Exception e) {
             pending.delete();
+            if(recent && (e instanceof FileNotFoundException || e instanceof SecurityException))
+              throw new IOException("文件已移动或访问权限已过期，请重新选择文件");
             throw e;
           }
           return obj();
@@ -789,7 +868,7 @@ public class Main extends Activity {
           if (merging)
             op("merge", merged -> {
               pending.delete();
-              publish(merged);
+              publish(merged, "合并 PDF");
             }, "path", pending.getPath());
           else
             open("");
@@ -797,11 +876,27 @@ public class Main extends Activity {
   }
   void open(String password) {
     boolean convert = !queued.isEmpty() && catalog.get(queued).optString(2).equals("input");
-    execute(()
-                -> send(obj(
-                    "op", "open", "path", pending.getPath(), "convert", convert, "password", password)),
+    execute(() -> {
+          if (doc != null && convert) {
+            return send(obj("op","convert_input","kind",queued,"path",pending.getPath(),
+                "password",password,"documentId",doc.optString("documentId"),"revision",doc.optLong("revision")));
+          }
+          JSONObject result = send(obj("op", "open", "path", pending.getPath(),
+              "convert", convert, "password", password));
+          profile.history.opened(pendingSource, pendingName);
+          return result;
+        },
         r -> {
           pending.delete();
+          if(doc==null || !convert)typingSource=password.isEmpty() && pendingSource!=null ? pendingSource.toString():"";
+          pendingSource = null;
+          if(doc!=null && convert){
+            String action=catalog.get(queued).optString(1);
+            queued="";
+            showDocument();
+            publish(r,action,pendingName);
+            return;
+          }
           title = pendingName;
           doc = r;
           dirty = false;
@@ -820,22 +915,25 @@ public class Main extends Activity {
   }
   void saveCopy() {
     op("save", r -> {
-      publish(r);
+      publish(r,"导出副本");
       savingOriginalFormat = true;
     });
   }
-  void publish(JSONObject r) {
+  void publish(JSONObject r, String operation) { publish(r,operation,title); }
+  void publish(JSONObject r, String operation, String sourceName) {
     savingOriginalFormat = false;
     output = new File(r.optString("path"));
     String ext = output.getName().substring(output.getName().lastIndexOf('.'));
-    String name = title.replaceFirst("\\.[^.]+$", "") + "-副本" + ext;
+    String name = sourceName.replaceFirst("\\.[^.]+$", "") + "-副本" + ext;
+    resultId = profile.history.generated(sourceName,operation,name);
     String message =
         name + "\n" + (r.has("before") ? size(r.optLong("before")) + " → " : "") + size(output.length());
     JSONArray warnings = r.optJSONArray("warnings");
     if (warnings != null)
       for (int i = 0; i < warnings.length(); i++) message += "\n" + warnings.optString(i);
-    new AlertDialog.Builder(this)
+    AlertDialog.Builder report=new AlertDialog.Builder(this)
         .setTitle("导出完成")
+        .setView(r.has("originalImage") ? new PageTools(this).comparison(r) : (View)null)
         .setMessage(message)
         .setNegativeButton("关闭", null)
         .setPositiveButton("保存到文件",
@@ -847,8 +945,13 @@ public class Main extends Activity {
                                          .setType(type == null ? "application/octet-stream" : type)
                                          .putExtra(Intent.EXTRA_TITLE, name),
                   2);
-            })
-        .show();
+            });
+    JSONArray review=r.optJSONArray("review");
+    if(review!=null && review.length()>0){
+      report.setNeutralButton(review.optJSONObject(0).optBoolean("office")?"核对首页":"核对问题页",null);
+      AlertDialog dialog=report.show();
+      dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->new PageTools(this).review(review));
+    }else report.show();
   }
   String size(long bytes) {
     return android.text.format.Formatter.formatShortFileSize(this, bytes);
@@ -883,7 +986,9 @@ public class Main extends Activity {
     Object[] all = Arrays.copyOf(args, args.length + 2);
     all[args.length] = "kind";
     all[args.length + 1] = kind;
-    op("export", this::publish, all);
+    String id = Arrays.asList("light","balanced","strong","tiny").contains(kind) ? "compress" : kind;
+    String action = catalog.containsKey(id) ? catalog.get(id).optString(1) : "整理页面";
+    op("export", r -> publish(r,action), all);
   }
   void customOrder() {
         StringBuilder seq = new StringBuilder();
@@ -911,11 +1016,11 @@ public class Main extends Activity {
       case "epub_pdf":
       case "caj_pdf":
       case "file_pdf":
-        op("save", this::publish);
+        op("save", r -> publish(r,label));
         return;
       case "file_images":
       case "png":
-        op("png", this::publish);
+        op("png", r -> publish(r,label));
         return;
       case "ocr":
       case "to_docx":
@@ -929,9 +1034,7 @@ public class Main extends Activity {
             i -> export(id, "language", new String[] {"auto", "chi_sim+eng", "chi_tra+eng", "eng"}[i]));
         return;
       case "compress":
-        options("输出大小  ·  原件 " + size(doc.optLong("bytes")),
-            new String[] {"无损", "大", "中", "小", "极小"},
-            i -> export(new String[] {"compress", "light", "balanced", "strong", "tiny"}[i]));
+        new PageTools(this).compression();
         return;
       case "rotate":
         options("旋转第 " + (page + 1) + " 页", new String[] {"90°", "180°", "270°"},
@@ -1012,7 +1115,7 @@ public class Main extends Activity {
         });
         return;
       case "note":
-        ask(label, "输入批注", "", false, s -> op("note", this::edited, "text", s));
+        dock("输入批注","",null,s->op("note",this::edited,"text",s));
         return;
       case "fields":
         op("fields", r -> {
@@ -1070,6 +1173,7 @@ public class Main extends Activity {
           enter(readerPaper, Integer.compare(page, old));
         }
       } else showDocument();
+      if(editingPage)annotate();
       ready.run();
     }, true, readerPaper != null && id.equals(readerId));
   }
@@ -1116,6 +1220,25 @@ public class Main extends Activity {
       public boolean onDown(MotionEvent e) {
         return true;
       }
+      public boolean onSingleTapConfirmed(MotionEvent e) {
+        if(!editingPage || readerPaper!=paper || image==null || doc.optBoolean("guest") || doc.optBoolean("hosting"))return false;
+        Matrix inverse=new Matrix();
+        if(!paper.getImageMatrix().invert(inverse))return false;
+        float[] xy={e.getX()-paper.getPaddingLeft(),e.getY()-paper.getPaddingTop()};
+        inverse.mapPoints(xy);
+        float x=xy[0]/paper.getDrawable().getIntrinsicWidth(), y=xy[1]/paper.getDrawable().getIntrinsicHeight();
+        if(x<0||x>1||y<0||y>1)return false;
+        op("pick_object",r->{
+          JSONObject item=r.optJSONObject("item");
+          if(item==null)toast("未选中，请点按文字或使用对象列表");
+          else if ("text".equals(item.optString("kind"))) {
+            dock("单行文字", item.optString("text"),item.optString("text"), text -> objectPanel(item,text),
+                text -> op("editObject", Main.this::edited, "id", item.optInt("id"),
+                           "kind", "text", "text", text),item.optString("id"),null);
+          } else objectPanel(item);
+        },"x",x,"y",y);
+        return true;
+      }
       public boolean onDoubleTap(MotionEvent e) {
         float z = paper.getScaleX() > 1 ? 1 : 2;
         paper.animate().cancel();
@@ -1144,8 +1267,11 @@ public class Main extends Activity {
       gestures.onTouchEvent(e);
       return true;
     });
+    readerControls = stack(false);
+    root.addView(readerControls);
     LinearLayout nav = stack(true);
-    gap(root, 8);
+    gap(readerControls, 8);
+    nav.addView(button("多选",false,()->new PageTools(this).open(page/12*12)));
     nav.addView(button("   ‹   ", false, () -> render(page - 1, () -> {})));
     readerCounter = button((page + 1) + " / " + doc.optInt("pages"), false,
             () -> ask("跳转到页面", "页码", "", false, s -> {
@@ -1157,50 +1283,51 @@ public class Main extends Activity {
             }));
     flex(nav, readerCounter);
     nav.addView(button("   ›   ", false, () -> render(page + 1, () -> {})));
-    root.addView(nav);
-    gap(root, 9);
+    readerControls.addView(nav);
+    gap(readerControls, 9);
     LinearLayout bottom = stack(true);
-    root.addView(bottom);
+    readerControls.addView(bottom);
     flex(bottom, button("查找", false, () -> tool("text")));
     gap(bottom, 5);
-    flex(bottom, button("编辑", false, this::annotate));
+    editStrip=stack(false);
+    editStrip.setVisibility(View.GONE);
+    readerControls.addView(editStrip,readerControls.indexOfChild(bottom));
+    TextView edit=button("编辑", false, ()->{});
+    click(edit,()->{
+      editingPage=!editingPage;
+      edit.setText(editingPage?"完成":"编辑");
+      annotate();
+    });
+    flex(bottom,edit);
     gap(bottom, 5);
     flex(bottom, button("协作", false, this::collab));
     gap(bottom, 5);
     flex(bottom, button("工具", true, () -> menu("")));
   }
   void annotate() {
-    ArrayList<String> actions = new ArrayList<>();
-    if (!doc.optBoolean("hosting") && !doc.optBoolean("guest"))
-      actions.add("编辑文字与图片");
-    actions.add("文字批注");
-    if (!doc.optBoolean("guest"))
-      actions.add("高亮本页文字");
-    if (!doc.optBoolean("hosting") && !doc.optBoolean("guest")) {
-      if (doc.optBoolean("canUndo"))
-        actions.add("撤销");
-      if (doc.optBoolean("canRedo"))
-        actions.add("重做");
+    if(editStrip==null)return;
+    editStrip.removeAllViews();
+    editStrip.setVisibility(editingPage?View.VISIBLE:View.GONE);
+    if(!editingPage)return;
+    boolean local=!doc.optBoolean("hosting")&&!doc.optBoolean("guest");
+    if(local){
+      TextView hint=text("点按页面中的文字或图片",12,MUTED,false);
+      hint.setGravity(Gravity.CENTER);editStrip.addView(hint);
     }
-    options("编辑与标记", actions.toArray(new String[0]), i -> {
-      switch (actions.get(i)) {
-        case "编辑文字与图片":
-          op("objects", this::objects);
-          break;
-        case "撤销":
-          op("undo", this::edited);
-          break;
-        case "重做":
-          op("redo", this::edited);
-          break;
-        case "高亮本页文字":
-          ask("高亮本页全部匹配文字", "文字或短语", search, false,
-              s -> op("highlight", this::edited, "query", s));
-          break;
-        default:
-          tool("note");
-      }
-    });
+    LinearLayout line=stack(true);
+    if(local)flex(line,button("列表",false,()->op("objects",this::objects)));
+    flex(line,button("批注",false,()->tool("note")));
+    if(!doc.optBoolean("guest"))
+      flex(line,button("高亮",false,()->dock("高亮本页匹配文字",search,null,
+        s->op("highlight",this::edited,"query",s))));
+    if(local)for(String k:new String[]{"undo","redo"}){
+      TextView ctl=button(k.equals("undo")?"撤销":"重做",false,()->op(k,this::edited));
+      ctl.setEnabled(doc.optBoolean(k.equals("undo")?"canUndo":"canRedo"));
+      if(!ctl.isEnabled())ctl.setAlpha(.45f);
+      flex(line,ctl);
+    }
+    editStrip.addView(line);
+    gap(editStrip,6);
   }
   void collab() {
     if (doc == null) {
@@ -1267,12 +1394,22 @@ public class Main extends Activity {
     }
   }
   void edited(JSONObject r) {
+    if(submitted!=null){submitted.save(null);submitted=null;}
+    JSONObject next=advance;advance=null;
+    if(next!=null && r.has("items"))frame.post(()->{
+      JSONArray items=r.optJSONArray("items");
+      if(doc!=r || items==null)return;
+      for(int i=0;i<items.length();i++){
+        JSONObject row=items.optJSONObject(i);
+        if(row.optInt("id")==next.optInt("id")&&row.optBoolean("editable")){editor(row);return;}
+      }
+    });
     doc = r;
     dirty = true;
     if (doc.has("pages"))
       render(page, () -> {});
-    else if (!query.isEmpty() || !part.isEmpty() || offset > 0)
-      list(offset);
+    else if (offset > 0 && offset >= r.optInt("total"))
+      list(0);
     else
       showDocument();
   }
@@ -1467,7 +1604,7 @@ public class Main extends Activity {
       flex(bottom, control);
       gap(bottom, 6);
     }
-    flex(bottom, button("转 PDF", true, () -> op("office_pdf", this::publish)));
+    flex(bottom, button("转 PDF", true, () -> op("office_pdf", r -> publish(r,"转 PDF"))));
   }
   JSONObject pendingObject;
   void objects(JSONObject result) {
@@ -1488,10 +1625,13 @@ public class Main extends Activity {
     options("选择本页文字行或图片", labels, i -> objectPanel(items.optJSONObject(i)));
   }
   void objectPanel(JSONObject item) {
+    objectPanel(item,item.optString("text"));
+  }
+  void objectPanel(JSONObject item, String draft) {
     boolean image = item.optString("kind").equals("image");
     LinearLayout form = stack(false);
     pad(form, 20, 8);
-    EditText body = field("单行文字", item.optString("text"));
+    EditText body = field("单行文字", draft);
     EditText size = field("字号", String.valueOf(item.optDouble("size", 12)));
     EditText dx = field("水平偏移", "0"), dy = field("垂直偏移", "0"), scale = field("缩放", "100");
     if (image) {
@@ -1613,12 +1753,97 @@ public class Main extends Activity {
             apply.run();
         });
   }
+  void dismissDock() {
+    if(typing!=null){typing.flush();typing=null;}
+    if(inputDock==null)return;
+    getSystemService(android.view.inputmethod.InputMethodManager.class)
+        .hideSoftInputFromWindow(inputDock.getWindowToken(),0);
+    frame.removeView(inputDock);
+    if (readerControls != null) readerControls.setVisibility(View.VISIBLE);
+    root.setPadding(root.getPaddingLeft(),root.getPaddingTop(),root.getPaddingRight(),dp(10));
+    inputDock=null;
+    root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+  }
+  private void dock(String hint,String value,Input format,Input apply) {
+    dock(hint,value,value,format,apply,"",null);
+  }
+  private void dock(String hint,String original,String value,Input format,Input apply,String object,JSONObject following) {
+    if(inputDock!=null)return;
+    FrameLayout cover=new FrameLayout(this);
+    cover.setClickable(true);
+    LinearLayout line=stack(true);
+    line.setBackgroundColor(BG);
+    pad(line,6,5);
+    EditText input=field(hint,value);
+    input.setSingleLine("单行文字".equals(hint));
+    input.setMaxLines(4);
+    input.setSelection(input.length());
+    TextView status=text("",11,MUTED,false);
+    InputRecord record=new InputRecord(this,hint+":"+page+":"+object,original,input,status);
+    typing=record;
+    TextView cancel=button("×",false,()->{record.save(null);dismissDock();});
+    cancel.setContentDescription("取消");
+    line.addView(cancel,dp(44),dp(48));
+    gap(line,4);flex(line,input);gap(line,4);
+    if(format!=null){
+      TextView more=button("Aa",false,()->{dismissDock();format.accept(input.getText().toString());});
+      more.setContentDescription("更多格式");line.addView(more);gap(line,4);
+    }
+    java.util.function.Consumer<Boolean> submit=next->{
+      if(!input.isEnabled())return;
+      String text=input.getText().toString();
+      if((format==null || "单行文字".equals(hint)) && text.trim().isEmpty()){input.setError("请输入内容");return;}
+      dismissDock();
+      if(format!=null && text.equals(original)){record.save(null);if(next)editor(following);return;}
+      advance=next?following:null;
+      submitted=record;
+      restoreDraft=()->{advance=null;submitted=null;dock(hint,original,text,format,apply,object,following);};
+      apply.accept(text);
+    };
+    if(following!=null){
+      TextView skip=button("→",false,()->submit.accept(true));skip.setContentDescription("应用并编辑下一项");
+      line.addView(skip,dp(40),dp(48));
+    }
+    TextView done=button("✓",true,()->submit.accept(false));
+    done.setContentDescription("应用");
+    line.addView(done,dp(46),dp(48));
+    LinearLayout dock=stack(false);dock.setBackgroundColor(BG);status.setGravity(Gravity.CENTER);
+    dock.addView(status);dock.addView(line);
+    cover.addView(dock,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+    root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    inputDock=cover;
+    if (readerControls != null) readerControls.setVisibility(View.GONE);
+    dock.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+      if (inputDock==cover && b-t!=ob-ot)
+        root.setPadding(root.getPaddingLeft(),root.getPaddingTop(),root.getPaddingRight(),b-t+dp(4));
+    });
+    frame.addView(cover,new FrameLayout.LayoutParams(-1,-1));
+    enter(line,0);
+    input.requestFocus();
+    input.post(()->getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(input,0));
+  }
   void editor(JSONObject item) {
+    boolean sheet=doc.optString("format").equals("xlsx");
+    String hint=sheet?"单元格 "+item.optString("label"):"编辑内容";
+    JSONArray items=doc.optJSONArray("items");JSONObject following=null;
+    boolean seen=false;
+    for(int i=0;items!=null&&i<items.length();i++){
+      JSONObject row=items.optJSONObject(i);
+      if(seen&&row.optBoolean("editable")){following=row;break;}
+      if(row.optInt("id")==item.optInt("id"))seen=true;
+    }
+    dock(hint,item.optString("text"),item.optString("text"),text->advancedEditor(item,text),text->{
+      String type=sheet?"auto":"text";
+      JSONObject style=obj("part",item.optString("part"),"address",item.optString("label"));
+      op("edit",this::edited,"id",item.optInt("id"),"text",text,"kind",type,"style",style);
+    },item.optString("part")+":"+item.optString("id"),following);
+  }
+  void advancedEditor(JSONObject item,String draft) {
     boolean sheet = doc.optString("format").equals("xlsx"),
             word = doc.optString("format").equals("docx");
     LinearLayout form = stack(false);
     pad(form, 20, 8);
-    EditText input = field("输入内容", item.optString("text"));
+    EditText input = field("输入内容", draft);
     input.setSingleLine(false);
     input.setMaxLines(7);
     input.setMinLines(2);
@@ -1628,7 +1853,7 @@ public class Main extends Activity {
         : word               ? new String[] {"修改文字", "在下方插入段落"}
                              : new String[] {"修改文字"};
     type.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, choices));
-    type.setSelection(item.optString("kind").equals("number") ? 1
+    type.setSelection(sheet && draft.startsWith("=") ? 2 : item.optString("kind").equals("number") ? 1
             : item.optString("kind").equals("formula")        ? 2
                                                               : 0);
     form.addView(type);
@@ -1769,6 +1994,9 @@ public class Main extends Activity {
       }
       return;
     }
+    if(scanner!=null){scanner.close();return;}
+    if(inputDock!=null){dismissDock();return;}
+    if(editingPage){showDocument();return;}
     if (tools) {
       if (group.isEmpty())
         showDocument();
@@ -1799,6 +2027,7 @@ public class Main extends Activity {
     if(appearance!=null && doc==null&&!tools)appearance.refresh();
   }
   protected void onDestroy() {
+    if(profile!=null)profile.close();
     if(appearance!=null)appearance.close();
     if (!active.isEmpty())
       Core.cancel(active);

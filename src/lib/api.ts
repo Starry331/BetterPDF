@@ -56,6 +56,6 @@ export const api = {
  tasks:()=>invoke<Task[]>('list_tasks'),
  clearTaskHistory:(ids:string[])=>invoke<void>('clear_task_history',{ids}),
  capabilities:()=>invoke<Record<string,boolean>>('capabilities'),
- preview:(tool:string,inputs:string[],options:Record<string,unknown>,signal?:AbortSignal)=>request<{remaining?:[number,number]|null;pages:number;selected:number;message:string;image?:string;affected?:number;instances?:number;sampleSizes?:[number,number]|null}>('preview_task',{tool,inputs,options},signal).then(v=>({...v,image:v.image?imageUrl(v.image):undefined})),
+ preview:(tool:string,inputs:string[],options:Record<string,unknown>,signal?:AbortSignal)=>request<{remaining?:[number,number]|null;pages:number;selected:number;message:string;original?:string;image?:string;affected?:number;instances?:number;sampleSizes?:[number,number]|null}>('preview_task',{tool,inputs,options},signal).then(v=>({...v,original:v.original?imageUrl(v.original):undefined,image:v.image?imageUrl(v.image):undefined})),
  print:(id:string)=>invoke('print_document',{id})
 };
