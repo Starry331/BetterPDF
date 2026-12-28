@@ -54,7 +54,13 @@ actor RecentFiles {
   private func location(_ filename: String = "index.json") throws -> URL {
     var name = "RecentFiles"
     #if targetEnvironment(simulator) && DEBUG
-      if ProcessInfo.processInfo.environment["BPDF_UI_FIXTURE"] == "1" { name = "FixtureHistory" }
+      if ProcessInfo.processInfo.environment["BPDF_UI_FIXTURE"] == "1" {
+        name = "FixtureHistory"
+        // Test data survives a relaunch within a test, never across suites.
+        if let id=ProcessInfo.processInfo.environment["BPDF_UI_HISTORY"], let uuid=UUID(uuidString:id) {
+          name += "-"+uuid.uuidString
+        }
+      }
     #endif
     var folder = URL.applicationSupportDirectory.appending(path: name, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

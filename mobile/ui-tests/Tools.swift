@@ -162,6 +162,7 @@ final class Tools: XCTestCase {
   }
 
   func testRecentFiles() {
+    app.launchEnvironment["BPDF_UI_HISTORY"]=UUID().uuidString
     continueAfterFailure = false
     app.launchEnvironment["BPDF_UI_FIXTURE"] = "1"
     app.launch()
@@ -192,6 +193,7 @@ final class Tools: XCTestCase {
   }
 
   func testLocalProfile() {
+    app.launchEnvironment["BPDF_UI_HISTORY"]=UUID().uuidString
     continueAfterFailure = false
     app.launchEnvironment["BPDF_UI_FIXTURE"] = "1"
     app.launch()
@@ -202,7 +204,9 @@ final class Tools: XCTestCase {
     XCTAssertTrue(merge.waitForExistence(timeout: 8))
     merge.tap()
     XCTAssertTrue(home.waitForExistence(timeout: 10))
-    app.buttons["导出副本"].firstMatch.tap()
+    let export=app.buttons["export-document"]
+    XCTAssertTrue(export.waitForExistence(timeout:5),app.debugDescription)
+    export.tap()
     XCTAssertTrue(app.buttons["result-done"].waitForExistence(timeout: 8))
     app.buttons["result-done"].tap()
     home.tap()

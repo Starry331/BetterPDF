@@ -272,7 +272,22 @@ test('balanced compression shrinks an image-heavy PDF and keeps preview and canc
  assert.equal(statSync(fit.output).size,before);
  const miss=job('compress',[large],{quality:'balanced',targetBytes:1});
  assert.equal(info(miss.output).pages,3);
- assert(statSync(miss.output).size<=after);
+ // Ghostscript writes per-run timestamps, stream lengths and identifiers.
+ // Compare actual rendered content, then verify the exact byte count from
+ // this transaction instead of assuming identical metadata across processes.
+ const missedBytes=statSync(miss.output).size;
+ assert(missedBytes<before, `Compression failed: ${before} -> ${missedBytes}`);
+ assert(miss.data.warnings.some(w=>w.endsWith(` · ${missedBytes} / 1 B`)));
+ if (missedBytes>after) {
+   const digestPage=(input,page,label)=>{
+     const output=join(cache,`${label}-${page}.png`);
+     request({action:'render',input,page,scale:1.5,output});
+     return createHash('sha256').update(readFileSync(output)).digest('hex');
+   };
+   for(let i=0;i<3;i++) assert.equal(digestPage(miss.output,i,'target'),digestPage(result.output,i,'balanced'));
+   // A different timestamp or ID may change metadata, not embed an extra image.
+   assert(missedBytes-after<=1024, `Unexpected extra payload: ${after} -> ${missedBytes}`);
+ }
  assert.match(JSON.stringify(miss.data),/Target missed/);
  assert.equal(digest(),initial);
 });

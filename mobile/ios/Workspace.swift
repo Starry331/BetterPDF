@@ -896,7 +896,10 @@ struct Reader: View {
           }
           ToolbarItem(placement: .topBarTrailing) {
             Button(ui("打印"),systemImage:"printer",action:printCurrent).accessibilityIdentifier("print-document")
+          }
+          ToolbarItem(placement: .topBarTrailing) {
             Button(ui("导出副本"), systemImage: "square.and.arrow.up") { run("save", [:], publish) }
+              .accessibilityLabel(ui("导出副本")).accessibilityIdentifier("export-document")
           }
         }
       }
