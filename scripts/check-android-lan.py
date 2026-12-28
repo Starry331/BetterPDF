@@ -73,6 +73,10 @@ with tempfile.TemporaryDirectory() as wd,socket.socket() as control:
             conn.settimeout(25)
             conn.sendall((relay((folder/'desktop').read_text(),'reverse',links)+'\n').encode())
             code=conn.makefile('rb').readline(16385).decode().strip()
+            if not code:
+                report=child.communicate(timeout=15)[0]
+                stage=re.search(r'failedStage=([a-zA-Z ]+)',report)
+                raise RuntimeError('Android stopped before hosting at '+(stage[1] if stage else 'instrumentation'))
             response=relay(code,'forward',links)
             (folder/'in.tmp').write_text(response)
             (folder/'in.tmp').rename(folder/'mobile')

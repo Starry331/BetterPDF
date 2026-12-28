@@ -44,6 +44,19 @@ impl Outbox {
             .write(true)
             .open(lock)
             .map_err(|_| SAVE_ERROR)?;
+        // Android's std file locking can return Unsupported even for a fresh
+        // room. Use a nonblocking, descriptor-scoped exclusive lock there.
+        // Keep the descriptor alive in Outbox until the session is dropped.
+        #[cfg(target_os = "android")]
+        rustix::fs::flock(&guard, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .map_err(|error| {
+                if error == rustix::io::Errno::AGAIN {
+                    "This room is already open on this device"
+                } else {
+                    SAVE_ERROR
+                }
+            })?;
+        #[cfg(not(target_os = "android"))]
         guard
             .try_lock()
             .map_err(|_| "This room is already open on this device")?;

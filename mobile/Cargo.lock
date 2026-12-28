@@ -106,6 +106,7 @@ dependencies = [
  "rcgen",
  "regex",
  "ring",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

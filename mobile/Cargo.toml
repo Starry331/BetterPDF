@@ -29,6 +29,9 @@ base64="0.22"
 regex="1"
 rustls={version="0.23.46",default-features=false,features=["std","ring","tls12"],optional=true}
 rcgen={version="0.14.10",default-features=false,features=["crypto","ring"],optional=true}
+[target.'cfg(target_os = "android")'.dependencies]
+rustix={version="1.1.6",features=["fs"]}
+
 [build-dependencies]
 cc="1"
 [profile.dev]
