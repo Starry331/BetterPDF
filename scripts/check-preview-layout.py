@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
         if(cmd==='plugin:dialog|open')return ['/test/'+'x'.repeat(190)+'.pdf'];
         if(cmd==='watermark_suggestions')return {sampled:32,total:1000,warnings:['A'.repeat(600)],
           candidates:Array.from({length:40},(_,i)=>({text:String(i)+'BPDF'.repeat(130),kind:'text',hash:'',region:[i,0,1,1],page:0,pages:[0,1,2]}))};
+        if(cmd==='watermark_candidates')return {
+          bounds:[10,20,810,1220],image:sample(800,1200),
+          candidates:[{id:0,hash:'fixture',rect:[210,320,610,620]}]
+        };
         if(cmd==='preview_task'){
           const landscape=args.options.watermarkText.startsWith('1');
           const page=landscape?sample(1600,950):sample(950,1600);
@@ -92,10 +96,34 @@ with tempfile.TemporaryDirectory(dir=dest) as wd:
           stable();
           q('.switch-views button').click();await wait(40);
           assert(q('.switch-views button').getAttribute('aria-pressed')==='true','original');
-          stage.click();await wait(70);
+          stage.click();
+          for(let j=0;j<40&&!q('dialog[open] img.fit')?.naturalWidth;j++)await wait(25);
           assert(q('dialog[open] img.fit'),'fullscreen');
-          q('dialog[open]').close();await wait(80);
+          const range=q('dialog[open] input[type=range]');
+          const large=q('dialog[open] img');
+          const ratio=large.naturalWidth/large.naturalHeight;
+          const frame=large.parentElement;
+          const fit=Math.min(frame.clientWidth,frame.clientHeight*ratio);
+          range.value='2';
+          range.dispatchEvent(new Event('input',{bubbles:true}));await wait(80);
+          assert(Math.abs(large.clientWidth-fit*2)<3,'zoom size '+large.clientWidth+' '+fit);
+          assert(Math.abs(large.clientWidth-large.clientHeight*ratio)<3,'zoom ratio');
+          q('dialog[open] header button:last-child').click();
+          await wait(80);assert(!q('dialog[open]'),'close comparison');
         }
+        const type=q('.tool-options select');
+        type.value='image';
+        type.dispatchEvent(new Event('change',{bubbles:true}));await wait(50);
+        q('.tool-options > button.secondary:not(.detect)').click();await wait(90);
+        const plot=q('.watermark-picker'),target=q('.watermark-picker button');
+        assert(plot && target,'missing image picker');
+        const rect=plot.getBoundingClientRect(),pos=target.getBoundingClientRect();
+        assert(rect.width>100 && Math.abs(rect.width*1.5-rect.height)<2,'picker aspect');
+        assert(Math.abs(pos.width-rect.width/2)<2 && Math.abs(pos.height-rect.height/4)<2,'box dimensions');
+        assert(Math.abs(pos.left-rect.left-rect.width/4)<2 && Math.abs(pos.top-rect.top-rect.height/4)<2,'box origin');
+        target.click();await wait(60);
+        assert(target.getAttribute('aria-pressed')==='true','image selection');
+        stable();
         document.body.dataset.result='layout-ok-'+lang;
       }catch(e){document.body.dataset.result='error-'+e.message}
     });

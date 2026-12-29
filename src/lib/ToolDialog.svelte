@@ -298,6 +298,16 @@
 .watermark-suggestions button{min-width:0;justify-content:space-between;gap:10px;text-align:left;padding:9px 10px}
 .watermark-suggestions button[aria-pressed=true]{background:var(--blue-soft);color:var(--blue);border-color:var(--blue)}
 .watermark-suggestions span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* On macOS WebKit a grid with an auto scrollbar sizes rows before
+   subtracting the scrollbar. Reserve its track before laying out text. */
+:global(.app-shell.mac) ~ .modal-backdrop .tool-options,
+:global(.app-shell.mac) ~ .modal-backdrop .watermark-suggestions{
+ overflow-y:scroll;overflow-x:hidden;scrollbar-gutter:auto
+}
+:global(.app-shell.mac) ~ .modal-backdrop .watermark-suggestions{display:block}
+:global(.app-shell.mac) ~ .modal-backdrop .watermark-suggestions button{
+ display:flex;width:100%;margin-bottom:5px
+}
 .watermark-suggestions small{white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
 .picker-stage{container-type:size}
 .watermark-picker{position:relative;width:min(100cqw,calc(100cqh * var(--ratio)));aspect-ratio:var(--ratio);overflow:hidden;outline:1px solid var(--line)}
