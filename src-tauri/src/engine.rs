@@ -106,7 +106,7 @@ impl Engine {
   #[cfg(not(windows))]
   let process=cmd.spawn().map_err(|e|e.to_string())?;
   #[cfg(windows)]
-  let process=windows_sandbox::spawn(&cmd,&self.resources,scope.as_ref().map(|(r,w)|(r.as_slice(),w.as_slice())),out.as_file(),err.as_file(),private_temp.path())?;
+  let process=windows_sandbox::spawn(&cmd,&self.resources,scope.as_ref().map(|(r,w)|(r.as_slice(),w.as_slice())),out.as_file(),err.as_file(),private_temp.path(),cancel)?;
   let mut child=WorkerProcess(process,!self.contained);
   #[cfg(windows)]
   let _job=match windows_job::Job::attach(&child){Ok(job)=>job,Err(error)=>{let _=child.kill();let _=child.wait();return Err(error)}};

@@ -248,6 +248,7 @@
   if(guide||e.isComposing||document.querySelector('dialog.profile[open]'))return;
   if(showQuit){if(e.key==='Escape'&&!quitBusy){showQuit=false;e.preventDefault();}return;}if(e.defaultPrevented)return;if(e.key===' '&&e.target instanceof HTMLElement&&e.target.closest('button'))return;
   const el=e.target instanceof HTMLElement?e.target:null;const input=!!el&&(el.matches('input,textarea,select')||el.isContentEditable);
+  if(e.key==='Escape'&&document.querySelector('dialog[open]'))return;
   if(e.key==='Escape'){if(showShortcuts){showShortcuts=false;return;}if(showSettings){showSettings=false;return;}if(selectedTool){closeTool();return;}if(showCollaboration){showCollaboration=false;return;}if(editor){editor=null;return;}if(fullscreen){void toggleFullscreen();return;}mode='read';return;}
   if(showShortcuts||showSettings||selectedTool||showCollaboration||passwordPath)return;
   if(native&&isMac&&e.metaKey&&!['+','tab'].includes(e.key.toLowerCase())&&!(e.ctrlKey&&e.key.toLowerCase()==='f'))return;

@@ -502,13 +502,15 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
   run_isolated(engine,tool,std::slice::from_ref(&single),&pdf,&opts,&cancel,&|_,_|{})?;
   #[cfg(not(windows))]
   one(&mut Vec::new(),engine,tool,std::slice::from_ref(&single),&pdf,dir.path(),&opts,&cancel,&|_,_|{})?;
-  if tool=="compress"{
+  if matches!(tool,"compress"|"remove_watermark"){
    let before=dir.path().join("before.png");
    engine.request(json!({"action":"render","input":single,"page":0,"scale":1.6,"output":before}),&cancel)?;
    original=Some(before);
+  }
+  if tool=="compress"{
    sample_sizes=Some([fs::metadata(&single).map_err(|e|e.to_string())?.len(),fs::metadata(&pdf).map_err(|e|e.to_string())?.len()]);}
-  engine.request(json!({"action":"render","input":pdf,"page":0,"scale":if tool=="compress"{1.6}else{0.65},"output":image}),&cancel)?;
- }else{engine.request(json!({"action":"render","input":inputs[0],"password":password,"page":first,"scale":0.65,"output":image}),&cancel)?;}
+  engine.request(json!({"action":"render","input":pdf,"page":0,"scale":if original.is_some(){1.6}else{1.0},"output":image}),&cancel)?;
+ }else{engine.request(json!({"action":"render","input":inputs[0],"password":password,"page":first,"scale":1.0,"output":image}),&cancel)?;}
  cancelled(&cancel)?;
  // Keep only the small preview image. Intermediate PDFs disappear with the TempDir.
  let kept=cache.join(format!("preview-image-{}.png",uuid::Uuid::new_v4()));fs::rename(&image,&kept).map_err(|e|e.to_string())?;
@@ -522,7 +524,7 @@ pub fn preview(engine:&Engine,tool:&str,inputs:&[PathBuf],options:&Value,cache:&
 
 pub fn watermark_candidates(engine:&Engine,input:&Path,password:&str,page:usize,cache:&Path)->Result<Value,String>{
  validate("remove_watermark",&[input.to_path_buf()],&json!({}))?;let cancel=crate::engine::fresh_cancel();let mut data=engine.request(json!({"action":"watermark_candidates","input":input,"password":password,"page":page}),&cancel)?;
- let image=cache.join(format!("preview-image-{}.png",uuid::Uuid::new_v4()));engine.request(json!({"action":"render","input":input,"password":password,"page":page,"scale":0.65,"output":image}),&cancel)?;trim_previews(cache,&image);data["image"]=json!(image);Ok(data)
+ let image=cache.join(format!("preview-image-{}.png",uuid::Uuid::new_v4()));engine.request(json!({"action":"render","input":input,"password":password,"page":page,"scale":1.0,"output":image}),&cancel)?;trim_previews(cache,&image);data["image"]=json!(image);Ok(data)
 }
 
 fn trim_previews(cache:&Path,kept:&Path){let mut old:Vec<_>=fs::read_dir(cache).into_iter().flatten().flatten().filter(|e|e.file_name().to_string_lossy().starts_with("preview-image-")&&e.path()!=kept).collect();old.sort_by_key(|e|e.metadata().and_then(|m|m.modified()).ok());let remove=old.len().saturating_sub(7);for e in old.into_iter().take(remove){let _=fs::remove_file(e.path());}}

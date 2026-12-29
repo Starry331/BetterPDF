@@ -13,12 +13,39 @@ impl Drop for Sid{fn drop(&mut self){unsafe{FreeSid(self.0);}}}
 static ACL_LOCK:Mutex<()>=Mutex::new(());
 static RUNTIME_ACCESS:LazyLock<Mutex<HashSet<PathBuf>>>=LazyLock::new(||Mutex::new(HashSet::new()));
 
-/// Preserve other ACEs, including simultaneous tasks' grants. Never replace a DACL.
-fn access(path:&Path,sid:PSID,rights:u32,remove:bool)->Result<(),String>{unsafe{
+fn has_runtime_grant(acl: *const ACL, sid: PSID, rights: u32) -> bool {
+    if acl.is_null() { return false; }
+    let mut count = 0;
+    let mut entries = null_mut();
+    // The ACL comes from GetNamedSecurityInfoW. The returned entries and
+    // trustee SIDs are owned by one LocalFree allocation for this call.
+    unsafe {
+        if GetExplicitEntriesFromAclW(acl, &mut count, &mut entries) != 0 || entries.is_null() {
+            return false;
+        }
+        let _entries = Local(entries.cast());
+        std::slice::from_raw_parts(entries, count as usize).iter().any(|entry| {
+            let propagation = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+            entry.grfAccessMode == GRANT_ACCESS
+                && entry.grfAccessPermissions & rights == rights
+                && entry.grfInheritance & propagation == propagation
+                && entry.grfInheritance & (INHERIT_ONLY_ACE | NO_PROPAGATE_INHERIT_ACE) == 0
+                && entry.Trustee.TrusteeForm == TRUSTEE_IS_SID
+                && !entry.Trustee.ptstrName.is_null()
+                && EqualSid(entry.Trustee.ptstrName.cast(), sid) != 0
+        })
+    }
+}
+
+fn access(path:&Path,sid:PSID,rights:u32,remove:bool,runtime:bool)->Result<(),String>{unsafe{
  let _guard=ACL_LOCK.lock().map_err(|_|"ACL lock unavailable")?;
  let name=wide(path.as_os_str())?;let mut old=null_mut();let mut descriptor=null_mut();
  checked(GetNamedSecurityInfoW(name.as_ptr(),SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,null_mut(),null_mut(),&mut old,null_mut(),&mut descriptor))?;
- let _descriptor=Local(descriptor);let mut entry:EXPLICIT_ACCESS_W=zeroed();
+ let _descriptor=Local(descriptor);
+ // Setting an inheritable DACL traverses the entire runtime. Avoid applying
+ // the same grant on every application or command-line process startup.
+ if runtime && !remove && has_runtime_grant(old,sid,rights) {return Ok(())}
+ let mut entry:EXPLICIT_ACCESS_W=zeroed();
  entry.grfAccessPermissions=rights;entry.grfAccessMode=if remove{REVOKE_ACCESS}else{GRANT_ACCESS};
  entry.grfInheritance=if path.is_dir(){SUB_CONTAINERS_AND_OBJECTS_INHERIT}else{NO_INHERITANCE};
  entry.Trustee.TrusteeForm=TRUSTEE_IS_SID;entry.Trustee.TrusteeType=TRUSTEE_IS_UNKNOWN;entry.Trustee.ptstrName=sid as *mut u16;
@@ -43,7 +70,7 @@ fn runtime_access(resources:&Path)->Result<(),String>{
  if ready.contains(&root){return Ok(())}
  unsafe{
   let mut sid=null_mut();if ConvertStringSidToSidW(wide(OsStr::new("S-1-15-2-1"))?.as_ptr(),&mut sid)==0{return Err(error())}
-  let _sid=Local(sid);access(&root,sid,FILE_GENERIC_READ|FILE_GENERIC_EXECUTE,false)?;
+  let _sid=Local(sid);access(&root,sid,FILE_GENERIC_READ|FILE_GENERIC_EXECUTE,false,true)?;
  }
  // Only public, read-only bundled code receives this shared grant, never user data.
  ready.insert(root);Ok(())
@@ -55,8 +82,9 @@ pub fn inside_container()->Result<bool,String>{unsafe{
 }}
 struct Container { name:Vec<u16>, sid:Sid, grants:Vec<PathBuf> }
 impl Container{
- fn create(resources:&Path,read:&[PathBuf],write:&[PathBuf],temp:&Path)->Result<Self,String>{
+ fn create(resources:&Path,read:&[PathBuf],write:&[PathBuf],temp:&Path,cancel:&bpdf_core::Cancel)->Result<Self,String>{
   runtime_access(resources)?;
+  bpdf_core::cancelled(cancel)?;
   let package=format!("BPDF.Worker.{}",uuid::Uuid::new_v4().simple());
   // GetTempPath in native child processes resolves relative to our private
   // LOCALAPPDATA. Create that path before granting the container access.
@@ -66,20 +94,21 @@ impl Container{
   let result=unsafe{CreateAppContainerProfile(name.as_ptr(),name.as_ptr(),name.as_ptr(),null(),0,&mut sid)};
   if result<0{return Err(format!("Could not create isolated worker ({result:#x})"))}
   let mut container=Self{name,sid:Sid(sid),grants:Vec::new()};
-  for path in read{container.grant(&local_path(path)?,false)?;}
+  for path in read{bpdf_core::cancelled(cancel)?;container.grant(&local_path(path)?,false)?;}
   for path in write{
+   bpdf_core::cancelled(cancel)?;
    if !path.exists(){File::options().write(true).create_new(true).open(path).map_err(|_|"Could not stage worker output")?;}
    container.grant(&local_path(path)?,true)?;
   }
   container.grant(&local_path(temp)?,true)?;Ok(container)
  }
  fn grant(&mut self,path:&Path,write:bool)->Result<(),String>{
-  access(path,self.sid.0,if write{FILE_GENERIC_READ|FILE_GENERIC_WRITE|FILE_GENERIC_EXECUTE|DELETE}else{FILE_GENERIC_READ|FILE_GENERIC_EXECUTE},false)?;
+  access(path,self.sid.0,if write{FILE_GENERIC_READ|FILE_GENERIC_WRITE|FILE_GENERIC_EXECUTE|DELETE}else{FILE_GENERIC_READ|FILE_GENERIC_EXECUTE},false,false)?;
   self.grants.push(path.to_owned());if write{low_integrity(path)?;}Ok(())
  }
 }
 impl Drop for Container{fn drop(&mut self){
- for path in self.grants.iter().rev(){let _=access(path,self.sid.0,0,true);}
+ for path in self.grants.iter().rev(){let _=access(path,self.sid.0,0,true,false);}
  unsafe{DeleteAppContainerProfile(self.name.as_ptr());}
 }}
 
@@ -128,13 +157,14 @@ impl Process{
 }
 impl Drop for Process{fn drop(&mut self){let _=self.kill();let _=self.wait();}}
 
-pub fn spawn(cmd:&Command,resources:&Path,scope:Option<(&[PathBuf],&[PathBuf])>,out:&File,err:&File,temp:&Path)->Result<Process,String>{
+pub fn spawn(cmd:&Command,resources:&Path,scope:Option<(&[PathBuf],&[PathBuf])>,out:&File,err:&File,temp:&Path,cancel:&bpdf_core::Cancel)->Result<Process,String>{
  let executable=PathBuf::from(cmd.get_program());
  let executable=if executable.is_absolute(){executable}else{
   if scope.is_some(){return Err("Isolated workers require an absolute executable path".into())}
   std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).map(|dir|dir.join(&executable)).find(|path|path.is_file()).ok_or("Trusted worker executable not found")?
  };
- let container=if let Some((read,write))=scope{if inside_container()?{None}else{Some(Container::create(resources,read,write,temp)?)}}else{None};
+ let container=if let Some((read,write))=scope{if inside_container()?{None}else{Some(Container::create(resources,read,write,temp,cancel)?)}}else{None};
+ bpdf_core::cancelled(cancel)?;
  let mut command=quote(cmd.get_program())?;for arg in cmd.get_args(){command.push(32);command.extend(quote(arg)?);}command.push(0);
  if command.len()>32767{return Err("Worker command exceeds Windows length limit".into())}
  let mut variables:BTreeMap<OsString,OsString>=std::env::vars_os().map(|(k,v)|(OsString::from(k.to_string_lossy().to_uppercase()),v)).collect();

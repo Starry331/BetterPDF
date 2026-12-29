@@ -3,10 +3,10 @@
  import {pageRange,selectInputs} from './tool-input';
  import {compressionPresets,safePreset} from './tool-presets';
  import {motion,surfaceTransition} from './motion';
- import {untrack,onDestroy} from 'svelte';
+ import {untrack,onDestroy,tick} from 'svelte';
  import {invoke} from '@tauri-apps/api/core';import {imageUrl} from './api';
  import {open,save} from '@tauri-apps/plugin-dialog';
- import {X,Plus,ArrowUp,ArrowDown,FileText,Eye,ArrowRight,FolderOpen,LockKeyhole,LoaderCircle} from 'lucide-svelte';
+ import {X,Plus,ArrowUp,ArrowDown,FileText,Eye,Maximize2,ArrowRight,FolderOpen,LockKeyhole,LoaderCircle} from 'lucide-svelte';
  import type {Tool,Language} from './types';import {api,native} from './api';
  let {tool,lang,initial=[],sourceName='',initialPages='',onclose,onsubmit,onerror}:{tool:Tool;lang:Language;initial?:string[];sourceName?:string;initialPages?:string;onclose:()=>void;onsubmit:()=>void;onerror:(s:string)=>void}=$props();
  const t=(zh:string,en:string)=>lang==='zh'?zh:en;
@@ -20,13 +20,15 @@
  let busy=$state(false);let preview=$state<{pages:number;selected:number;message:string;original?:string;image?:string;affected?:number;instances?:number;remaining?:[number,number]|null;sampleSizes?:[number,number]|null}|null>(null);let previewError=$state('');let localError=$state('');let folderName=$state(untrack(()=>'BPDF-'+tool.id));let showPassword=$state(false);
  let targetMB=$state<number|undefined>();
  function modal(el:HTMLDialogElement){el.showModal()}
- let compare=$state(false),original=$state(false),zoom=$state(2);
+ let compare=$state(false),original=$state(false),zoom=$state(1),imageRatio=$state(1);
+ function expandPreview(){zoom=1;compare=true;}
+ const afterLabel=$derived(tool.id==='compress'?t('压缩样张','Sample'):t('处理后','After'));
  const invalidTarget=$derived(targetMB!==undefined&&(!Number.isFinite(targetMB)||targetMB<0.01||targetMB>2048));
  const signature=$derived(JSON.stringify([tool.id,files,options,targetMB]));let generation=0;
  let inspecting=$state<AbortController|null>(null);
  function cancelInspection(){inspecting?.abort();}
  function filename(path:string){return sourceName&&path===initial[0]?sourceName:path.split(/[\\/]/).pop()||'document';}
- $effect(()=>{signature;untrack(()=>{cancelInspection();preview=null;previewError='';localError='';generation++;});});
+ $effect(()=>{signature;untrack(()=>{cancelInspection();compare=false;original=false;preview=null;previewError='';localError='';generation++;});});
  onDestroy(()=>{cancelInspection();generation++;});
  const compression=$derived(compressionPresets.find(level=>level.id===options.quality)??compressionPresets[2]);
  const compressionLabel=$derived(t(compression.zh,compression.en));
@@ -36,9 +38,18 @@
  $effect(()=>{sourceSignature;untrack(()=>{imageSelection=null;options.watermarkImageHash='';});});
  let suggestions=$state<{candidates:{kind:string;text:string;hash:string;region:number[];page:number;pages:number[]}[];sampled:number;total:number;warnings:string[]}|null>(null);
  async function detectWatermarks(){if(!files.length||busy)return;busy=true;localError='';const key=sourceSignature;try{const result=await invoke<NonNullable<typeof suggestions>>('watermark_suggestions',{input:files[0],password:options.password||''});if(key===sourceSignature)suggestions=result;}catch(e){localError=String(e)==='Output already exists. Choose a new name.'?t('目标已存在，请换一个文件名或文件夹名。','Output already exists. Choose a new name.'):String(e);}finally{busy=false;}}
- function selectSuggestion(c:NonNullable<typeof suggestions>['candidates'][number]){watermarkKind=c.kind;options.watermarkText=c.text;options.watermarkImageHash=c.hash;options.watermarkRegion=c.region;preview=null;}
+ async function selectSuggestion(c:NonNullable<typeof suggestions>['candidates'][number]){
+  if(busy)return;
+  watermarkKind=c.kind;
+  imageSelection=null;
+  options.watermarkText=c.text;
+  options.watermarkImageHash=c.hash;
+  options.watermarkRegion=c.region;
+  await tick();
+  await inspect();
+ }
  $effect(()=>{sourceSignature;untrack(()=>{suggestions=null;options.watermarkRegion=null;});});
- async function findImages(){if(!files.length||busy)return;busy=true;localError='';const signature=sourceSignature;try{const result=await invoke<{bounds:number[];image:string;candidates:{id:number;rect:number[];hash:string}[]}>('watermark_candidates',{input:files[0],password:options.password||'',page:imagePage-1});if(signature===sourceSignature)imageSelection={...result,image:imageUrl(result.image)};}catch(e){localError=String(e)==='Output already exists. Choose a new name.'?t('目标已存在，请换一个文件名或文件夹名。','Output already exists. Choose a new name.'):String(e);}finally{busy=false;}}
+ async function findImages(){if(!files.length||busy)return;preview=null;previewError='';imageSelection=null;busy=true;localError='';const signature=sourceSignature;try{const result=await invoke<{bounds:number[];image:string;candidates:{id:number;rect:number[];hash:string}[]}>('watermark_candidates',{input:files[0],password:options.password||'',page:imagePage-1});if(signature===sourceSignature)imageSelection={...result,image:imageUrl(result.image)};}catch(e){localError=String(e)==='Output already exists. Choose a new name.'?t('目标已存在，请换一个文件名或文件夹名。','Output already exists. Choose a new name.'):String(e);}finally{busy=false;}}
  const multiple=$derived(!!tool.multiple||tool.id==='merge');
  const inputHint=$derived.by(()=>{
   if(tool.id==='blank_page'&&!/^[1-9][0-9]{0,4}$/.test(pageRange(options.pages)))return t('请填写单个有效页码。','Enter one page number.');
@@ -90,7 +101,7 @@
  }
  async function inspect(){
   if(busy||inputHint)return;
-  busy=true;previewError='';preview=null;
+  busy=true;original=false;previewError='';preview=null;
   const key=signature,request=++generation,controller=new AbortController();
   inspecting=controller;
   try{
@@ -109,7 +120,50 @@
   <div class="dialog-body"><div class="tool-options">{#if tool.id!=='compress' && fields.length}<div class="field-heading"><button class="text-button" disabled={busy} onclick={savePreset}>{t('保存当前参数为常用','Save settings as default')}</button>{#if presetSaved}<button class="text-button" disabled={busy} onclick={forgetPreset}>{t('取消记忆','Forget default')}</button>{/if}</div><p class="hint">{t('仅记住处理参数，不保存密码、文件路径、页码或水印文字。','Remembers processing settings only, excluding passwords, paths, page ranges and watermark text.')}</p>{/if}
    <div class="field-heading"><span>{t('输入文件','Input files')} <small>{files.length||''}</small></span><button class="text-button" disabled={busy} onclick={choose}><Plus size={15}/>{t('选择文件','Add files')}</button></div>
    {#if files.length}<div class="input-files" use:motion={{key:files.join('\n'),kind:'item'}}>{#each files as file,i}<div class="input-file"><FileText size={17}/><span title={file===initial[0]&&sourceName?sourceName:file}>{filename(file)}</span>{#if files.length>1}<button class="icon-button tiny" disabled={i===0} title={t('上移','Move up')} onclick={()=>move(i,-1)}><ArrowUp size={13}/></button><button class="icon-button tiny" disabled={i===files.length-1} title={t('下移','Move down')} onclick={()=>move(i,1)}><ArrowDown size={13}/></button>{/if}<button class="icon-button tiny" title={t('移除','Remove')} onclick={()=>{files=files.filter((_,j)=>j!==i);preview=null;}}><X size={13}/></button></div>{/each}</div>{:else}<button class="empty-input" onclick={choose}><Plus size={23}/><span>{t('选择要处理的文件','Choose files to get started')}</span><small>{tool.input?.map(e=>e.toUpperCase()).join(' · ')}</small></button>{/if}
-   {#if tool.id==='remove_watermark'}<button class="secondary" disabled={busy||!files.length} onclick={detectWatermarks}>{t('智能查找疑似水印','Find likely watermarks')}</button>{#if suggestions}<p class="hint">{t('已抽查','Sampled')} {suggestions.sampled} / {suggestions.total} {t('页。重复内容也可能是页眉或标志，请选择并核对预览。','pages. Repeated content may be a header or logo; select and review the preview.')}</p><div class="watermark-suggestions">{#each suggestions.candidates as c}<button class="secondary" onclick={()=>selectSuggestion(c)}><span>{c.kind==='text'?c.text:t('重复图片','Repeated image')}</span><small>{c.pages.length} / {suggestions.sampled} {t('页','pages')}</small></button>{:else}<p class="hint">{t('没有可靠候选，可使用下方精确文字或图片选取。','No reliable candidates. Use exact text or select an image below.')}</p>{/each}</div>{#each suggestions.warnings as warning}<p class="hint">{warning}</p>{/each}{/if}{#if options.watermarkRegion}<p class="hint">{t('仅移除同一位置的匹配内容，避免误删正文中的同名文字。','Matches are restricted to the selected position.')}</p><button class="text-button" onclick={()=>options.watermarkRegion=null}>{t('取消位置限制','Remove position restriction')}</button>{/if}<label>{t('水印类型','Watermark type')}<select bind:value={watermarkKind} onchange={()=>{options.watermarkImageHash='';options.watermarkText='';options.watermarkRegion=null;imageSelection=null;}}><option value="text">{t('独立文字','Independent text')}</option><option value="image">{t('独立图片','Independent image')}</option></select></label>{#if watermarkKind==='image'}<label>{t('选取图片所在页','Page containing the image')}<input type="number" min="1" step="1" bind:value={imagePage}/></label><button class="secondary" disabled={busy||!files.length} onclick={findImages}>{t('查找本页图片','Find images on this page')}</button>{#if imageSelection}<div class="watermark-picker"><img src={imageSelection.image} alt={t('点击框选图片','Select an outlined image')}/>{#each imageSelection.candidates as candidate}<button class:selected={options.watermarkImageHash===candidate.hash} style:left="{100*(candidate.rect[0]-imageSelection.bounds[0])/(imageSelection.bounds[2]-imageSelection.bounds[0])}%" style:top="{100*(candidate.rect[1]-imageSelection.bounds[1])/(imageSelection.bounds[3]-imageSelection.bounds[1])}%" style:width="{100*(candidate.rect[2]-candidate.rect[0])/(imageSelection.bounds[2]-imageSelection.bounds[0])}%" style:height="{100*(candidate.rect[3]-candidate.rect[1])/(imageSelection.bounds[3]-imageSelection.bounds[1])}%" title={t('选择图片','Select image')+' '+(candidate.id+1)} onclick={()=>{options.watermarkImageHash=candidate.hash;options.watermarkRegion=null;}}><span>{candidate.id+1}</span></button>{/each}</div>{#if !imageSelection.candidates.length}<p class="hint">{t('本页没有可识别的独立图片。','No independent images were found on this page.')}</p>{/if}{/if}{/if}{/if}
+   {#if tool.id==='remove_watermark'}
+    <button class="secondary detect" disabled={busy||!files.length} onclick={detectWatermarks}>
+     {t('智能查找疑似水印','Find likely watermarks')}
+    </button>
+    {#if suggestions}
+     <div class="detected">
+      <p class="hint">{t('已抽查','Sampled')} {suggestions.sampled} / {suggestions.total}
+       {t('页。选择候选项查看效果，请留意页眉和标志。','pages. Select a match to preview. Check headers and logos.')}</p>
+      <div class="watermark-suggestions">
+       {#each suggestions.candidates as c}
+        {@const name=c.kind==='text'?c.text:t('重复图片','Repeated image')}
+        <button class="secondary" title={name} disabled={busy}
+          aria-pressed={!!options.watermarkRegion && watermarkKind===c.kind &&
+            (c.kind==='text'?options.watermarkText===c.text:options.watermarkImageHash===c.hash) &&
+            JSON.stringify(options.watermarkRegion)===JSON.stringify(c.region)}
+          onclick={()=>selectSuggestion(c)}>
+          <span>{name}</span><small>{c.pages.length} / {suggestions.sampled} {t('页','pages')}</small>
+        </button>
+       {:else}
+        <p class="hint">{t('没有可靠候选，可使用下方精确文字或图片选取。','No reliable candidates. Use exact text or select an image below.')}</p>
+       {/each}
+      </div>
+      {#each suggestions.warnings as warning}<p class="hint">{warning}</p>{/each}
+     </div>
+    {/if}
+    {#if options.watermarkRegion}
+     <div><p class="hint">{t('只移除同一位置的匹配内容。','Matches are restricted to the selected position.')}</p>
+      <button class="text-button" onclick={()=>options.watermarkRegion=null}>{t('取消位置限制','Remove position restriction')}</button>
+     </div>
+    {/if}
+    <label>{t('水印类型','Watermark type')}
+     <select bind:value={watermarkKind} onchange={()=>{options.watermarkImageHash='';options.watermarkText='';options.watermarkRegion=null;imageSelection=null;}}>
+      <option value="text">{t('独立文字','Independent text')}</option>
+      <option value="image">{t('独立图片','Independent image')}</option>
+     </select>
+    </label>
+    {#if watermarkKind==='image'}
+     <label>{t('选取图片所在页','Page containing the image')}<input type="number" min="1" step="1" bind:value={imagePage}/></label>
+     <button class="secondary" disabled={busy||!files.length} onclick={findImages}>{t('查找本页图片','Find images on this page')}</button>
+     {#if imageSelection && !imageSelection.candidates.length}
+      <p class="hint">{t('本页没有可识别的独立图片。','No independent images were found on this page.')}</p>
+     {/if}
+    {/if}
+   {/if}
    <div class="option-grid">
     {#each fields as field}
      {#if field==='anchor'}<label class="wide">{t('插入到第几页之后','Insert after page')}<input inputmode="numeric" bind:value={options.pages} oninput={()=>preview=null}/></label>
@@ -160,38 +214,131 @@
    {#if tool.id==='compress' && options.quality!=='lossless'}<p class="hint">{t('有损压缩可能改变表单和批注。','Lossy compression can affect forms and annotations.')}</p>{/if}
    {#if tool.id==='caj_pdf'}<p class="hint">{t('支持标准 CAJ 的 PDF 数据恢复及单页 JPEG 型 HN。其他编码会明确报错。','Supports standard CAJ PDF recovery and single-JPEG-page HN. Other encodings are rejected explicitly.')}</p>{/if}
    {#if inputHint}<p class="hint">{inputHint}</p>{:else if needsPreview&&files.length&&!inspecting&&!previewError}<p class="hint">{t('请先生成预览，确认移除范围。','Preview and confirm the removal scope first.')}</p>{/if}{#if localError}<p class="error-message">{localError}</p>{/if}
-  </div><div class="preview-panel"><div class="field-heading"><span>{t('预览','Preview')}</span>{#if inspecting}<button class="text-button" onclick={cancelInspection}><X size={15}/>{t('取消预览','Cancel preview')}</button>{:else}<button class="text-button" disabled={!files.length||busy||!!inputHint} onclick={inspect}><Eye size={15}/>{t('生成预览','Preview')}</button>{/if}</div>{#if preview?.image}
-    {#if preview.original}<button class="text-button" onclick={()=>{original=false;compare=true}}>{t('放大对比原件','Compare zoomed sample')}</button>{/if}
-    <img use:motion={{key:preview.image,kind:'item'}} src={preview.image} alt={t('处理预览','Processing preview')}/>{#if preview.remaining}<p>{t('删除后保留','Remaining pages')} {preview.remaining[0]}{t(' 页','')} · {t('首张保留页为原第','First retained source page')} {preview.remaining[1]}{t(' 页','')}</p>{:else}<p>{preview.message.startsWith('First selected')?t('处理后预览 · 首个选中页','Processed preview · first selected page'):t('原文件预览','Source preview')}</p>{/if}{#if tool.id==='merge'}<p>{files.length} {t('个文件，合并后共','files →')} {preview.pages} {t('页','pages')}</p>
+  </div>
+  <div class="preview-panel">
+   <div class="field-heading">
+    <span>{t('预览','Preview')}</span>
+    {#if preview?.image}
+     {#if preview.original}
+      <div class="switch-views">
+       <button aria-pressed={original} onclick={()=>original=true}>{t('原件','Before')}</button>
+       <button aria-pressed={!original} onclick={()=>original=false}>{afterLabel}</button>
+      </div>
+     {/if}
+     <button class="text-button" onclick={expandPreview}><Maximize2 size={15}/>{t('放大','Expand')}</button>
+    {:else if inspecting}
+     <button class="text-button" onclick={cancelInspection}><X size={15}/>{t('取消预览','Cancel preview')}</button>
+    {:else}
+     <button class="text-button" disabled={!files.length||busy||!!inputHint} onclick={inspect}><Eye size={15}/>{t('生成预览','Preview')}</button>
+    {/if}
+   </div>
+   {#if preview?.image}
+    <button class="preview-stage" onclick={expandPreview} aria-label={t('放大预览','Expand preview')}>
+     <img src={original && preview.original?preview.original:preview.image} alt={t('处理预览','Processing preview')}/>
+    </button>
+    <div class="preview-info" aria-live="polite">
+    {#if original && preview.original}<p>{t('原件','Original')}</p>{:else if preview.remaining}<p>{t('删除后保留','Remaining pages')} {preview.remaining[0]}{t(' 页','')} · {t('首张保留页为原第','First retained source page')} {preview.remaining[1]}{t(' 页','')}</p>{:else}<p>{preview.message.startsWith('First selected')?t('处理后预览 · 首个选中页','Processed preview · first selected page'):t('原文件预览','Source preview')}</p>{/if}{#if tool.id==='merge'}<p>{files.length} {t('个文件，合并后共','files →')} {preview.pages} {t('页','pages')}</p>
    {:else if tool.id==='blank_page'}<p>{t(`在第 ${options.pages} 页后插入空白页，共 ${preview.pages+1} 页`,`Blank sheet after page ${options.pages} · ${preview.pages+1} pages total`)}</p>
    {:else if tool.id==='clear_reviews'}<p>{t(`将从 ${preview.affected} 页中清除 ${preview.instances} 处标记`,`Remove ${preview.instances} marks on ${preview.affected} pages`)}</p>
    {:else if tool.id==='split'}<p>{preview.pages} {t('页，拆分为','pages →')} {Math.ceil(preview.pages/options.chunk)} {t('个文件','files')}</p>
    {:else if ['reorder','extract','to_images'].includes(tool.id)}<p>{t('原文档','Source')} {preview.pages} {t('页，输出','pages →')} {preview.selected} {tool.id==='to_images'?t('张图片','images'):t('页','pages')}</p>
    {:else}<p>{t('选定','Selected')} {preview.selected} / {preview.pages} {t('页','pages')}</p>{/if}{#if preview.sampleSizes}<p>{t('仅预览页','Sample page only')} · {(preview.sampleSizes[0]/1000).toFixed(1)} KB → {(preview.sampleSizes[1]/1000).toFixed(1)} KB
-    {#if preview.sampleSizes[0] > preview.sampleSizes[1]}<strong class="saving">{t('减少 ','Saved ')}{((1-preview.sampleSizes[1]/preview.sampleSizes[0])*100).toFixed(1)}%</strong>{:else}<strong class="saving">{t('未缩小','No reduction')}</strong>{/if}</p>{/if}{#if preview.affected}<p>{t('影响','Affects')} {preview.affected} {t('页，共','pages,')} {preview.instances} {t('处匹配','matches')}</p>{/if}{:else}<div class="preview-empty"><FileText size={44} strokeWidth={1}/><p>{inspecting?t('正在生成预览…','Generating preview…'):preview?t('已检查输入格式，转换后可查看结果。','Input format checked. Review the result after conversion.'):t('先选文件，再查看预览','Choose files, then preview')}</p><small>{t('原文件始终保留','Your originals stay intact')}</small></div>{/if}{#if previewError}<p class="error-message">{previewError}</p>{/if}</div></div>
+    {#if preview.sampleSizes[0] > preview.sampleSizes[1]}<strong class="saving">{t('减少 ','Saved ')}{((1-preview.sampleSizes[1]/preview.sampleSizes[0])*100).toFixed(1)}%</strong>{:else}<strong class="saving">{t('未缩小','No reduction')}</strong>{/if}</p>{/if}{#if preview.affected}<p>{t('影响','Affects')} {preview.affected} {t('页，共','pages,')} {preview.instances} {t('处匹配','matches')}</p>{/if}
+    </div>
+   {:else if imageSelection && !inspecting}
+    <div class="picker-stage">
+     <div class="watermark-picker" style:--ratio={(imageSelection.bounds[2]-imageSelection.bounds[0])/(imageSelection.bounds[3]-imageSelection.bounds[1])}><img src={imageSelection.image} alt={t('点击框选图片','Select an outlined image')}/>{#each imageSelection.candidates as candidate}<button class:selected={options.watermarkImageHash===candidate.hash} style:left="{100*(candidate.rect[0]-imageSelection.bounds[0])/(imageSelection.bounds[2]-imageSelection.bounds[0])}%" style:top="{100*(candidate.rect[1]-imageSelection.bounds[1])/(imageSelection.bounds[3]-imageSelection.bounds[1])}%" style:width="{100*(candidate.rect[2]-candidate.rect[0])/(imageSelection.bounds[2]-imageSelection.bounds[0])}%" style:height="{100*(candidate.rect[3]-candidate.rect[1])/(imageSelection.bounds[3]-imageSelection.bounds[1])}%" title={t('选择图片','Select image')+' '+(candidate.id+1)} aria-pressed={options.watermarkImageHash===candidate.hash} onclick={()=>{options.watermarkImageHash=candidate.hash;options.watermarkRegion=null;}}><span>{candidate.id+1}</span></button>{/each}</div>
+    </div>
+    <p>{t('点选框内图片，再生成预览。','Select an outlined image, then preview.')}</p>
+   {:else}<div class="preview-empty"><FileText size={44} strokeWidth={1}/><p>{inspecting?t('正在生成预览…','Generating preview…'):suggestions?.candidates.length?t('选择一个候选项查看去除效果','Select a match to preview removal'):preview?t('已检查输入格式，转换后可查看结果。','Input format checked. Review the result after conversion.'):t('先选文件，再查看预览','Choose files, then preview')}</p><small>{t('原文件始终保留','Your originals stay intact')}</small></div>{/if}{#if previewError}<p class="error-message">{previewError}</p>{/if}</div></div>
   <footer class="dialog-footer"><span><LockKeyhole size={13}/>{t('全部在这台电脑上完成','Processed entirely on this computer')}</span><button class="primary" disabled={cannotStart} onclick={execute}>{#if busy}<LoaderCircle size={16} class="spin"/>{:else}<FolderOpen size={16}/>{/if}{tool.id==='compress'?t('压缩并另存','Compress & save as'):t('选择保存位置并开始','Choose destination & start')}<ArrowRight size={16}/></button></footer>
  </div>
 </div>
 
-<style>.watermark-suggestions{display:grid;gap:6px;max-height:190px;overflow:auto}.watermark-suggestions button{display:flex;justify-content:space-between;gap:12px;text-align:left}.watermark-suggestions span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.watermark-suggestions small{white-space:nowrap}.watermark-picker{position:relative;width:100%;border:1px solid var(--line)}.watermark-picker>img{display:block;width:100%}.watermark-picker>button{position:absolute;border:2px solid var(--blue);background:#5279d612}.watermark-picker>button.selected{background:#5279d64a;outline:2px solid var(--blue)}.watermark-picker>button>span{position:absolute;left:0;top:0;background:var(--blue);color:white;padding:2px 4px;font-size:10px}
+<style>
+/* Keep intrinsic widths of OCR strings, filenames and raster images out of
+   the column calculation. Only the settings list scrolls while editing. */
+.tool-dialog {
+ width:min(1180px,100%);height:min(900px,calc(100dvh - 52px));max-height:100%;
+ min-width:0;min-height:0;
+}
+.dialog-body {
+ flex:1 1 0;min-height:0;overflow:hidden;
+ grid-template-columns:clamp(334px,37%,430px) minmax(0,1fr);
+ grid-template-rows:minmax(0,1fr);
+}
+.dialog-head,.dialog-footer{flex:none;padding:16px 22px}
+.dialog-head h2{font-size:20px}
+.dialog-head .eyebrow{display:none}
+.dialog-head p{line-height:1.45;margin-top:5px}
+.tool-options,.preview-panel{min-width:0;min-height:0;padding:18px 20px;gap:12px;overflow-wrap:anywhere}
+.tool-options{display:block;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.tool-options>:global(* + *){margin-top:14px}
+.tool-options :global(input),.tool-options :global(select),.tool-options :global(label),.input-file span{min-width:0;max-width:100%}
+.tool-options :global(.secondary),.tool-options :global(.text-button){white-space:normal;overflow-wrap:anywhere}
+.tool-options>.secondary,.tool-options>.empty-input{width:100%}
+.option-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.input-file span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.field-heading{flex-wrap:wrap}
+.preview-panel{overflow:auto;overscroll-behavior:contain}
+.preview-panel>.field-heading{min-height:32px;flex:none}
+.preview-stage,.picker-stage {
+ flex:1 1 0;min-width:0;min-height:0;width:100%;display:grid;place-items:center;
+ grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);padding:0;
+}
+.preview-stage{cursor:zoom-in}
+.preview-stage img{width:100%;height:100%;min-height:0;min-width:0;object-fit:contain;filter:drop-shadow(0 2px 5px #0001)}
+.preview-info{display:flex;gap:4px 12px;justify-content:center;flex-wrap:wrap;text-align:center;line-height:1.5;color:var(--secondary);font-size:12px}
+.preview-info p{margin:0}
+.switch-views{display:flex;gap:2px;padding:3px;border-radius:9px;background:var(--line)}
+.switch-views button{padding:5px 11px;border-radius:6px;font-size:12px;color:var(--secondary)}
+.switch-views button[aria-pressed=true]{color:var(--blue);background:var(--surface)}
+.detected{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.watermark-suggestions{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;max-height:clamp(120px,22vh,230px);overflow:auto}
+.watermark-suggestions button{min-width:0;justify-content:space-between;gap:10px;text-align:left;padding:9px 10px}
+.watermark-suggestions button[aria-pressed=true]{background:var(--blue-soft);color:var(--blue);border-color:var(--blue)}
+.watermark-suggestions span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.watermark-suggestions small{white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+.picker-stage{container-type:size}
+.watermark-picker{position:relative;width:min(100cqw,calc(100cqh * var(--ratio)));aspect-ratio:var(--ratio);overflow:hidden;outline:1px solid var(--line)}
+.watermark-picker>img{display:block;width:100%;height:100%}
+.watermark-picker>button{position:absolute;border:2px solid var(--blue);background:#5279d612}.watermark-picker>button.selected{background:#5279d64a;outline:2px solid var(--blue)}.watermark-picker>button>span{position:absolute;left:0;top:0;background:var(--blue);color:white;padding:2px 4px;font-size:10px}
 .sizes { display:grid;grid-template-columns:repeat(5,1fr);gap:3px;padding:3px;border-radius:10px;background:color-mix(in srgb,currentColor 7%,transparent);margin-top:6px }
 .sizes button { padding:8px 2px;font-size:12px;border-radius:7px;min-height:36px;justify-content:center }
 .sizes button[aria-pressed=true] { color:white;background:#3466d8;font-weight:600 }
 .sizes + .hint { margin-top: 8px; }
 .saving {display:block;font-variant-numeric:tabular-nums;margin-top:4px}
 .page-presets{display:flex;flex-wrap:wrap;gap:6px}.page-presets small{width:100%;color:var(--muted)}
-.compare{width:min(94vw,920px);border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:16px}
+.compare{width:96vw;height:94dvh;max-height:96dvh;max-width:97vw;padding:14px;border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:16px}
 .compare::backdrop{background:#10152099}
-.compare header{display:flex;align-items:center;gap:12px;margin-bottom:10px}
-.compare div{height:72vh;overflow:auto}.compare img{max-width:none}
+.compare[open]{display:flex;flex-direction:column}
+.compare header{display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.compare input{width:clamp(90px,20vw,270px)}
+.compare output{min-width:4ch;font-variant-numeric:tabular-nums}
+.compare div{container-type:size;flex:1;min-height:0;overflow:auto;background:var(--soft);overscroll-behavior:contain}
+.compare img{display:block;max-width:none;height:auto;margin-inline:auto}
+.compare img.fit{height:100%;object-fit:contain}
+@media(max-height:710px){
+ .dialog-head,.dialog-footer{padding:10px 18px}
+ .dialog-head p{margin-top:3px}
+ .tool-options,.preview-panel{padding:12px 15px;gap:8px}
+}
+@media(max-width:760px){
+ .dialog-body{display:flex;flex-direction:column;overflow:auto}
+ .tool-options,.preview-panel{flex:none;overflow:visible}
+ .preview-panel{height:65dvh;min-height:330px}
+ .dialog-footer>span{display:none}
+ .dialog-footer{justify-content:flex-end}
+}
 .compare button[aria-pressed=true]{color:var(--blue);background:var(--blue-soft)}
 </style>
 
 
-{#if compare && preview?.original && preview.image}
- <dialog class="compare" use:modal onclose={()=>compare=false} aria-label={t('画质对比','Quality comparison')}>
-  <header>{#each [true,false] as before}<button class="secondary" aria-pressed={original===before} onclick={()=>original=before}>{before?t('原件','Before'):t('压缩样张','Sample')}</button>{/each}
-   <input type="range" min="1" max="5" step=".25" bind:value={zoom} aria-label={t('缩放','Zoom')}/><button class="text-button" onclick={()=>compare=false}>{t('关闭','Close')}</button></header>
-  <div><img src={original?preview.original:preview.image} style:width={zoom*100+'%'} alt={t('同位置画质对比','Aligned comparison')}/></div>
+{#if compare && preview?.image}
+ <dialog class="compare" use:modal onclose={()=>compare=false} aria-label={t('放大预览','Expand preview')}>
+  <header>{#if preview.original}{#each [true,false] as before}<button class="secondary" aria-pressed={original===before} onclick={()=>original=before}>{before?t('原件','Before'):afterLabel}</button>{/each}{/if}
+   <button class="text-button" onclick={()=>zoom=1}>{t('适应窗口','Fit')}</button><input type="range" min="1" max="5" step=".25" bind:value={zoom} aria-label={t('缩放','Zoom')}/><output>{Math.round(zoom*100)}%</output><button class="text-button" onclick={()=>compare=false}>{t('关闭','Close')}</button></header>
+  <div><img src={original && preview.original?preview.original:preview.image} class:fit={zoom===1} onload={e=>{const img=e.currentTarget as HTMLImageElement;if(img.naturalHeight)imageRatio=img.naturalWidth/img.naturalHeight}}
+   style:width={zoom===1?'100%':`min(${zoom*100}cqw, ${zoom*100*imageRatio}cqh)`} alt={t('同位置画质对比','Aligned comparison')}/></div>
  </dialog>
 {/if}
