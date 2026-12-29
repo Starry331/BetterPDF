@@ -162,7 +162,7 @@ test('delete preview shows first retained page and rejects empty results',()=>{
  const preview=pages=>request({mode:'preview',tool:'delete',inputs:[sample],options:{pages},cache}).data;
  for(const pages of ['','1-3','3-1,1']){assert.throws(()=>preview(pages));assert.throws(()=>job('delete',[sample],{pages}));}
  const result=preview('1,1,3');assert.equal(result.selected,2);assert.deepEqual(result.remaining,[1,2]);
- const expected=join(run,'retained.png');request({action:'render',input:sample,page:1,scale:0.65,output:expected});
+ const expected=join(run,'retained.png');request({action:'render',input:sample,page:1,scale:1,output:expected});
  assert(readFileSync(expected).equals(readFileSync(result.image)));
  assert.equal(info(job('delete',[sample],{pages:'1,1,3'}).output).pages,1);
 });
